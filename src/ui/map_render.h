@@ -38,6 +38,8 @@ typedef struct {
     int unit_count;
     DbEvent events[MAP_MAX_EVENTS];
     int event_count;
+    DbUnitTemplate templates[16];
+    int template_count;
     int supplied_ids[MAP_MAX_PROVINCES];
     int supplied_count;
     DbNation player_nation;

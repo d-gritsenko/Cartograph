@@ -2,6 +2,7 @@
 #define HOI_ENGINE_H
 
 #include "db/db.h"
+#include <stdbool.h>
 #include <stddef.h>
 
 int engine_issue_move_order(HoIDB *db,
@@ -11,6 +12,46 @@ int engine_issue_move_order(HoIDB *db,
                             int target_province_id,
                             char *out_msg,
                             size_t msg_sz);
+
+int engine_set_diplomacy(HoIDB *db,
+                         int actor_id,
+                         int target_id,
+                         const char *action,
+                         char *out_msg,
+                         size_t msg_sz);
+
+int engine_adjust_production(HoIDB *db,
+                             int nation_id,
+                             int line_id,
+                             int delta,
+                             char *out_msg,
+                             size_t msg_sz);
+
+int engine_add_production_line(HoIDB *db,
+                               int nation_id,
+                               int template_id,
+                               char *out_msg,
+                               size_t msg_sz);
+
+int engine_remove_production_line(HoIDB *db,
+                                  int nation_id,
+                                  int line_id,
+                                  char *out_msg,
+                                  size_t msg_sz);
+
+int engine_recruit_division(HoIDB *db,
+                            int nation_id,
+                            int template_id,
+                            int province_id,
+                            char *out_msg,
+                            size_t msg_sz);
+
+int engine_build_factory(HoIDB *db,
+                         int nation_id,
+                         int province_id,
+                         bool is_mil,
+                         char *out_msg,
+                         size_t msg_sz);
 
 int engine_step_day(HoIDB *db);
 

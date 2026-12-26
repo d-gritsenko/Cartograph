@@ -181,6 +181,441 @@ int engine_issue_move_order(HoIDB *db,
     return -1;
 }
 
+static int log_event(HoIDB *db, const char *type, const char *desc) {
+    int day = 1;
+    db_get_game_day(db, &day);
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "INSERT INTO event_log (game_day, event_type, description) VALUES (?1, ?2, ?3);",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, day);
+    sqlite3_bind_text(stmt, 2, type, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 3, desc, -1, SQLITE_TRANSIENT);
+    int rc = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(stmt);
+    return rc;
+}
+
+static int spend_political_power(HoIDB *db, int nation_id, double cost, char *out_msg, size_t msg_sz) {
+    sqlite3 *conn = db_raw_handle(db);
+    sqlite3_stmt *s_chk = NULL;
+    if (sqlite3_prepare_v2(conn, "SELECT political_power FROM nations WHERE id = ?1;", -1, &s_chk, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(s_chk, 1, nation_id);
+    double pp = 0.0;
+    if (sqlite3_step(s_chk) == SQLITE_ROW) {
+        pp = sqlite3_column_double(s_chk, 0);
+    }
+    sqlite3_finalize(s_chk);
+
+    if (pp < cost) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Need %.0f PP (have %.0f)", cost, pp);
+        return -1;
+    }
+
+    sqlite3_stmt *s_upd = NULL;
+    if (sqlite3_prepare_v2(conn, "UPDATE nations SET political_power = political_power - ?1 WHERE id = ?2;", -1, &s_upd, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_double(s_upd, 1, cost);
+    sqlite3_bind_int(s_upd, 2, nation_id);
+    int rc = sqlite3_step(s_upd) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(s_upd);
+    return rc;
+}
+
+int engine_set_diplomacy(HoIDB *db,
+                         int actor_id,
+                         int target_id,
+                         const char *action,
+                         char *out_msg,
+                         size_t msg_sz) {
+    if (!db || !action || actor_id <= 0 || target_id <= 0 || actor_id == target_id) {
+        return -1;
+    }
+
+    DbNation nations[32];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 32, &ncount) != 0) return -1;
+    int ai = find_nation_idx(nations, ncount, actor_id);
+    int ti = find_nation_idx(nations, ncount, target_id);
+    if (ai < 0 || ti < 0) return -1;
+
+    char cur_rel[16] = {0};
+    if (db_get_diplomacy_relation(db, actor_id, target_id, cur_rel, sizeof(cur_rel)) != 0) return -1;
+
+    double pp_cost = 15.0;
+    const char *new_rel = cur_rel;
+    int new_opinion_delta = 0;
+    int set_opinion = -999;
+
+    if (strcmp(action, "WAR") == 0) {
+        if (strcmp(cur_rel, "WAR") == 0) {
+            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Already at war with %s", nations[ti].tag);
+            return -1;
+        }
+        pp_cost = 20.0;
+        new_rel = "WAR";
+        set_opinion = -100;
+    } else if (strcmp(action, "ALLIANCE") == 0) {
+        if (strcmp(cur_rel, "WAR") == 0) {
+            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "At war with %s", nations[ti].tag);
+            return -1;
+        }
+        if (strcmp(cur_rel, "ALLIANCE") == 0) {
+            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Already allied with %s", nations[ti].tag);
+            return -1;
+        }
+        pp_cost = 30.0;
+        new_rel = "ALLIANCE";
+        set_opinion = 75;
+    } else if (strcmp(action, "PEACE") == 0) {
+        if (strcmp(cur_rel, "WAR") != 0) {
+            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Not at war with %s", nations[ti].tag);
+            return -1;
+        }
+        pp_cost = 40.0;
+        new_rel = "NEUTRAL";
+        set_opinion = -10;
+    } else if (strcmp(action, "IMPROVE") == 0) {
+        pp_cost = 15.0;
+        new_rel = (strcmp(cur_rel, "SELF") == 0) ? "NEUTRAL" : cur_rel;
+        new_opinion_delta = 25;
+    } else {
+        return -1;
+    }
+
+    if (db_begin(db) != 0) return -1;
+
+    if (spend_political_power(db, actor_id, pp_cost, out_msg, msg_sz) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    int a = actor_id < target_id ? actor_id : target_id;
+    int b = actor_id < target_id ? target_id : actor_id;
+    sqlite3 *conn = db_raw_handle(db);
+    sqlite3_stmt *stmt = NULL;
+
+    if (new_opinion_delta != 0) {
+        const char *sql =
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+            "VALUES (?1, ?2, ?3, ?4) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
+            "opinion = MIN(100, diplomacy.opinion + ?4);";
+        if (sqlite3_prepare_v2(conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+            db_rollback(db);
+            return -1;
+        }
+        sqlite3_bind_int(stmt, 1, a);
+        sqlite3_bind_int(stmt, 2, b);
+        sqlite3_bind_text(stmt, 3, new_rel, -1, SQLITE_STATIC);
+        sqlite3_bind_int(stmt, 4, new_opinion_delta);
+    } else {
+        const char *sql =
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+            "VALUES (?1, ?2, ?3, ?4) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
+            "relation_type = excluded.relation_type, opinion = excluded.opinion;";
+        if (sqlite3_prepare_v2(conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+            db_rollback(db);
+            return -1;
+        }
+        sqlite3_bind_int(stmt, 1, a);
+        sqlite3_bind_int(stmt, 2, b);
+        sqlite3_bind_text(stmt, 3, new_rel, -1, SQLITE_STATIC);
+        sqlite3_bind_int(stmt, 4, set_opinion);
+    }
+
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        db_rollback(db);
+        return -1;
+    }
+
+    if (strcmp(action, "PEACE") == 0) {
+        sqlite3_stmt *s_halt = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "UPDATE units SET target_province_id = NULL, move_progress = 0.0 "
+                "WHERE (nation_id = ?1 OR nation_id = ?2);",
+                -1, &s_halt, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_halt, 1, actor_id);
+            sqlite3_bind_int(s_halt, 2, target_id);
+            sqlite3_step(s_halt);
+            sqlite3_finalize(s_halt);
+        }
+    }
+
+    if (strcmp(action, "IMPROVE") != 0) {
+        char desc[160];
+        if (strcmp(action, "WAR") == 0) {
+            snprintf(desc, sizeof(desc), "%s declared war on %s!", nations[ai].name, nations[ti].name);
+        } else if (strcmp(action, "ALLIANCE") == 0) {
+            snprintf(desc, sizeof(desc), "%s formed an alliance with %s.", nations[ai].name, nations[ti].name);
+        } else {
+            snprintf(desc, sizeof(desc), "%s signed peace with %s.", nations[ai].name, nations[ti].name);
+        }
+        log_event(db, action, desc);
+    }
+
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, "%s -> %s: %s", nations[ai].tag, nations[ti].tag, action);
+    }
+    return 0;
+}
+
+int engine_adjust_production(HoIDB *db,
+                             int nation_id,
+                             int line_id,
+                             int delta,
+                             char *out_msg,
+                             size_t msg_sz) {
+    if (!db || (delta != 1 && delta != -1)) return -1;
+
+    DbNationEconomy econ = {0};
+    if (db_get_nation_economy(db, nation_id, &econ) != 0) return -1;
+
+    if (delta > 0 && econ.assigned_mil_factories >= econ.factories_mil) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "All %d MIL factories assigned", econ.factories_mil);
+        return -1;
+    }
+
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "UPDATE production_lines "
+            "SET factories_assigned = MAX(0, factories_assigned + ?1) "
+            "WHERE id = ?2 AND nation_id = ?3;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, delta);
+    sqlite3_bind_int(stmt, 2, line_id);
+    sqlite3_bind_int(stmt, 3, nation_id);
+    int ok = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(stmt);
+
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, delta > 0 ? "Assigned +1 MIL factory" : "Removed 1 MIL factory");
+    }
+    return 0;
+}
+
+int engine_add_production_line(HoIDB *db,
+                               int nation_id,
+                               int template_id,
+                               char *out_msg,
+                               size_t msg_sz) {
+    if (!db || nation_id <= 0 || template_id <= 0) return -1;
+
+    DbNationEconomy econ = {0};
+    if (db_get_nation_economy(db, nation_id, &econ) != 0) return -1;
+    int assign = (econ.assigned_mil_factories < econ.factories_mil) ? 1 : 0;
+
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "INSERT INTO production_lines (nation_id, template_id, factories_assigned, progress) "
+            "VALUES (?1, ?2, ?3, 0.0);",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_int(stmt, 2, template_id);
+    sqlite3_bind_int(stmt, 3, assign);
+    int ok = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(stmt);
+
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, assign ? "Added production line (+1 MIL)" : "Added production line (0 MIL free)");
+    }
+    return 0;
+}
+
+int engine_remove_production_line(HoIDB *db,
+                                  int nation_id,
+                                  int line_id,
+                                  char *out_msg,
+                                  size_t msg_sz) {
+    if (!db) return -1;
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "DELETE FROM production_lines WHERE id = ?1 AND nation_id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, line_id);
+    sqlite3_bind_int(stmt, 2, nation_id);
+    int ok = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(stmt);
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Removed production line");
+    return 0;
+}
+
+int engine_recruit_division(HoIDB *db,
+                            int nation_id,
+                            int template_id,
+                            int province_id,
+                            char *out_msg,
+                            size_t msg_sz) {
+    if (!db || nation_id <= 0 || template_id <= 0) return -1;
+
+    DbNation nations[32];
+    int ncount = 0;
+    DbProvince provs[128];
+    int pcount = 0;
+    DbUnitTemplate tpls[16];
+    int tcount = 0;
+
+    if (db_load_nations(db, nations, 32, &ncount) != 0 ||
+        db_load_provinces(db, provs, 128, &pcount) != 0 ||
+        db_load_unit_templates(db, tpls, 16, &tcount) != 0) {
+        return -1;
+    }
+
+    int ni = find_nation_idx(nations, ncount, nation_id);
+    if (ni < 0) return -1;
+    if (nations[ni].manpower < 10000) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Need 10K manpower to deploy");
+        return -1;
+    }
+
+    const DbUnitTemplate *tpl = NULL;
+    for (int i = 0; i < tcount; i++) {
+        if (tpls[i].id == template_id) { tpl = &tpls[i]; break; }
+    }
+    if (!tpl) return -1;
+
+    int deploy_pid = 0;
+    int sel_idx = find_province_idx(provs, pcount, province_id);
+    if (sel_idx >= 0 && provs[sel_idx].controller_id == nation_id) {
+        deploy_pid = provs[sel_idx].id;
+    } else {
+        int cap_idx = find_province_idx(provs, pcount, nations[ni].capital_province_id);
+        if (cap_idx >= 0 && provs[cap_idx].controller_id == nation_id) {
+            deploy_pid = provs[cap_idx].id;
+        }
+    }
+    if (deploy_pid == 0) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "No controlled province for deployment");
+        return -1;
+    }
+
+    if (db_begin(db) != 0) return -1;
+    if (spend_political_power(db, nation_id, 25.0, out_msg, msg_sz) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    sqlite3 *conn = db_raw_handle(db);
+    sqlite3_stmt *s_ins = NULL;
+    sqlite3_stmt *s_mp = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) "
+            "VALUES (?1, ?2, ?3, NULL, 0.0, ?4, 100.0, 0);",
+            -1, &s_ins, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(conn,
+            "UPDATE nations SET manpower = manpower - 10000 WHERE id = ?1;",
+            -1, &s_mp, NULL) != SQLITE_OK) {
+        sqlite3_finalize(s_ins);
+        sqlite3_finalize(s_mp);
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(s_ins, 1, nation_id);
+    sqlite3_bind_int(s_ins, 2, template_id);
+    sqlite3_bind_int(s_ins, 3, deploy_pid);
+    sqlite3_bind_double(s_ins, 4, tpl->max_org);
+
+    sqlite3_bind_int(s_mp, 1, nation_id);
+
+    int ok = (sqlite3_step(s_ins) == SQLITE_DONE && sqlite3_step(s_mp) == SQLITE_DONE) ? 0 : -1;
+    sqlite3_finalize(s_ins);
+    sqlite3_finalize(s_mp);
+
+    if (ok != 0 || db_update_supply(db, NULL) != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    int dp_idx = find_province_idx(provs, pcount, deploy_pid);
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, "Deployed %s in %s",
+                 tpl->name, dp_idx >= 0 ? provs[dp_idx].name : "capital");
+    }
+    return 0;
+}
+
+int engine_build_factory(HoIDB *db,
+                         int nation_id,
+                         int province_id,
+                         bool is_mil,
+                         char *out_msg,
+                         size_t msg_sz) {
+    if (!db || nation_id <= 0 || province_id <= 0) return -1;
+
+    DbProvince provs[128];
+    int pcount = 0;
+    if (db_load_provinces(db, provs, 128, &pcount) != 0) return -1;
+    int pi = find_province_idx(provs, pcount, province_id);
+    if (pi < 0 || provs[pi].controller_id != nation_id) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Must control province to build");
+        return -1;
+    }
+
+    if (db_begin(db) != 0) return -1;
+    if (spend_political_power(db, nation_id, 40.0, out_msg, msg_sz) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    const char *sql = is_mil
+        ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
+        : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db), sql, -1, &stmt, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, province_id);
+    int ok = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(stmt);
+
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, "Built +1 %s factory in %s", is_mil ? "MIL" : "CIV", provs[pi].name);
+    }
+    return 0;
+}
+
 static int step_economy_and_production(HoIDB *db,
                                        const DbNation *nations,
                                        int nation_count,
@@ -192,7 +627,7 @@ static int step_economy_and_production(HoIDB *db,
     /* Daily PP and Manpower income for active nations */
     const char *sql_income =
         "UPDATE nations "
-        "SET political_power = political_power + 0.5, "
+        "SET political_power = political_power + 1.0, "
         "    manpower = manpower + 250 "
         "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = nations.id);";
     if (sqlite3_exec(conn, sql_income, NULL, NULL, &err) != SQLITE_OK) {
@@ -200,10 +635,10 @@ static int step_economy_and_production(HoIDB *db,
         return -1;
     }
 
-    /* Advance production lines */
+    /* Advance production lines (~17 days per Infantry div with 10 MIL) */
     const char *sql_prod_adv =
         "UPDATE production_lines "
-        "SET progress = progress + factories_assigned * 2.2 "
+        "SET progress = progress + factories_assigned * 0.35 "
         "WHERE factories_assigned > 0 "
         "  AND EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = production_lines.nation_id);";
     if (sqlite3_exec(conn, sql_prod_adv, NULL, NULL, &err) != SQLITE_OK) {
@@ -394,6 +829,50 @@ int engine_step_day(HoIDB *db) {
         return -1;
     }
 
+    /* AI allocates spare military factories automatically */
+    sqlite3 *conn = db_raw_handle(db);
+    for (int ni = 0; ni < nation_count; ni++) {
+        if (nations[ni].is_player) continue;
+        DbNationEconomy econ = {0};
+        if (db_get_nation_economy(db, nations[ni].id, &econ) != 0) continue;
+        if (econ.factories_mil > econ.assigned_mil_factories) {
+            int spare = econ.factories_mil - econ.assigned_mil_factories;
+            sqlite3_stmt *s_chk = NULL;
+            int line_id = 0;
+            if (sqlite3_prepare_v2(conn,
+                    "SELECT id FROM production_lines WHERE nation_id = ?1 ORDER BY id LIMIT 1;",
+                    -1, &s_chk, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(s_chk, 1, nations[ni].id);
+                if (sqlite3_step(s_chk) == SQLITE_ROW) {
+                    line_id = sqlite3_column_int(s_chk, 0);
+                }
+                sqlite3_finalize(s_chk);
+            }
+            if (line_id > 0) {
+                sqlite3_stmt *s_add = NULL;
+                if (sqlite3_prepare_v2(conn,
+                        "UPDATE production_lines SET factories_assigned = factories_assigned + ?1 WHERE id = ?2;",
+                        -1, &s_add, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(s_add, 1, spare);
+                    sqlite3_bind_int(s_add, 2, line_id);
+                    sqlite3_step(s_add);
+                    sqlite3_finalize(s_add);
+                }
+            } else if (econ.provinces_controlled > 0) {
+                sqlite3_stmt *s_new = NULL;
+                if (sqlite3_prepare_v2(conn,
+                        "INSERT INTO production_lines (nation_id, template_id, factories_assigned, progress) "
+                        "VALUES (?1, 1, ?2, 0.0);",
+                        -1, &s_new, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(s_new, 1, nations[ni].id);
+                    sqlite3_bind_int(s_new, 2, spare);
+                    sqlite3_step(s_new);
+                    sqlite3_finalize(s_new);
+                }
+            }
+        }
+    }
+
     /* AI issues orders before movement tick */
     if (step_ai_orders(db, nations, nation_count, provs, prov_count, units, unit_count) != 0) {
         db_rollback(db);
@@ -522,7 +1001,6 @@ int engine_step_day(HoIDB *db) {
     }
 
     /* Persist updated unit states & deletions */
-    sqlite3 *conn = db_raw_handle(db);
     sqlite3_stmt *s_upd = NULL;
     sqlite3_stmt *s_del = NULL;
     if (sqlite3_prepare_v2(conn,

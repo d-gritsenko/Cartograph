@@ -1,14 +1,15 @@
 #include "ui/hud.h"
 
+#include "engine/engine.h"
 #include <stdio.h>
 #include <string.h>
 
 #define HUD_TOP_H      52
 #define HUD_SUB_H      30
 #define HUD_BAR_TOTAL  (HUD_TOP_H + HUD_SUB_H)
-#define INSP_W         350
-#define INSP_H         270
-#define DRAWER_W       370
+#define INSP_W         360
+#define INSP_H         285
+#define DRAWER_W       410
 
 static const Color COL_BG_DARK    = {20, 23, 28, 242};
 static const Color COL_BG_PANEL   = {26, 30, 37, 244};
@@ -32,7 +33,7 @@ static bool ui_button(Rectangle r, const char *label, bool active) {
     DrawRectangleRec(r, bg);
     DrawRectangleLinesEx(r, 1.0f, border);
 
-    int fs = 12;
+    int fs = r.height <= 18.0f ? 10 : 12;
     int tw = MeasureText(label, fs);
     int tx = (int)(r.x + (r.width - (float)tw) * 0.5f);
     int ty = (int)(r.y + (r.height - (float)fs) * 0.5f);
@@ -47,7 +48,7 @@ static Rectangle inspector_rect(int screen_h) {
 
 static Rectangle drawer_rect(int screen_h) {
     float max_h = (float)(screen_h - HUD_BAR_TOTAL - 24);
-    float h = max_h < 420.0f ? max_h : 420.0f;
+    float h = max_h < 460.0f ? max_h : 460.0f;
     return (Rectangle){12.0f, (float)(HUD_BAR_TOTAL + 10), (float)DRAWER_W, h};
 }
 
@@ -106,6 +107,14 @@ static void format_manpower(int mp, char *buf, size_t sz) {
     } else {
         snprintf(buf, sz, "%d", mp);
     }
+}
+
+static const char *short_tpl_tag(const char *name) {
+    if (strstr(name, "Panzer"))    return "ARM";
+    if (strstr(name, "Motorized")) return "MOT";
+    if (strstr(name, "Mountain"))  return "MTN";
+    if (strstr(name, "Garrison"))  return "GAR";
+    return "INF";
 }
 
 static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_w) {
@@ -196,12 +205,13 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
     }
 }
 
-static void draw_province_inspector(HudState *hud, const WorldSnapshot *world,
+static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapshot *world,
                                     int province_id, int screen_h) {
     const DbProvince *prov = world_find_province(world, province_id);
     if (!prov) {
-        return;
+        return false;
     }
+    bool dirty = false;
     const DbNation *owner = world_find_nation(world, prov->owner_id);
     const DbNation *ctrl = world_find_nation(world, prov->controller_id);
 
@@ -216,10 +226,10 @@ static void draw_province_inspector(HudState *hud, const WorldSnapshot *world,
     DrawText(prov->name, x, y, 16, COL_ACCENT);
     int tw = MeasureText(prov->terrain, 11);
     DrawText(prov->terrain, x + w - tw, y + 3, 11, COL_TEXT_DIM);
-    y += 24;
+    y += 23;
 
     DrawLine(x, y, x + w, y, COL_BORDER);
-    y += 8;
+    y += 7;
 
     Color ctrl_col = ctrl ? map_parse_hex_color(ctrl->color_hex) : COL_TEXT_DIM;
     DrawRectangle(x, y + 1, 10, 10, ctrl_col);
@@ -234,22 +244,37 @@ static void draw_province_inspector(HudState *hud, const WorldSnapshot *world,
                  ctrl ? ctrl->tag : "?", owner ? owner->tag : "?");
     }
     DrawText(ctrl_line, x + 16, y, 12, COL_TEXT);
-    y += 18;
+    y += 17;
 
     if (prov->controller_id == world->player_nation.id) {
         bool sup = world_is_province_supplied(world, prov->id);
         DrawText(sup ? "Supply: Connected to Capital" : "Supply: CUT OFF (Encircled)",
                  x, y, 11, sup ? COL_GREEN : COL_RED);
-        y += 16;
+        y += 15;
     }
 
     char econ_line[96];
     snprintf(econ_line, sizeof(econ_line),
-             "CIV: %d   MIL: %d   |   STL: %d  OIL: %d  RUB: %d",
+             "CIV:%d MIL:%d | STL:%d OIL:%d RUB:%d",
              prov->factories_civ, prov->factories_mil,
              prov->steel, prov->oil, prov->rubber);
     DrawText(econ_line, x, y, 11, COL_TEXT_DIM);
-    y += 18;
+
+    if (prov->controller_id == world->player_nation.id) {
+        if (ui_button((Rectangle){(float)(x + w - 104), (float)(y - 2), 50.0f, 16.0f}, "+CIV", false)) {
+            engine_build_factory(db, world->player_nation.id, prov->id, false,
+                                 hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.0f;
+            dirty = true;
+        }
+        if (ui_button((Rectangle){(float)(x + w - 50), (float)(y - 2), 50.0f, 16.0f}, "+MIL", false)) {
+            engine_build_factory(db, world->player_nation.id, prov->id, true,
+                                 hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.0f;
+            dirty = true;
+        }
+    }
+    y += 19;
 
     DrawLine(x, y, x + w, y, COL_BORDER);
     y += 7;
@@ -307,6 +332,7 @@ static void draw_province_inspector(HudState *hud, const WorldSnapshot *world,
     if (shown == 0) {
         DrawText("None", x, y, 11, COL_TEXT_DIM);
     }
+    return dirty;
 }
 
 static int draw_wrapped_text(const char *text, int x, int y, int max_w, int font_sz, Color col) {
@@ -344,57 +370,164 @@ static int draw_wrapped_text(const char *text, int x, int y, int max_w, int font
     return y;
 }
 
-static void draw_side_drawer(const HudState *hud, const WorldSnapshot *world, int screen_h) {
-    if (hud->active_drawer == HUD_DRAWER_NONE) {
-        return;
+static void lookup_diplomacy_for(const HudState *hud, const WorldSnapshot *world,
+                                 int other_id, const char **out_rel, int *out_op) {
+    *out_rel = "NEUTRAL";
+    *out_op = 0;
+    for (int i = 0; i < hud->diplomacy_count; i++) {
+        const DbDiplomacy *d = &hud->diplomacy[i];
+        if ((d->nation_a_id == world->player_nation.id && d->nation_b_id == other_id) ||
+            (d->nation_b_id == world->player_nation.id && d->nation_a_id == other_id)) {
+            *out_rel = d->relation_type;
+            *out_op = d->opinion;
+            return;
+        }
     }
+}
+
+static bool draw_side_drawer(HudState *hud,
+                             HoIDB *db,
+                             const WorldSnapshot *world,
+                             int screen_h,
+                             int *selected_province_id,
+                             Camera2D *camera) {
+    if (hud->active_drawer == HUD_DRAWER_NONE) {
+        return false;
+    }
+    bool dirty = false;
     Rectangle r = drawer_rect(screen_h);
     DrawRectangleRec(r, COL_BG_PANEL);
     DrawRectangleLinesEx(r, 1.0f, COL_BORDER);
 
+    Vector2 mouse = GetMousePosition();
+    float wheel = CheckCollisionPointRec(mouse, r) ? GetMouseWheelMove() : 0.0f;
+
     int x = (int)r.x + 12;
     int y = (int)r.y + 10;
     int w = (int)r.width - 24;
-    int max_y = (int)(r.y + r.height - 16);
+    int max_y = (int)(r.y + r.height - 14);
 
     const char *title = "";
     switch (hud->active_drawer) {
-        case HUD_DRAWER_DIPLOMACY:  title = "Diplomacy"; break;
+        case HUD_DRAWER_DIPLOMACY:  title = "Diplomacy (PP: War 20 | Ally 30 | Peace 40 | +Op 15)"; break;
         case HUD_DRAWER_PRODUCTION: title = "Military Production"; break;
-        case HUD_DRAWER_ARMY:       title = "Armed Forces"; break;
+        case HUD_DRAWER_ARMY:       title = "Army & Division Templates"; break;
         case HUD_DRAWER_EVENTS:     title = "Event Log"; break;
         default: break;
     }
-    DrawText(title, x, y, 15, COL_ACCENT);
-    y += 24;
+    DrawText(title, x, y, 12, COL_ACCENT);
+    y += 22;
     DrawLine(x, y, x + w, y, COL_BORDER);
-    y += 10;
+    y += 8;
 
     if (hud->active_drawer == HUD_DRAWER_DIPLOMACY) {
-        for (int i = 0; i < hud->diplomacy_count && y + 18 <= max_y; i++) {
-            const DbDiplomacy *d = &hud->diplomacy[i];
-            const char *other_tag = (d->nation_a_id == world->player_nation.id) ? d->tag_b : d->tag_a;
-            Color rel_col = COL_TEXT_DIM;
-            if (strcmp(d->relation_type, "WAR") == 0) rel_col = COL_RED;
-            else if (strcmp(d->relation_type, "ALLIANCE") == 0) rel_col = COL_BLUE;
-
-            char line[96];
-            snprintf(line, sizeof(line), "%-4s  |  %-9s  (Opinion: %+d)",
-                     other_tag, d->relation_type, d->opinion);
-            DrawText(line, x, y, 12, rel_col);
-            y += 20;
+        int other_ids[32];
+        int other_count = 0;
+        for (int i = 0; i < world->nation_count; i++) {
+            if (world->nations[i].id != world->player_nation.id) {
+                other_ids[other_count++] = i;
+            }
         }
-        if (hud->diplomacy_count == 0) {
-            DrawText("No active treaties or wars.", x, y, 12, COL_TEXT_DIM);
+
+        if (wheel != 0.0f) {
+            hud->diplo_scroll -= (int)wheel * 2;
+        }
+        int visible_rows = (max_y - y) / 24;
+        if (visible_rows < 1) visible_rows = 1;
+        int max_scroll = other_count > visible_rows ? other_count - visible_rows : 0;
+        if (hud->diplo_scroll < 0) hud->diplo_scroll = 0;
+        if (hud->diplo_scroll > max_scroll) hud->diplo_scroll = max_scroll;
+
+        for (int idx = hud->diplo_scroll; idx < other_count && y + 22 <= max_y; idx++) {
+            const DbNation *n = &world->nations[other_ids[idx]];
+            const char *rel = "NEUTRAL";
+            int op = 0;
+            lookup_diplomacy_for(hud, world, n->id, &rel, &op);
+
+            Color swatch = map_parse_hex_color(n->color_hex);
+            DrawRectangle(x, y + 4, 8, 12, swatch);
+
+            Color rel_col = COL_TEXT_DIM;
+            if (strcmp(rel, "WAR") == 0) rel_col = COL_RED;
+            else if (strcmp(rel, "ALLIANCE") == 0) rel_col = COL_BLUE;
+
+            char info[64];
+            snprintf(info, sizeof(info), "[%s] %-7.7s (%+d)", n->tag, rel, op);
+            DrawText(info, x + 13, y + 4, 11, rel_col);
+
+            float bx = (float)(x + w - 166);
+            if (strcmp(rel, "WAR") == 0) {
+                if (ui_button((Rectangle){bx, (float)y, 52.0f, 18.0f}, "Peace", false)) {
+                    engine_set_diplomacy(db, world->player_nation.id, n->id, "PEACE",
+                                         hud->status_msg, sizeof(hud->status_msg));
+                    hud->status_timer = 3.0f;
+                    dirty = true;
+                }
+            } else {
+                if (ui_button((Rectangle){bx, (float)y, 44.0f, 18.0f}, "War", false)) {
+                    engine_set_diplomacy(db, world->player_nation.id, n->id, "WAR",
+                                         hud->status_msg, sizeof(hud->status_msg));
+                    hud->status_timer = 3.0f;
+                    dirty = true;
+                }
+                if (strcmp(rel, "ALLIANCE") != 0) {
+                    if (ui_button((Rectangle){bx + 48.0f, (float)y, 44.0f, 18.0f}, "Ally", false)) {
+                        engine_set_diplomacy(db, world->player_nation.id, n->id, "ALLIANCE",
+                                             hud->status_msg, sizeof(hud->status_msg));
+                        hud->status_timer = 3.0f;
+                        dirty = true;
+                    }
+                }
+                if (ui_button((Rectangle){bx + 96.0f, (float)y, 42.0f, 18.0f}, "+Op", false)) {
+                    engine_set_diplomacy(db, world->player_nation.id, n->id, "IMPROVE",
+                                         hud->status_msg, sizeof(hud->status_msg));
+                    hud->status_timer = 3.0f;
+                    dirty = true;
+                }
+            }
+            if (ui_button((Rectangle){(float)(x + w - 24), (float)y, 24.0f, 18.0f}, "Go", false)) {
+                const DbProvince *cap = world_find_province(world, n->capital_province_id);
+                if (cap && camera) {
+                    camera->target = (Vector2){(float)cap->center_x, (float)cap->center_y};
+                    *selected_province_id = cap->id;
+                }
+            }
+            y += 24;
         }
     } else if (hud->active_drawer == HUD_DRAWER_PRODUCTION) {
-        for (int i = 0; i < hud->production_count && y + 38 <= max_y; i++) {
+        char fac_hdr[80];
+        snprintf(fac_hdr, sizeof(fac_hdr), "MIL Factories Assigned: %d / %d",
+                 world->player_econ.assigned_mil_factories, world->player_econ.factories_mil);
+        DrawText(fac_hdr, x, y, 12, COL_TEXT);
+        y += 22;
+
+        for (int i = 0; i < hud->production_count && y + 40 <= max_y - 54; i++) {
             const DbProductionLine *pl = &hud->production[i];
             char line[96];
-            snprintf(line, sizeof(line), "%s  [%d MIL]  (%.0f/%.0f)",
+            snprintf(line, sizeof(line), "%-18.18s  %d MIL (%.0f/%.0f)",
                      pl->template_name, pl->factories_assigned, pl->progress, pl->prod_cost);
-            DrawText(line, x, y, 12, COL_TEXT);
-            y += 16;
+            DrawText(line, x, y, 11, COL_TEXT);
+
+            float bx = (float)(x + w - 74);
+            if (ui_button((Rectangle){bx, (float)(y - 2), 20.0f, 17.0f}, "-", false)) {
+                engine_adjust_production(db, world->player_nation.id, pl->id, -1,
+                                         hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            if (ui_button((Rectangle){bx + 24.0f, (float)(y - 2), 20.0f, 17.0f}, "+", false)) {
+                engine_adjust_production(db, world->player_nation.id, pl->id, 1,
+                                         hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            if (ui_button((Rectangle){bx + 48.0f, (float)(y - 2), 24.0f, 17.0f}, "X", false)) {
+                engine_remove_production_line(db, world->player_nation.id, pl->id,
+                                              hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            y += 17;
 
             float pct = pl->prod_cost > 0.0 ? (float)(pl->progress / pl->prod_cost) : 0.0f;
             if (pct > 1.0f) pct = 1.0f;
@@ -404,30 +537,92 @@ static void draw_side_drawer(const HudState *hud, const WorldSnapshot *world, in
             DrawRectangleLinesEx(bar, 1.0f, COL_BORDER);
             y += 18;
         }
-        if (hud->production_count == 0) {
-            DrawText("No active production lines.", x, y, 12, COL_TEXT_DIM);
+
+        DrawLine(x, max_y - 46, x + w, max_y - 46, COL_BORDER);
+        DrawText("Add Production Line:", x, max_y - 40, 11, COL_TEXT_DIM);
+        float px = (float)x;
+        for (int t = 0; t < world->template_count && t < 5; t++) {
+            char lbl[12];
+            snprintf(lbl, sizeof(lbl), "+%s", short_tpl_tag(world->templates[t].name));
+            if (ui_button((Rectangle){px, (float)(max_y - 22), 68.0f, 20.0f}, lbl, false)) {
+                engine_add_production_line(db, world->player_nation.id, world->templates[t].id,
+                                           hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            px += 74.0f;
         }
     } else if (hud->active_drawer == HUD_DRAWER_ARMY) {
-        for (int i = 0; i < world->unit_count && y + 18 <= max_y; i++) {
-            const DbUnit *u = &world->units[i];
-            if (u->nation_id != world->player_nation.id) {
-                continue;
+        DrawText("Templates (Deploy: 10K MP + 25 PP):", x, y, 11, COL_TEXT_DIM);
+        y += 17;
+        for (int t = 0; t < world->template_count; t++) {
+            const DbUnitTemplate *ut = &world->templates[t];
+            char tline[96];
+            snprintf(tline, sizeof(tline), "%-18.18s A:%.0f D:%.0f O:%.0f",
+                     ut->name, ut->attack, ut->defense, ut->max_org);
+            DrawText(tline, x, y + 2, 11, COL_TEXT);
+            if (ui_button((Rectangle){(float)(x + w - 58), (float)y, 58.0f, 17.0f}, "Deploy", false)) {
+                engine_recruit_division(db, world->player_nation.id, ut->id, *selected_province_id,
+                                        hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 3.0f;
+                dirty = true;
             }
+            y += 20;
+        }
+
+        DrawLine(x, y + 2, x + w, y + 2, COL_BORDER);
+        y += 8;
+        DrawText("Player Divisions (click to focus):", x, y, 11, COL_TEXT_DIM);
+        y += 16;
+
+        int my_indices[256];
+        int my_count = 0;
+        for (int i = 0; i < world->unit_count; i++) {
+            if (world->units[i].nation_id == world->player_nation.id) {
+                my_indices[my_count++] = i;
+            }
+        }
+        if (wheel != 0.0f) {
+            hud->army_scroll -= (int)wheel * 2;
+        }
+        int vis = (max_y - y) / 18;
+        if (vis < 1) vis = 1;
+        int max_sc = my_count > vis ? my_count - vis : 0;
+        if (hud->army_scroll < 0) hud->army_scroll = 0;
+        if (hud->army_scroll > max_sc) hud->army_scroll = max_sc;
+
+        for (int k = hud->army_scroll; k < my_count && y + 17 <= max_y; k++) {
+            const DbUnit *u = &world->units[my_indices[k]];
             const DbProvince *p = world_find_province(world, u->province_id);
             const DbProvince *t = u->target_province_id > 0
                                     ? world_find_province(world, u->target_province_id)
                                     : NULL;
+
+            Rectangle row = {(float)(x - 3), (float)(y - 1), (float)(w + 6), 16.0f};
+            bool hov = CheckCollisionPointRec(mouse, row);
+            if (hov) {
+                DrawRectangleRec(row, (Color){44, 52, 62, 180});
+            }
+            if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && p) {
+                *selected_province_id = p->id;
+                hud->selected_unit_ids[0] = u->id;
+                hud->selected_unit_count = 1;
+                if (camera) {
+                    camera->target = (Vector2){(float)p->center_x, (float)p->center_y};
+                }
+            }
+
             char line[192];
             if (t) {
-                snprintf(line, sizeof(line), "#%d %-15.15s %s -> %s",
+                snprintf(line, sizeof(line), "#%d %-14.14s %s -> %s",
                          u->id, u->template_name, p ? p->name : "?", t->name);
             } else {
-                snprintf(line, sizeof(line), "#%d %-16.16s @ %-15s%s",
+                snprintf(line, sizeof(line), "#%d %-15.15s @ %-15s%s",
                          u->id, u->template_name, p ? p->name : "?",
                          u->is_encircled ? " [ENC]" : "");
             }
-            DrawText(line, x, y, 11, u->is_encircled ? COL_RED : COL_TEXT);
-            y += 17;
+            DrawText(line, x, y + 1, 10, u->is_encircled ? COL_RED : COL_TEXT);
+            y += 18;
         }
     } else if (hud->active_drawer == HUD_DRAWER_EVENTS) {
         for (int i = 0; i < world->event_count && y + 32 <= max_y; i++) {
@@ -440,6 +635,7 @@ static void draw_side_drawer(const HudState *hud, const WorldSnapshot *world, in
             y += 6;
         }
     }
+    return dirty;
 }
 
 static void draw_status_banner(const HudState *hud, int screen_w) {
@@ -494,12 +690,15 @@ static void draw_bottom_right_hint(const WorldSnapshot *world,
     }
 }
 
-void hud_update_and_draw(HudState *hud,
+bool hud_update_and_draw(HudState *hud,
+                         HoIDB *db,
                          const WorldSnapshot *world,
                          int hovered_province_id,
-                         int selected_province_id) {
+                         int *selected_province_id,
+                         Camera2D *camera) {
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
+    bool dirty = false;
 
     if (hud->status_timer > 0.0f) {
         hud->status_timer -= GetFrameTime();
@@ -508,9 +707,14 @@ void hud_update_and_draw(HudState *hud,
 
     draw_top_bars(hud, world, sw);
     draw_status_banner(hud, sw);
-    draw_side_drawer(hud, world, sh);
-    if (selected_province_id > 0) {
-        draw_province_inspector(hud, world, selected_province_id, sh);
+    if (draw_side_drawer(hud, db, world, sh, selected_province_id, camera)) {
+        dirty = true;
+    }
+    if (*selected_province_id > 0) {
+        if (draw_province_inspector(hud, db, world, *selected_province_id, sh)) {
+            dirty = true;
+        }
     }
     draw_bottom_right_hint(world, hovered_province_id, sw, sh);
+    return dirty;
 }

@@ -58,6 +58,7 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         db_load_neighbors(db, world->neighbors, MAP_MAX_NEIGHBORS, &world->neighbor_count) != 0 ||
         db_load_units(db, world->units, MAP_MAX_UNITS, &world->unit_count) != 0 ||
         db_load_events(db, world->events, MAP_MAX_EVENTS, &world->event_count) != 0 ||
+        db_load_unit_templates(db, world->templates, 16, &world->template_count) != 0 ||
         db_get_player_nation(db, &world->player_nation) != 0 ||
         db_get_nation_economy(db, world->player_nation.id, &world->player_econ) != 0 ||
         db_get_supplied_provinces(db, world->player_nation.id,
@@ -276,7 +277,10 @@ int app_run(const char *db_path) {
                          hud.selected_unit_ids, hud.selected_unit_count);
         EndMode2D();
 
-        hud_update_and_draw(&hud, &world, hovered_province_id, selected_province_id);
+        if (hud_update_and_draw(&hud, db, &world, hovered_province_id,
+                                &selected_province_id, &camera)) {
+            load_world_snapshot(db, &world, &hud);
+        }
         EndDrawing();
     }
 

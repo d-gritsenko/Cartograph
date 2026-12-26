@@ -15,14 +15,22 @@ int main(void) {
     assert(db_open(&db, db_path) == 0);
     assert(db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
 
-    DbNation ger = {0};
+    DbNation ger = {0}, ita = {0}, swe = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
+    assert(db_get_nation_by_tag(db, "ITA", &ita) == 0);
+    assert(db_get_nation_by_tag(db, "SWE", &swe) == 0);
 
-    /* Order GER divisions in Silesia (18) to attack Krakow (32) */
+    /* Stage 4: Diplomacy actions (Alliance with ITA, War with DEN/SWE check) */
+    char msg[96] = {0};
+    assert(engine_set_diplomacy(db, ger.id, ita.id, "ALLIANCE", msg, sizeof(msg)) == 0);
+    char rel[16] = {0};
+    assert(db_get_diplomacy_relation(db, ger.id, ita.id, rel, sizeof(rel)) == 0);
+    assert(strcmp(rel, "ALLIANCE") == 0);
+
+    /* Neutral Sweden (27) cannot be entered before war */
     DbUnit units[256];
     int unit_count = 0;
     assert(db_load_units(db, units, 256, &unit_count) == 0);
-
     int silesia_ids[16];
     int silesia_cnt = 0;
     for (int i = 0; i < unit_count; i++) {
@@ -31,23 +39,36 @@ int main(void) {
         }
     }
     assert(silesia_cnt == 3);
-
-    char msg[96] = {0};
-    assert(engine_issue_move_order(db, ger.id, silesia_ids, silesia_cnt, 32, msg, sizeof(msg)) == 0);
-
-    /* Neutral Sweden (27) cannot be entered */
     assert(engine_issue_move_order(db, ger.id, silesia_ids, silesia_cnt, 27, msg, sizeof(msg)) != 0);
 
-    /* Simulate 20 days and verify date advances in dd.mm.yy format and combat resolves */
-    for (int d = 0; d < 20; d++) {
+    /* Stage 4: Production management + factory construction + division deployment */
+    DbProductionLine lines[16];
+    int lcount = 0;
+    assert(db_load_production_lines(db, ger.id, lines, 16, &lcount) == 0);
+    assert(lcount == 2);
+    assert(engine_adjust_production(db, ger.id, lines[0].id, 1, msg, sizeof(msg)) == 0);
+    assert(engine_add_production_line(db, ger.id, 4, msg, sizeof(msg)) == 0);
+    assert(db_load_production_lines(db, ger.id, lines, 16, &lcount) == 0);
+    assert(lcount == 3);
+    assert(engine_remove_production_line(db, ger.id, lines[2].id, msg, sizeof(msg)) == 0);
+
+    /* Deploy a new Infantry division in Brandenburg (17) -> costs 25 PP and 10K MP */
+    assert(engine_recruit_division(db, ger.id, 1, 17, msg, sizeof(msg)) == 0);
+    int prev_units = unit_count;
+    assert(db_load_units(db, units, 256, &unit_count) == 0);
+    assert(unit_count == prev_units + 1);
+
+    /* Order GER divisions in Silesia (18) to attack Krakow (32) and run 10 days */
+    assert(engine_issue_move_order(db, ger.id, silesia_ids, silesia_cnt, 32, msg, sizeof(msg)) == 0);
+    for (int d = 0; d < 10; d++) {
         assert(engine_step_day(db) == 0);
     }
 
     int day = 0;
     char date_str[32] = {0};
     assert(db_get_game_date(db, &day, date_str, sizeof(date_str)) == 0);
-    assert(day == 21);
-    assert(strcmp(date_str, "21.09.39") == 0);
+    assert(day == 11);
+    assert(strcmp(date_str, "11.09.39") == 0);
 
     DbProvince provs[64];
     int pcount = 0;
@@ -61,8 +82,17 @@ int main(void) {
     }
     assert(krakow_ctrl == ger.id);
 
+    /* Advance 10 more days and build +1 MIL factory in Brandenburg (17) */
+    for (int d = 0; d < 10; d++) {
+        assert(engine_step_day(db) == 0);
+    }
+    assert(db_get_game_date(db, &day, date_str, sizeof(date_str)) == 0);
+    assert(day == 21);
+    assert(strcmp(date_str, "21.09.39") == 0);
+    assert(engine_build_factory(db, ger.id, 17, true, msg, sizeof(msg)) == 0);
+
     db_close(db);
-    printf("Stage 3 simulation engine test passed: date=%s (day %d), Krakow captured by GER.\n",
-           date_str, day);
+    printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, diplomacy/production/recruit/AI OK.\n",
+           date_str);
     return 0;
 }

@@ -757,6 +757,44 @@ int db_load_production_lines(HoIDB *db, int nation_id, DbProductionLine *out_arr
     return 0;
 }
 
+int db_load_unit_templates(HoIDB *db, DbUnitTemplate *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT id, name, attack, defense, max_org, supply_use, prod_cost "
+        "FROM unit_templates ORDER BY id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbUnitTemplate *ut = &out_arr[count];
+            memset(ut, 0, sizeof(*ut));
+            ut->id = sqlite3_column_int(stmt, 0);
+            copy_str(ut->name, sizeof(ut->name), sqlite3_column_text(stmt, 1));
+            ut->attack = sqlite3_column_double(stmt, 2);
+            ut->defense = sqlite3_column_double(stmt, 3);
+            ut->max_org = sqlite3_column_double(stmt, 4);
+            ut->supply_use = sqlite3_column_double(stmt, 5);
+            ut->prod_cost = sqlite3_column_double(stmt, 6);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
 int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count) {
     if (!db || !out_arr || !out_count) {
         return -1;

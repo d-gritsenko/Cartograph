@@ -102,6 +102,16 @@ typedef struct {
 
 typedef struct {
     int id;
+    char name[48];
+    double attack;
+    double defense;
+    double max_org;
+    double supply_use;
+    double prod_cost;
+} DbUnitTemplate;
+
+typedef struct {
+    int id;
     int nation_id;
     int template_id;
     char template_name[48];
@@ -141,6 +151,7 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count);
 int db_load_frontline(HoIDB *db, int nation_id, DbFrontlineEdge *out_arr, int max_count, int *out_count);
 int db_load_diplomacy(HoIDB *db, int nation_id, DbDiplomacy *out_arr, int max_count, int *out_count);
 int db_load_production_lines(HoIDB *db, int nation_id, DbProductionLine *out_arr, int max_count, int *out_count);
+int db_load_unit_templates(HoIDB *db, DbUnitTemplate *out_arr, int max_count, int *out_count);
 int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count);
 
 int db_get_diplomacy_relation(HoIDB *db, int nation_a, int nation_b, char *out_rel, size_t rel_sz);

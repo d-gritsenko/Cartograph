@@ -1,6 +1,7 @@
 #ifndef HOI_HUD_H
 #define HOI_HUD_H
 
+#include "db/db.h"
 #include "ui/map_render.h"
 #include <stdbool.h>
 
@@ -21,6 +22,9 @@ typedef struct {
     int selected_unit_ids[64];
     int selected_unit_count;
 
+    int diplo_scroll;
+    int army_scroll;
+
     char status_msg[96];
     float status_timer;
 
@@ -35,9 +39,11 @@ void hud_init(HudState *hud);
 bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int screen_h,
                      int selected_province_id);
 void hud_select_province_units(HudState *hud, const WorldSnapshot *world, int province_id);
-void hud_update_and_draw(HudState *hud,
+bool hud_update_and_draw(HudState *hud,
+                         HoIDB *db,
                          const WorldSnapshot *world,
                          int hovered_province_id,
-                         int selected_province_id);
+                         int *selected_province_id,
+                         Camera2D *camera);
 
 #endif
