@@ -74,6 +74,22 @@ int main(void) {
     assert(ger_econ.provinces_controlled == 8);
     assert(ger_econ.factories_mil == 26);
     assert(ger_econ.steel == 50);
+    assert(ger_econ.raw_materials == 53); /* steel 50 + rubber 3 */
+    assert(ger_econ.fuel == 2);
+    assert(ger_econ.food > 0);
+    assert(ger_econ.budget_income > 0);
+
+    DbEscalationRegion regs[8];
+    int reg_count = 0;
+    assert(db_load_escalation_regions(db, regs, 8, &reg_count) == 0);
+    assert(reg_count == 4);
+    DbNationThreat threats[32];
+    int threat_count = 0;
+    assert(db_load_nation_threats(db, threats, 32, &threat_count) == 0);
+    assert(threat_count == 23);
+    double global_esc = 0.0;
+    assert(db_get_global_escalation(db, &global_esc) == 0);
+    assert(global_esc >= 70.0);
 
     DbFrontlineEdge front[64];
     int front_count = 0;

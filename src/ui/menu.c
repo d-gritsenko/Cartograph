@@ -1,5 +1,7 @@
 #include "ui/menu.h"
 
+#include "ui/i18n.h"
+#include "ui/icons.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -14,19 +16,19 @@ static const Color M_TEXT       = {220, 226, 236, 255};
 static const Color M_TEXT_DIM   = {142, 152, 168, 255};
 static const Color M_GREEN      = {132, 178, 124, 255};
 
-static bool menu_button(Rectangle r, const char *label, int font_sz, bool accent_border) {
+static bool menu_button(Rectangle r, const char *label, int font_sz, bool active) {
     Vector2 m = GetMousePosition();
     bool hov = CheckCollisionPointRec(m, r);
-    Color bg = hov ? M_BG_BTN_HOV : (accent_border ? M_BG_BTN_ACT : M_BG_BTN);
-    Color br = (hov || accent_border) ? M_ACCENT : M_BORDER;
+    Color bg = hov ? M_BG_BTN_HOV : (active ? M_BG_BTN_ACT : M_BG_BTN);
+    Color br = (hov || active) ? M_ACCENT : M_BORDER;
 
     DrawRectangleRec(r, bg);
-    DrawRectangleLinesEx(r, accent_border ? 1.5f : 1.0f, br);
+    DrawRectangleLinesEx(r, active ? 1.5f : 1.0f, br);
 
-    int tw = MeasureText(label, font_sz);
+    int tw = ui_measure_text(label, font_sz);
     int tx = (int)(r.x + (r.width - (float)tw) * 0.5f);
     int ty = (int)(r.y + (r.height - (float)font_sz) * 0.5f);
-    DrawText(label, tx, ty, font_sz, (hov || accent_border) ? M_ACCENT : M_TEXT);
+    ui_draw_text(label, tx, ty, font_sz, (hov || active) ? M_ACCENT : M_TEXT);
 
     return hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
@@ -41,7 +43,8 @@ void menu_refresh_saves(MenuState *menu) {
     menu->save_count = 0;
     menu->save_scroll = 0;
     if (saves_list(menu->saves, SAVES_MAX_COUNT, &menu->save_count) != 0) {
-        snprintf(menu->err_msg, sizeof(menu->err_msg), "Failed to read saves directory");
+        snprintf(menu->err_msg, sizeof(menu->err_msg), "%s",
+                 i18n_t("Failed to read saves directory", "Не удалось прочитать каталог saves"));
     } else {
         menu->err_msg[0] = '\0';
     }
@@ -101,31 +104,44 @@ static MenuAction draw_title(MenuState *menu, int sw, int sh) {
     float cx = (float)sw * 0.5f;
     float cy = (float)sh * 0.5f;
 
-    Rectangle card = {cx - 210.0f, cy - 175.0f, 420.0f, 340.0f};
+    Rectangle card = {cx - 210.0f, cy - 190.0f, 420.0f, 380.0f};
     DrawRectangleRec(card, M_BG_PANEL);
     DrawRectangleLinesEx(card, 1.5f, M_BORDER);
 
     const char *title = "CARTOGRAPH";
-    int tw = MeasureText(title, 36);
-    DrawText(title, (int)(cx - (float)tw * 0.5f), (int)(card.y + 42.0f), 36, M_ACCENT);
+    int tw = ui_measure_text(title, 38);
+    ui_draw_text(title, (int)(cx - (float)tw * 0.5f), (int)(card.y + 38.0f), 38, M_ACCENT);
 
-    const char *sub = "EUROPE 1939  |  C11 + SQLITE3 + RAYLIB";
-    int sw2 = MeasureText(sub, 12);
-    DrawText(sub, (int)(cx - (float)sw2 * 0.5f), (int)(card.y + 88.0f), 12, M_TEXT_DIM);
+    const char *sub = i18n_t("EUROPE 1939  |  C11 + SQLITE3 + RAYLIB",
+                             "ЕВРОПА 1939  |  C11 + SQLITE3 + RAYLIB");
+    int sw2 = ui_measure_text(sub, 12);
+    ui_draw_text(sub, (int)(cx - (float)sw2 * 0.5f), (int)(card.y + 84.0f), 12, M_TEXT_DIM);
 
-    DrawLine((int)card.x + 40, (int)card.y + 120, (int)(card.x + card.width) - 40, (int)card.y + 120, M_BORDER);
+    DrawLine((int)card.x + 40, (int)card.y + 114, (int)(card.x + card.width) - 40, (int)card.y + 114, M_BORDER);
 
-    if (menu_button((Rectangle){cx - 140.0f, card.y + 148.0f, 280.0f, 54.0f}, "Game", 20, true)) {
+    if (menu_button((Rectangle){cx - 140.0f, card.y + 138.0f, 280.0f, 54.0f},
+                    i18n_t("Game", "Игра"), 22, true)) {
         menu_refresh_saves(menu);
         menu->screen = MENU_GAME_HUB;
     }
 
-    char info_buf[64];
-    snprintf(info_buf, sizeof(info_buf), "Saved campaigns: %d", menu->save_count);
-    int iw = MeasureText(info_buf, 11);
-    DrawText(info_buf, (int)(cx - (float)iw * 0.5f), (int)(card.y + 214.0f), 11, M_TEXT_DIM);
+    char info_buf[96];
+    snprintf(info_buf, sizeof(info_buf), "%s: %d",
+             i18n_t("Saved campaigns", "Сохранённых кампаний"), menu->save_count);
+    int iw = ui_measure_text(info_buf, 12);
+    ui_draw_text(info_buf, (int)(cx - (float)iw * 0.5f), (int)(card.y + 206.0f), 12, M_TEXT_DIM);
 
-    if (menu_button((Rectangle){cx - 90.0f, card.y + 258.0f, 180.0f, 36.0f}, "Quit", 14, false)) {
+    /* Language selector: RU / EN */
+    ui_draw_text(i18n_t("Language:", "Язык:"), (int)(cx - 95.0f), (int)(card.y + 246.0f), 13, M_TEXT_DIM);
+    if (menu_button((Rectangle){cx - 16.0f, card.y + 240.0f, 56.0f, 28.0f}, "RU", 13, i18n_get_lang() == LANG_RU)) {
+        i18n_set_lang(LANG_RU);
+    }
+    if (menu_button((Rectangle){cx + 46.0f, card.y + 240.0f, 56.0f, 28.0f}, "EN", 13, i18n_get_lang() == LANG_EN)) {
+        i18n_set_lang(LANG_EN);
+    }
+
+    if (menu_button((Rectangle){cx - 90.0f, card.y + 298.0f, 180.0f, 38.0f},
+                    i18n_t("Quit", "Выход"), 15, false)) {
         return MENU_ACTION_QUIT;
     }
 
@@ -147,8 +163,9 @@ static MenuAction draw_game_hub(MenuState *menu, int sw, int sh,
     int y = (int)panel.y + 20;
     int w = (int)pw - 48;
 
-    DrawText("GAME  -  CAMPAIGNS", x, y, 22, M_ACCENT);
-    if (menu_button((Rectangle){(float)(x + w - 90), (float)y, 90.0f, 28.0f}, "Back", 13, false)) {
+    ui_draw_text(i18n_t("GAME  —  CAMPAIGNS", "ИГРА  —  КАМПАНИИ"), x, y, 22, M_ACCENT);
+    if (menu_button((Rectangle){(float)(x + w - 96), (float)y, 96.0f, 28.0f},
+                    i18n_t("Back", "Назад"), 13, false)) {
         menu->screen = MENU_TITLE;
         return MENU_ACTION_NONE;
     }
@@ -157,13 +174,13 @@ static MenuAction draw_game_hub(MenuState *menu, int sw, int sh,
     y += 14;
 
     if (menu_button((Rectangle){(float)x, (float)y, (float)w, 44.0f},
-                    "New Game  (Choose Nation)", 16, true)) {
+                    i18n_t("New Game  (Choose Nation)", "Новая игра  (Выбор страны)"), 16, true)) {
         menu->screen = MENU_NATION_SELECT;
         return MENU_ACTION_NONE;
     }
     y += 60;
 
-    DrawText("Saved Campaigns:", x, y, 13, M_TEXT_DIM);
+    ui_draw_text(i18n_t("Saved Campaigns:", "Сохранённые кампании:"), x, y, 13, M_TEXT_DIM);
     y += 22;
 
     Rectangle list_rect = {(float)x, (float)y, (float)w, panel.y + ph - (float)y - 24.0f};
@@ -171,10 +188,11 @@ static MenuAction draw_game_hub(MenuState *menu, int sw, int sh,
     DrawRectangleLinesEx(list_rect, 1.0f, M_BORDER);
 
     if (menu->save_count == 0) {
-        const char *empty = "No saved campaigns yet. Click 'New Game' to start.";
-        int ew = MeasureText(empty, 13);
-        DrawText(empty, (int)(list_rect.x + (list_rect.width - (float)ew) * 0.5f),
-                 (int)(list_rect.y + list_rect.height * 0.5f - 8.0f), 13, M_TEXT_DIM);
+        const char *empty = i18n_t("No saved campaigns yet. Click 'New Game' to start.",
+                                   "Сохранённых кампаний пока нет. Нажмите «Новая игра».");
+        int ew = ui_measure_text(empty, 13);
+        ui_draw_text(empty, (int)(list_rect.x + (list_rect.width - (float)ew) * 0.5f),
+                     (int)(list_rect.y + list_rect.height * 0.5f - 8.0f), 13, M_TEXT_DIM);
         return MENU_ACTION_NONE;
     }
 
@@ -201,22 +219,24 @@ static MenuAction draw_game_hub(MenuState *menu, int sw, int sh,
         DrawRectangle((int)row.x + 10, (int)row.y + 10, 10, 30, sw_col);
         DrawRectangleLines((int)row.x + 10, (int)row.y + 10, 10, 30, M_BORDER);
 
-        char top_line[128];
-        snprintf(top_line, sizeof(top_line), "[%s] %s", s->info.nation_tag, s->info.nation_name);
-        DrawText(top_line, (int)row.x + 28, (int)row.y + 8, 14, M_TEXT);
+        char top_line[160];
+        snprintf(top_line, sizeof(top_line), "[%s] %s",
+                 s->info.nation_tag, i18n_nation_name(s->info.nation_tag, s->info.nation_name));
+        ui_draw_text(top_line, (int)row.x + 28, (int)row.y + 8, 14, M_TEXT);
 
-        char sub_line[220];
-        snprintf(sub_line, sizeof(sub_line), "%s   |   %s (Day %d)   |   Provinces: %d",
-                 s->filename, s->info.game_date, s->info.game_day, s->info.provinces_controlled);
-        DrawText(sub_line, (int)row.x + 28, (int)row.y + 28, 11, M_TEXT_DIM);
+        char sub_line[240];
+        snprintf(sub_line, sizeof(sub_line), "%s   •   %s (%s %d)   •   %s: %d",
+                 s->filename, s->info.game_date, i18n_t("Day", "День"), s->info.game_day,
+                 i18n_t("Provinces", "Провинции"), s->info.provinces_controlled);
+        ui_draw_text(sub_line, (int)row.x + 28, (int)row.y + 28, 11, M_TEXT_DIM);
 
-        Rectangle del_btn = {row.x + row.width - 68.0f, row.y + 11.0f, 58.0f, 28.0f};
-        Rectangle load_btn = {del_btn.x - 94.0f, row.y + 11.0f, 84.0f, 28.0f};
-        if (menu_button(load_btn, "Load", 12, true)) {
+        Rectangle del_btn = {row.x + row.width - 80.0f, row.y + 11.0f, 70.0f, 28.0f};
+        Rectangle load_btn = {del_btn.x - 108.0f, row.y + 11.0f, 98.0f, 28.0f};
+        if (menu_button(load_btn, i18n_t("Load", "Загрузить"), 12, true)) {
             snprintf(out_save_path, path_sz, "%s", s->path);
             return MENU_ACTION_LOAD_SAVE;
         }
-        if (menu_button(del_btn, "Del", 11, false)) {
+        if (menu_button(del_btn, i18n_t("Del", "Удалить"), 11, false)) {
             saves_delete(s->path);
             menu_refresh_saves(menu);
             return MENU_ACTION_NONE;
@@ -232,7 +252,7 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
                                      int *out_nation_id,
                                      char *out_nation_tag,
                                      size_t tag_sz) {
-    float pw = 920.0f;
+    float pw = 960.0f;
     float ph = 600.0f;
     if (pw > (float)sw - 40.0f) pw = (float)sw - 40.0f;
     if (ph > (float)sh - 40.0f) ph = (float)sh - 40.0f;
@@ -245,8 +265,9 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
     int y = (int)panel.y + 20;
     int w = (int)pw - 48;
 
-    DrawText("NEW CAMPAIGN  -  SELECT NATION", x, y, 22, M_ACCENT);
-    if (menu_button((Rectangle){(float)(x + w - 90), (float)y, 90.0f, 28.0f}, "Back", 13, false)) {
+    ui_draw_text(i18n_t("NEW CAMPAIGN  —  SELECT NATION", "НОВАЯ КАМПАНИЯ  —  ВЫБОР СТРАНЫ"), x, y, 22, M_ACCENT);
+    if (menu_button((Rectangle){(float)(x + w - 96), (float)y, 96.0f, 28.0f},
+                    i18n_t("Back", "Назад"), 13, false)) {
         menu->screen = MENU_GAME_HUB;
         return MENU_ACTION_NONE;
     }
@@ -259,7 +280,6 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
     float detail_w = (float)w - grid_w - 18.0f;
     float body_h = panel.y + ph - (float)y - 24.0f;
 
-    /* Left: 2-column grid of all nations */
     int cols = 2;
     float gap = 8.0f;
     float cell_w = (grid_w - gap * (float)(cols - 1)) / (float)cols;
@@ -292,16 +312,15 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
         Color sw_col = map_parse_hex_color(n->color_hex);
         DrawRectangle((int)cell.x + 6, (int)cell.y + 6, 8, (int)cell.height - 12, sw_col);
 
-        char label[96];
-        snprintf(label, sizeof(label), "[%s] %s", n->tag, n->name);
-        DrawText(label, (int)cell.x + 20, (int)cell.y + 10, 12, is_sel ? M_ACCENT : M_TEXT);
+        char label[128];
+        snprintf(label, sizeof(label), "[%s] %s", n->tag, i18n_nation_name(n->tag, n->name));
+        ui_draw_text(label, (int)cell.x + 20, (int)cell.y + 10, 12, is_sel ? M_ACCENT : M_TEXT);
 
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             menu->selected_nation_id = n->id;
         }
     }
 
-    /* Right: selected nation summary card */
     Rectangle detail = {detail_x, (float)y, detail_w, body_h};
     DrawRectangleRec(detail, M_BG_CARD);
     DrawRectangleLinesEx(detail, 1.0f, M_BORDER);
@@ -317,11 +336,11 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
         DrawRectangle(dx, dy, dw, 10, sw_col);
         dy += 20;
 
-        char hdr[96];
-        snprintf(hdr, sizeof(hdr), "[%s] %s", sn->tag, sn->name);
-        DrawText(hdr, dx, dy, 18, M_ACCENT);
+        char hdr[128];
+        snprintf(hdr, sizeof(hdr), "[%s] %s", sn->tag, i18n_nation_name(sn->tag, sn->name));
+        ui_draw_text(hdr, dx, dy, 18, M_ACCENT);
         dy += 26;
-        DrawText(sn->ideology, dx, dy, 12, M_TEXT_DIM);
+        ui_draw_text(i18n_ideology(sn->ideology), dx, dy, 12, M_TEXT_DIM);
         dy += 24;
         DrawLine(dx, dy, dx + dw, dy, M_BORDER);
         dy += 16;
@@ -329,23 +348,50 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
         char mp_buf[24];
         format_mp(sn->manpower, mp_buf, sizeof(mp_buf));
 
-        char lines[7][64];
-        snprintf(lines[0], sizeof(lines[0]), "Provinces:      %d", se->provinces_controlled);
-        snprintf(lines[1], sizeof(lines[1]), "Civilian Fac.:  %d", se->factories_civ);
-        snprintf(lines[2], sizeof(lines[2]), "Military Fac.:  %d", se->factories_mil);
-        snprintf(lines[3], sizeof(lines[3]), "Manpower:       %s", mp_buf);
-        snprintf(lines[4], sizeof(lines[4]), "Political Pwr:  %.0f", sn->political_power);
-        snprintf(lines[5], sizeof(lines[5]), "Resources:      STL %d | OIL %d | RUB %d",
-                 se->steel, se->oil, se->rubber);
-        snprintf(lines[6], sizeof(lines[6]), "Start Date:     01.09.39");
+        char buf[96];
+        snprintf(buf, sizeof(buf), "%s: %d", i18n_t("Provinces", "Провинций"), se->provinces_controlled);
+        ui_draw_text(buf, dx, dy, 13, M_TEXT);
+        dy += 28;
 
-        for (int i = 0; i < 7; i++) {
-            DrawText(lines[i], dx, dy, 13, i == 6 ? M_GREEN : M_TEXT);
-            dy += 26;
-        }
+        draw_hud_icon(ICON_CIV_FACTORY, (float)dx, (float)dy, 16.0f);
+        snprintf(buf, sizeof(buf), "%s: %d", i18n_t("Civilian Factories", "Гражд. заводы"), se->factories_civ);
+        ui_draw_text(buf, dx + 22, dy + 1, 13, M_TEXT);
+        dy += 26;
+
+        draw_hud_icon(ICON_MIL_FACTORY, (float)dx, (float)dy, 16.0f);
+        snprintf(buf, sizeof(buf), "%s: %d", i18n_t("Military Factories", "Воен. заводы"), se->factories_mil);
+        ui_draw_text(buf, dx + 22, dy + 1, 13, M_TEXT);
+        dy += 26;
+
+        draw_hud_icon(ICON_MANPOWER, (float)dx, (float)dy, 16.0f);
+        snprintf(buf, sizeof(buf), "%s: %s", i18n_t("Manpower", "Людские резервы"), mp_buf);
+        ui_draw_text(buf, dx + 22, dy + 1, 13, M_TEXT);
+        dy += 26;
+
+        draw_hud_icon(ICON_PP, (float)dx, (float)dy, 16.0f);
+        snprintf(buf, sizeof(buf), "%s: %.0f", i18n_t("Political Power", "Полит. власть"), sn->political_power);
+        ui_draw_text(buf, dx + 22, dy + 1, 13, M_TEXT);
+        dy += 28;
+
+        draw_hud_icon(ICON_RAW_MATERIALS, (float)dx, (float)dy, 14.0f);
+        snprintf(buf, sizeof(buf), "%d", se->raw_materials);
+        ui_draw_text(buf, dx + 18, dy, 12, M_TEXT);
+        draw_hud_icon(ICON_FUEL, (float)(dx + 64), (float)dy, 14.0f);
+        snprintf(buf, sizeof(buf), "%d", se->fuel);
+        ui_draw_text(buf, dx + 82, dy, 12, M_TEXT);
+        draw_hud_icon(ICON_FOOD, (float)(dx + 124), (float)dy, 14.0f);
+        snprintf(buf, sizeof(buf), "%d", se->food);
+        ui_draw_text(buf, dx + 142, dy, 12, M_TEXT);
+        draw_hud_icon(ICON_BUDGET, (float)(dx + 188), (float)dy, 14.0f);
+        snprintf(buf, sizeof(buf), "%+d", se->budget_income - se->army_upkeep);
+        ui_draw_text(buf, dx + 206, dy, 12, M_TEXT);
+        dy += 30;
+
+        snprintf(buf, sizeof(buf), "%s: 01.09.39", i18n_t("Start Date", "Дата старта"));
+        ui_draw_text(buf, dx, dy, 13, M_GREEN);
 
         if (menu_button((Rectangle){(float)dx, detail.y + detail.height - 62.0f, (float)dw, 44.0f},
-                        "Start Campaign", 16, true)) {
+                        i18n_t("Start Campaign", "Начать кампанию"), 16, true)) {
             *out_nation_id = sn->id;
             snprintf(out_nation_tag, tag_sz, "%s", sn->tag);
             return MENU_ACTION_NEW_GAME;

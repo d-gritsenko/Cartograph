@@ -198,6 +198,33 @@ static int log_event(HoIDB *db, const char *type, const char *desc) {
     return rc;
 }
 
+static void add_region_escalation(HoIDB *db, int region_id, double delta) {
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "UPDATE escalation_regions SET level = MIN(100.0, MAX(0.0, level + ?1)) WHERE id = ?2;",
+            -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(stmt, 1, delta);
+        sqlite3_bind_int(stmt, 2, region_id);
+        sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+    }
+}
+
+static void add_nation_threat(HoIDB *db, int nation_id, double delta) {
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "UPDATE nation_threat "
+            "SET threat_level = MIN(100.0, MAX(0.0, threat_level + ?1)), "
+            "    threat_delta = threat_delta + ?1 "
+            "WHERE nation_id = ?2;",
+            -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(stmt, 1, delta);
+        sqlite3_bind_int(stmt, 2, nation_id);
+        sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+    }
+}
+
 static int spend_political_power(HoIDB *db, int nation_id, double cost, char *out_msg, size_t msg_sz) {
     sqlite3 *conn = db_raw_handle(db);
     sqlite3_stmt *s_chk = NULL;
@@ -366,6 +393,17 @@ int engine_set_diplomacy(HoIDB *db,
             snprintf(desc, sizeof(desc), "%s signed peace with %s.", nations[ai].name, nations[ti].name);
         }
         log_event(db, action, desc);
+        int reg = db_province_region_id(nations[ti].capital_province_id);
+        if (strcmp(action, "WAR") == 0) {
+            add_region_escalation(db, reg, 16.0);
+            add_nation_threat(db, actor_id, 14.0);
+        } else if (strcmp(action, "PEACE") == 0) {
+            add_region_escalation(db, reg, -8.0);
+            add_nation_threat(db, actor_id, -4.0);
+        } else if (strcmp(action, "ALLIANCE") == 0) {
+            add_region_escalation(db, reg, 4.0);
+            add_nation_threat(db, actor_id, 2.0);
+        }
     }
 
     if (db_commit(db) != 0) {
@@ -637,6 +675,23 @@ static int step_economy_and_production(HoIDB *db,
         "    manpower = manpower + 250 "
         "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = nations.id);";
     if (sqlite3_exec(conn, sql_income, NULL, NULL, &err) != SQLITE_OK) {
+        sqlite3_free(err);
+        return -1;
+    }
+
+    /* Update nation budget treasury and food stock from v_nation_economy */
+    const char *sql_res =
+        "UPDATE nation_resources "
+        "SET budget_treasury = MAX(0.0, budget_treasury + ("
+        "    SELECT (e.budget_income - e.army_upkeep) * 0.25 "
+        "    FROM v_nation_economy e WHERE e.nation_id = nation_resources.nation_id"
+        ")), "
+        "food_stock = MAX(0.0, MIN(999.0, food_stock + ("
+        "    SELECT (e.food - e.food_demand) * 0.25 "
+        "    FROM v_nation_economy e WHERE e.nation_id = nation_resources.nation_id"
+        "))) "
+        "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = nation_resources.nation_id);";
+    if (sqlite3_exec(conn, sql_res, NULL, NULL, &err) != SQLITE_OK) {
         sqlite3_free(err);
         return -1;
     }
@@ -1001,6 +1056,9 @@ int engine_step_day(HoIDB *db) {
                         db_rollback(db);
                         return -1;
                     }
+                    int reg = db_province_region_id(target_id);
+                    add_region_escalation(db, reg, 3.5);
+                    add_nation_threat(db, units[i].nation_id, 2.0);
                     /* Refresh province state in case the capitulation trigger annexed/liberated territory */
                     if (db_load_provinces(db, provs, 128, &prov_count) != 0) {
                         db_rollback(db);
@@ -1014,6 +1072,8 @@ int engine_step_day(HoIDB *db) {
                         }
                     }
                     if (remaining == 0) {
+                        add_region_escalation(db, reg, 10.0);
+                        add_nation_threat(db, units[i].nation_id, 10.0);
                         for (int k = 0; k < unit_count; k++) {
                             if (units[k].nation_id == old_ctrl) {
                                 destroyed[k] = true;

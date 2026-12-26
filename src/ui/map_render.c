@@ -1,4 +1,5 @@
 #include "ui/map_render.h"
+#include "ui/i18n.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -332,11 +333,7 @@ static bool unit_is_selected(int unit_id, const int *selected_unit_ids, int sele
 }
 
 static const char *short_tpl_code(const char *name) {
-    if (strstr(name, "Panzer"))    return "ARM";
-    if (strstr(name, "Motorized")) return "MOT";
-    if (strstr(name, "Mountain"))  return "MTN";
-    if (strstr(name, "Garrison"))  return "GAR";
-    return "INF";
+    return i18n_unit_code(name);
 }
 
 static void draw_movement_arrow(Vector2 from, Vector2 to, double progress,
@@ -422,6 +419,19 @@ void map_render_world(const MapGeometry *geo,
             } else {
                 fill = (Color){36, 41, 48, 255};
             }
+        } else if (mode == MAP_MODE_ESCALATION) {
+            int reg_id = db_province_region_id(prov->id);
+            double lvl = 0.0;
+            for (int r = 0; r < world->escalation_region_count; r++) {
+                if (world->escalation_regions[r].id == reg_id) {
+                    lvl = world->escalation_regions[r].level;
+                    break;
+                }
+            }
+            if (lvl >= 70.0)      fill = (Color){150, 50, 50, 255};
+            else if (lvl >= 45.0) fill = (Color){152, 92, 48, 255};
+            else if (lvl >= 20.0) fill = (Color){114, 108, 58, 255};
+            else                  fill = (Color){46, 58, 70, 255};
         }
 
         if (prov->id == selected_province_id) {
@@ -548,41 +558,47 @@ void map_render_world(const MapGeometry *geo,
         }
 
         if (is_capital) {
-            float r = 4.0f * inv_zoom;
-            if (r > 5.2f) r = 5.2f;
-            if (r < 2.8f) r = 2.8f;
-            draw_capital_star((Vector2){c.x, c.y - 11.0f}, r,
+            float r = 3.8f * inv_zoom;
+            if (r > 5.0f) r = 5.0f;
+            if (r < 2.6f) r = 2.6f;
+            draw_capital_star((Vector2){c.x, c.y - 14.0f}, r,
                               (Color){229, 192, 123, 255}, (Color){18, 21, 26, 255});
         }
 
         if (camera->zoom >= 0.70f) {
-            int font_sz = 10;
-            int tw = MeasureText(p->name, font_sz);
+            const char *pname = i18n_province_name(p->name);
+            int font_sz = 11;
+            int tw = ui_measure_text(pname, font_sz);
             int tx = (int)(c.x - (float)tw * 0.5f);
-            int ty = (int)(c.y + 8.0f);
-            DrawText(p->name, tx + 1, ty + 1, font_sz, (Color){12, 14, 18, 215});
-            DrawText(p->name, tx, ty, font_sz, (Color){216, 222, 233, 215});
+            int ty = (int)(c.y + 10.0f);
+            ui_draw_text(pname, tx + 1, ty + 1, font_sz, (Color){12, 14, 18, 220});
+            ui_draw_text(pname, tx, ty, font_sz, (Color){222, 228, 238, 225});
 
             if (is_capital && cap_nation && camera->zoom >= 0.85f) {
-                int tag_w = MeasureText(cap_nation->tag, 10);
-                DrawText(cap_nation->tag, (int)(c.x - (float)tag_w * 0.5f), (int)(c.y - 24.0f),
-                         10, (Color){229, 192, 123, 235});
+                const char *ntag = i18n_nation_short(cap_nation->tag);
+                int tag_w = ui_measure_text(ntag, 10);
+                ui_draw_text(ntag, (int)(c.x - (float)tag_w * 0.5f), (int)(c.y - 30.0f),
+                             10, (Color){229, 192, 123, 240});
             }
         }
 
         if (unit_total > 0) {
             const DbNation *un = world_find_nation(world, unit_nation_id);
             Color badge_col = un ? map_parse_hex_color(un->color_hex) : (Color){80, 86, 94, 255};
-            float bw = 36.0f;
-            float bh = 14.0f;
-            Rectangle box = {c.x - bw * 0.5f, c.y - bh * 0.5f - 1.0f, bw, bh};
+            char buf[24];
+            snprintf(buf, sizeof(buf), "%s %d", lead_code, unit_total);
+            int nw = ui_measure_text(buf, 10);
+            float bw = (float)nw + 14.0f;
+            if (bw < 38.0f) bw = 38.0f;
+            float bh = 16.0f;
+            Rectangle box = {c.x - bw * 0.5f, c.y - bh * 0.5f, bw, bh};
 
             if (has_selected_unit) {
                 Rectangle glow = {box.x - 2.0f, box.y - 2.0f, box.width + 4.0f, box.height + 4.0f};
                 DrawRectangleLinesEx(glow, 1.5f, (Color){132, 210, 140, 255});
             }
 
-            DrawRectangleRec(box, (Color){20, 24, 30, 240});
+            DrawRectangleRec(box, (Color){20, 24, 30, 242});
             DrawRectangle((int)box.x, (int)box.y, 4, (int)bh, badge_col);
 
             Color outline = encircled_total > 0 ? (Color){215, 78, 78, 255}
@@ -590,11 +606,8 @@ void map_render_world(const MapGeometry *geo,
                                               : (Color){135, 146, 160, 220});
             DrawRectangleLinesEx(box, 1.0f, outline);
 
-            char buf[16];
-            snprintf(buf, sizeof(buf), "%s %d", lead_code, unit_total);
-            int nw = MeasureText(buf, 9);
-            DrawText(buf, (int)(box.x + 5.0f + (bw - 5.0f - (float)nw) * 0.5f), (int)(box.y + 3.0f),
-                     9, (Color){229, 233, 240, 255});
+            ui_draw_text(buf, (int)(box.x + 5.0f + (bw - 5.0f - (float)nw) * 0.5f), (int)(box.y + 3.0f),
+                         10, (Color){229, 233, 240, 255});
         }
     }
 }

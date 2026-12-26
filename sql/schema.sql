@@ -89,6 +89,24 @@ CREATE TABLE IF NOT EXISTS event_log (
     description TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS nation_resources (
+    nation_id INTEGER PRIMARY KEY REFERENCES nations(id) ON DELETE CASCADE,
+    budget_treasury REAL NOT NULL DEFAULT 250.0,
+    food_stock REAL NOT NULL DEFAULT 100.0
+);
+
+CREATE TABLE IF NOT EXISTS escalation_regions (
+    id INTEGER PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    level REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS nation_threat (
+    nation_id INTEGER PRIMARY KEY REFERENCES nations(id) ON DELETE CASCADE,
+    threat_level REAL NOT NULL DEFAULT 0.0,
+    threat_delta REAL NOT NULL DEFAULT 0.0
+);
+
 CREATE INDEX IF NOT EXISTS idx_provinces_owner_id ON provinces(owner_id);
 CREATE INDEX IF NOT EXISTS idx_provinces_controller_id ON provinces(controller_id);
 CREATE INDEX IF NOT EXISTS idx_units_province_id ON units(province_id);
@@ -99,7 +117,8 @@ CREATE INDEX IF NOT EXISTS idx_province_neighbors_a ON province_neighbors(provin
 CREATE INDEX IF NOT EXISTS idx_province_neighbors_b ON province_neighbors(province_b_id);
 CREATE INDEX IF NOT EXISTS idx_event_log_day ON event_log(game_day);
 
-CREATE VIEW IF NOT EXISTS v_nation_economy AS
+DROP VIEW IF EXISTS v_nation_economy;
+CREATE VIEW v_nation_economy AS
 SELECT
     n.id AS nation_id,
     n.tag AS tag,
@@ -114,7 +133,35 @@ SELECT
         SELECT SUM(pl.factories_assigned)
         FROM production_lines pl
         WHERE pl.nation_id = n.id
-    ), 0) AS assigned_mil_factories
+    ), 0) AS assigned_mil_factories,
+    COALESCE(SUM(p.steel + p.rubber), 0) AS raw_materials,
+    COALESCE(SUM(p.oil), 0) AS fuel,
+    COALESCE(SUM(
+        CASE p.terrain
+            WHEN 'PLAINS' THEN 6
+            WHEN 'HILLS' THEN 4
+            WHEN 'FOREST' THEN 3
+            WHEN 'URBAN' THEN 2
+            WHEN 'MARSH' THEN 2
+            ELSE 1
+        END
+    ), 0) AS food,
+    COALESCE((
+        SELECT COUNT(*) * 2
+        FROM units u
+        WHERE u.nation_id = n.id
+    ), 0) AS food_demand,
+    COALESCE(SUM(p.factories_civ * 4 + CASE WHEN p.terrain = 'URBAN' THEN 4 ELSE 1 END), 0) AS budget_income,
+    COALESCE((
+        SELECT COUNT(*) * 3
+        FROM units u
+        WHERE u.nation_id = n.id
+    ), 0) AS army_upkeep,
+    COALESCE((
+        SELECT nr.budget_treasury
+        FROM nation_resources nr
+        WHERE nr.nation_id = n.id
+    ), 250.0) AS budget_treasury
 FROM nations n
 LEFT JOIN provinces p ON p.controller_id = n.id
 GROUP BY n.id, n.tag, n.name;

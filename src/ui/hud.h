@@ -10,8 +10,14 @@ typedef enum {
     HUD_DRAWER_DIPLOMACY,
     HUD_DRAWER_PRODUCTION,
     HUD_DRAWER_ARMY,
-    HUD_DRAWER_EVENTS
+    HUD_DRAWER_RESOURCES
 } HudDrawerTab;
+
+typedef enum {
+    ESC_TAB_REGIONS = 0,
+    ESC_TAB_POWERS,
+    ESC_TAB_EVENTS
+} EscalationTab;
 
 #define HUD_MAX_TOASTS 5
 
@@ -26,6 +32,10 @@ typedef struct {
     int speed; /* 1..5 */
     MapMode map_mode;
     HudDrawerTab active_drawer;
+
+    bool escalation_open;
+    EscalationTab escalation_tab;
+    int escalation_scroll;
 
     int selected_unit_ids[64];
     int selected_unit_count;

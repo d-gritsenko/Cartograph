@@ -30,7 +30,29 @@ typedef struct {
     int oil;
     int rubber;
     int assigned_mil_factories;
+    int raw_materials;
+    int fuel;
+    int food;
+    int food_demand;
+    int budget_income;
+    int army_upkeep;
+    double budget_treasury;
 } DbNationEconomy;
+
+typedef struct {
+    int id;
+    char code[24];
+    double level;
+} DbEscalationRegion;
+
+typedef struct {
+    int nation_id;
+    char tag[8];
+    char name[64];
+    char color_hex[16];
+    double threat_level;
+    double threat_delta;
+} DbNationThreat;
 
 typedef struct {
     int id;
@@ -169,5 +191,13 @@ typedef struct {
 } DbSaveInfo;
 
 int db_peek_save_info(const char *db_path, DbSaveInfo *out_info);
+
+int db_province_region_id(int province_id);
+int db_province_food_yield(const char *terrain);
+int db_province_budget_yield(int factories_civ, const char *terrain);
+
+int db_load_escalation_regions(HoIDB *db, DbEscalationRegion *out_arr, int max_count, int *out_count);
+int db_load_nation_threats(HoIDB *db, DbNationThreat *out_arr, int max_count, int *out_count);
+int db_get_global_escalation(HoIDB *db, double *out_level);
 
 #endif

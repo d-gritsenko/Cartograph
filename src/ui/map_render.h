@@ -14,8 +14,9 @@
 #define MAP_MAX_TRIS      (MAP_MAX_VERTS - 2)
 
 typedef enum {
-    MAP_MODE_POLITICAL = 0,
-    MAP_MODE_SUPPLY    = 1
+    MAP_MODE_POLITICAL  = 0,
+    MAP_MODE_SUPPLY     = 1,
+    MAP_MODE_ESCALATION = 2
 } MapMode;
 
 typedef struct {
@@ -40,6 +41,11 @@ typedef struct {
     int event_count;
     DbUnitTemplate templates[16];
     int template_count;
+    DbEscalationRegion escalation_regions[8];
+    int escalation_region_count;
+    DbNationThreat nation_threats[MAP_MAX_NATIONS];
+    int nation_threat_count;
+    double global_escalation;
     int supplied_ids[MAP_MAX_PROVINCES];
     int supplied_count;
     DbNation player_nation;

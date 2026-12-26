@@ -232,6 +232,37 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         }
     }
 
+    /* Seed nation_resources, escalation_regions, and nation_threat if absent (supports existing saves) */
+    const char *sql_seed_extra =
+        "INSERT OR IGNORE INTO nation_resources (nation_id, budget_treasury, food_stock) "
+        "SELECT id, 250.0, 100.0 FROM nations;"
+        "INSERT OR IGNORE INTO escalation_regions (id, code, level) VALUES "
+        "(1, 'WEST_EUROPE', 58.0),"
+        "(2, 'SCANDINAVIA', 8.0),"
+        "(3, 'BALKANS', 22.0),"
+        "(4, 'EAST_EUROPE', 72.0);"
+        "INSERT OR IGNORE INTO nation_threat (nation_id, threat_level, threat_delta) "
+        "SELECT id, "
+        "CASE tag "
+        "  WHEN 'GER' THEN 78.0 "
+        "  WHEN 'SOV' THEN 42.0 "
+        "  WHEN 'ITA' THEN 28.0 "
+        "  WHEN 'FRA' THEN 18.0 "
+        "  WHEN 'ENG' THEN 16.0 "
+        "  WHEN 'POL' THEN 12.0 "
+        "  ELSE 4.0 "
+        "END, "
+        "CASE tag "
+        "  WHEN 'GER' THEN 12.0 "
+        "  WHEN 'SOV' THEN 4.0 "
+        "  WHEN 'ITA' THEN 2.0 "
+        "  ELSE 0.0 "
+        "END "
+        "FROM nations;";
+    if (exec_simple(db, sql_seed_extra) != 0) {
+        return -1;
+    }
+
     finalize_cached_statements(db);
     return prepare_cached_statements(db);
 }
@@ -459,7 +490,8 @@ int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ) {
     }
     const char *sql =
         "SELECT nation_id, tag, name, provinces_controlled, factories_civ, factories_mil, "
-        "steel, oil, rubber, assigned_mil_factories "
+        "steel, oil, rubber, assigned_mil_factories, "
+        "raw_materials, fuel, food, food_demand, budget_income, army_upkeep, budget_treasury "
         "FROM v_nation_economy WHERE nation_id = ?1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -481,6 +513,13 @@ int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ) {
         out_econ->oil = sqlite3_column_int(stmt, 7);
         out_econ->rubber = sqlite3_column_int(stmt, 8);
         out_econ->assigned_mil_factories = sqlite3_column_int(stmt, 9);
+        out_econ->raw_materials = sqlite3_column_int(stmt, 10);
+        out_econ->fuel = sqlite3_column_int(stmt, 11);
+        out_econ->food = sqlite3_column_int(stmt, 12);
+        out_econ->food_demand = sqlite3_column_int(stmt, 13);
+        out_econ->budget_income = sqlite3_column_int(stmt, 14);
+        out_econ->army_upkeep = sqlite3_column_int(stmt, 15);
+        out_econ->budget_treasury = sqlite3_column_double(stmt, 16);
         found = 0;
     }
     sqlite3_finalize(stmt);
@@ -947,4 +986,106 @@ int db_peek_save_info(const char *db_path, DbSaveInfo *out_info) {
     }
     sqlite3_close(conn);
     return rc;
+}
+
+int db_province_region_id(int province_id) {
+    /* 1=Western Europe, 2=Scandinavia, 3=Balkans, 4=Eastern Europe */
+    if (province_id >= 25 && province_id <= 29) return 2;
+    if ((province_id >= 22 && province_id <= 24) || (province_id >= 34 && province_id <= 41)) return 3;
+    if ((province_id >= 17 && province_id <= 21) || (province_id >= 30 && province_id <= 33) ||
+        (province_id >= 42 && province_id <= 47)) return 4;
+    return 1;
+}
+
+int db_province_food_yield(const char *terrain) {
+    if (!terrain) return 1;
+    if (strcmp(terrain, "PLAINS") == 0) return 6;
+    if (strcmp(terrain, "HILLS") == 0)  return 4;
+    if (strcmp(terrain, "FOREST") == 0) return 3;
+    if (strcmp(terrain, "URBAN") == 0)  return 2;
+    if (strcmp(terrain, "MARSH") == 0)  return 2;
+    return 1;
+}
+
+int db_province_budget_yield(int factories_civ, const char *terrain) {
+    return factories_civ * 4 + (terrain && strcmp(terrain, "URBAN") == 0 ? 4 : 1);
+}
+
+int db_load_escalation_regions(HoIDB *db, DbEscalationRegion *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) return -1;
+    const char *sql = "SELECT id, code, level FROM escalation_regions ORDER BY level DESC, id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbEscalationRegion *r = &out_arr[count];
+            r->id = sqlite3_column_int(stmt, 0);
+            copy_str(r->code, sizeof(r->code), sqlite3_column_text(stmt, 1));
+            r->level = sqlite3_column_double(stmt, 2);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_nation_threats(HoIDB *db, DbNationThreat *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) return -1;
+    const char *sql =
+        "SELECT nt.nation_id, n.tag, n.name, n.color_hex, nt.threat_level, nt.threat_delta "
+        "FROM nation_threat nt "
+        "JOIN nations n ON n.id = nt.nation_id "
+        "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = n.id) "
+        "ORDER BY nt.threat_level DESC, nt.threat_delta DESC, n.id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbNationThreat *t = &out_arr[count];
+            t->nation_id = sqlite3_column_int(stmt, 0);
+            copy_str(t->tag, sizeof(t->tag), sqlite3_column_text(stmt, 1));
+            copy_str(t->name, sizeof(t->name), sqlite3_column_text(stmt, 2));
+            copy_str(t->color_hex, sizeof(t->color_hex), sqlite3_column_text(stmt, 3));
+            t->threat_level = sqlite3_column_double(stmt, 4);
+            t->threat_delta = sqlite3_column_double(stmt, 5);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_get_global_escalation(HoIDB *db, double *out_level) {
+    if (!db || !out_level) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, "SELECT COALESCE(MAX(level), 0.0) FROM escalation_regions;", -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_level = 0.0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        *out_level = sqlite3_column_double(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return 0;
 }

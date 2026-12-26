@@ -1,0 +1,115 @@
+#include "ui/icons.h"
+
+#include <math.h>
+
+void draw_hud_icon(HudIconType type, float x, float y, float size) {
+    float cx = x + size * 0.5f;
+    float cy = y + size * 0.5f;
+    float r = size * 0.42f;
+
+    switch (type) {
+        case ICON_PP: {
+            Color col = (Color){229, 192, 123, 255};
+            DrawPoly((Vector2){cx, cy}, 5, r * 1.05f, -90.0f, col);
+            DrawPoly((Vector2){cx, cy}, 5, r * 0.45f, -54.0f, (Color){44, 34, 18, 255});
+            break;
+        }
+        case ICON_MANPOWER: {
+            Color col = (Color){126, 178, 224, 255};
+            DrawCircle((int)cx, (int)(y + size * 0.30f), size * 0.19f, col);
+            DrawRectangleRounded(
+                (Rectangle){cx - size * 0.31f, y + size * 0.52f, size * 0.62f, size * 0.40f},
+                0.7f, 6, col);
+            break;
+        }
+        case ICON_CIV_FACTORY: {
+            Color col = (Color){218, 166, 94, 255};
+            DrawRectangle((int)(x + size * 0.10f), (int)(y + size * 0.48f),
+                          (int)(size * 0.80f), (int)(size * 0.42f), col);
+            DrawTriangle(
+                (Vector2){x + size * 0.10f, y + size * 0.48f},
+                (Vector2){x + size * 0.50f, y + size * 0.48f},
+                (Vector2){x + size * 0.50f, y + size * 0.22f}, col);
+            DrawTriangle(
+                (Vector2){x + size * 0.50f, y + size * 0.48f},
+                (Vector2){x + size * 0.90f, y + size * 0.48f},
+                (Vector2){x + size * 0.90f, y + size * 0.22f}, col);
+            DrawRectangle((int)(x + size * 0.22f), (int)(y + size * 0.60f),
+                          (int)(size * 0.16f), (int)(size * 0.16f), (Color){28, 32, 38, 255});
+            DrawRectangle((int)(x + size * 0.60f), (int)(y + size * 0.60f),
+                          (int)(size * 0.16f), (int)(size * 0.16f), (Color){28, 32, 38, 255});
+            break;
+        }
+        case ICON_MIL_FACTORY: {
+            Color col = (Color){142, 188, 126, 255};
+            for (int i = 0; i < 6; i++) {
+                float ang = (float)i * (3.14159265f / 3.0f);
+                float px = cx + cosf(ang) * r * 0.85f;
+                float py = cy + sinf(ang) * r * 0.85f;
+                DrawCircle((int)px, (int)py, size * 0.13f, col);
+            }
+            DrawCircle((int)cx, (int)cy, r * 0.78f, col);
+            DrawCircle((int)cx, (int)cy, r * 0.34f, (Color){24, 28, 34, 255});
+            break;
+        }
+        case ICON_RAW_MATERIALS: {
+            /* Silver-slate ore / ingot crate */
+            Color top = (Color){188, 200, 214, 255};
+            Color bot = (Color){118, 132, 148, 255};
+            DrawRectangle((int)(x + size * 0.12f), (int)(y + size * 0.20f),
+                          (int)(size * 0.76f), (int)(size * 0.18f), top);
+            DrawRectangle((int)(x + size * 0.32f), (int)(y + size * 0.38f),
+                          (int)(size * 0.36f), (int)(size * 0.28f), bot);
+            DrawRectangle((int)(x + size * 0.12f), (int)(y + size * 0.66f),
+                          (int)(size * 0.76f), (int)(size * 0.18f), top);
+            break;
+        }
+        case ICON_FUEL: {
+            /* Warm amber oil droplet */
+            Color col = (Color){214, 142, 62, 255};
+            DrawCircle((int)cx, (int)(y + size * 0.62f), size * 0.28f, col);
+            DrawTriangle(
+                (Vector2){cx - size * 0.25f, y + size * 0.56f},
+                (Vector2){cx + size * 0.25f, y + size * 0.56f},
+                (Vector2){cx, y + size * 0.12f}, col);
+            DrawCircle((int)(cx - size * 0.08f), (int)(y + size * 0.60f),
+                       size * 0.07f, (Color){248, 215, 148, 210});
+            break;
+        }
+        case ICON_FOOD: {
+            /* Warm green-gold wheat stalk / grain */
+            Color col = (Color){168, 198, 108, 255};
+            DrawLineEx((Vector2){cx - size * 0.18f, y + size * 0.86f},
+                       (Vector2){cx + size * 0.22f, y + size * 0.16f}, 2.0f, col);
+            DrawCircle((int)(cx - size * 0.04f), (int)(y + size * 0.60f), size * 0.11f, col);
+            DrawCircle((int)(cx + size * 0.12f), (int)(y + size * 0.44f), size * 0.11f, col);
+            DrawCircle((int)(cx - size * 0.16f), (int)(y + size * 0.44f), size * 0.10f, col);
+            DrawCircle((int)(cx + size * 0.04f), (int)(y + size * 0.26f), size * 0.10f, col);
+            break;
+        }
+        case ICON_BUDGET: {
+            /* Muted gold treasury coin */
+            Color outer = (Color){222, 188, 96, 255};
+            Color inner = (Color){158, 126, 48, 255};
+            DrawCircle((int)cx, (int)cy, r * 0.98f, outer);
+            DrawCircleLinesV((Vector2){cx, cy}, r * 0.72f, inner);
+            DrawRectangle((int)(cx - size * 0.07f), (int)(cy - size * 0.24f),
+                          (int)(size * 0.14f) > 1 ? (int)(size * 0.14f) : 2, (int)(size * 0.48f), inner);
+            DrawRectangle((int)(cx - size * 0.18f), (int)(cy - size * 0.08f),
+                          (int)(size * 0.36f), (int)(size * 0.12f) > 1 ? (int)(size * 0.12f) : 2, inner);
+            break;
+        }
+        case ICON_ESCALATION: {
+            /* Crimson-amber warning flame / diamond */
+            Color col = (Color){218, 96, 76, 255};
+            DrawTriangle(
+                (Vector2){cx - r * 0.95f, cy + r * 0.80f},
+                (Vector2){cx + r * 0.95f, cy + r * 0.80f},
+                (Vector2){cx, cy - r * 0.95f}, col);
+            DrawRectangle((int)(cx - 1.0f), (int)(cy - size * 0.14f), 2, (int)(size * 0.28f),
+                          (Color){24, 18, 18, 255});
+            DrawCircle((int)cx, (int)(cy + size * 0.22f), size * 0.07f, (Color){24, 18, 18, 255});
+            break;
+        }
+    }
+}

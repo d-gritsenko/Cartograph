@@ -3,6 +3,7 @@
 #include "db/db.h"
 #include "engine/engine.h"
 #include "ui/hud.h"
+#include "ui/i18n.h"
 #include "ui/map_render.h"
 #include "ui/menu.h"
 #include "ui/saves.h"
@@ -61,6 +62,9 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         db_load_units(db, world->units, MAP_MAX_UNITS, &world->unit_count) != 0 ||
         db_load_events(db, world->events, MAP_MAX_EVENTS, &world->event_count) != 0 ||
         db_load_unit_templates(db, world->templates, 16, &world->template_count) != 0 ||
+        db_load_escalation_regions(db, world->escalation_regions, 8, &world->escalation_region_count) != 0 ||
+        db_load_nation_threats(db, world->nation_threats, MAP_MAX_NATIONS, &world->nation_threat_count) != 0 ||
+        db_get_global_escalation(db, &world->global_escalation) != 0 ||
         db_get_player_nation(db, &world->player_nation) != 0 ||
         db_get_nation_economy(db, world->player_nation.id, &world->player_econ) != 0 ||
         db_get_supplied_provinces(db, world->player_nation.id,
@@ -218,6 +222,7 @@ int app_run(const char *db_path) {
     SetWindowMinSize(1024, 640);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
+    i18n_init();
 
     MenuState menu;
     menu_init(&menu);
@@ -292,13 +297,15 @@ int app_run(const char *db_path) {
             if (IsKeyPressed(KEY_FOUR))  { hud.speed = 4; hud.paused = false; }
             if (IsKeyPressed(KEY_FIVE))  { hud.speed = 5; hud.paused = false; }
             if (IsKeyPressed(KEY_M)) {
-                hud.map_mode = (hud.map_mode == MAP_MODE_POLITICAL) ? MAP_MODE_SUPPLY : MAP_MODE_POLITICAL;
+                hud.map_mode = (MapMode)(((int)hud.map_mode + 1) % 3);
             }
             if (IsKeyPressed(KEY_R)) {
                 reset_camera_to_world(&camera, geo.world_bounds);
             }
             if (IsKeyPressed(KEY_ESCAPE)) {
-                if (hud.active_drawer != HUD_DRAWER_NONE) {
+                if (hud.escalation_open) {
+                    hud.escalation_open = false;
+                } else if (hud.active_drawer != HUD_DRAWER_NONE) {
                     hud.active_drawer = HUD_DRAWER_NONE;
                 } else {
                     selected_province_id = 0;
@@ -362,9 +369,11 @@ int app_run(const char *db_path) {
         if (hud.save_requested) {
             hud.save_requested = false;
             if (db_checkpoint(db) == 0) {
-                snprintf(hud.status_msg, sizeof(hud.status_msg), "Campaign saved");
+                snprintf(hud.status_msg, sizeof(hud.status_msg), "%s",
+                         i18n_t("Campaign saved", "Кампания сохранена"));
             } else {
-                snprintf(hud.status_msg, sizeof(hud.status_msg), "Save failed");
+                snprintf(hud.status_msg, sizeof(hud.status_msg), "%s",
+                         i18n_t("Save failed", "Ошибка сохранения"));
             }
             hud.status_timer = 2.5f;
         }
@@ -384,6 +393,7 @@ int app_run(const char *db_path) {
         db_checkpoint(db);
         db_close(db);
     }
+    i18n_shutdown();
     CloseWindow();
     return 0;
 }
