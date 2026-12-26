@@ -262,6 +262,32 @@ int db_get_game_day(HoIDB *db, int *out_day) {
     return 0;
 }
 
+int db_get_game_date(HoIDB *db, int *out_day, char *out_date, size_t date_sz) {
+    if (!db || !out_day || !out_date || date_sz == 0) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT current_day, "
+        "strftime('%d.%m.', date(start_date, '+' || (current_day - 1) || ' days')) || "
+        "substr(strftime('%Y', date(start_date, '+' || (current_day - 1) || ' days')), 3, 2) "
+        "FROM game_state WHERE id = 1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    int rc = -1;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        *out_day = sqlite3_column_int(stmt, 0);
+        copy_str(out_date, date_sz, sqlite3_column_text(stmt, 1));
+        rc = 0;
+    } else {
+        set_err(db, "game_state row missing");
+    }
+    sqlite3_finalize(stmt);
+    return rc;
+}
+
 int db_set_game_day(HoIDB *db, int day) {
     if (!db || !db->stmt_set_day) {
         return -1;
@@ -337,6 +363,19 @@ int db_set_province_controller(HoIDB *db, int province_id, int new_controller_id
     return 0;
 }
 
+static void read_nation_row(sqlite3_stmt *stmt, DbNation *n) {
+    memset(n, 0, sizeof(*n));
+    n->id = sqlite3_column_int(stmt, 0);
+    copy_str(n->tag, sizeof(n->tag), sqlite3_column_text(stmt, 1));
+    copy_str(n->name, sizeof(n->name), sqlite3_column_text(stmt, 2));
+    copy_str(n->color_hex, sizeof(n->color_hex), sqlite3_column_text(stmt, 3));
+    copy_str(n->ideology, sizeof(n->ideology), sqlite3_column_text(stmt, 4));
+    n->political_power = sqlite3_column_double(stmt, 5);
+    n->manpower = sqlite3_column_int(stmt, 6);
+    n->capital_province_id = sqlite3_column_int(stmt, 7);
+    n->is_player = sqlite3_column_int(stmt, 8);
+}
+
 int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
     if (!db || !tag || !out_nation) {
         return -1;
@@ -354,19 +393,34 @@ int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
 
     int found = -1;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
-        memset(out_nation, 0, sizeof(*out_nation));
-        out_nation->id = sqlite3_column_int(stmt, 0);
-        copy_str(out_nation->tag, sizeof(out_nation->tag), sqlite3_column_text(stmt, 1));
-        copy_str(out_nation->name, sizeof(out_nation->name), sqlite3_column_text(stmt, 2));
-        copy_str(out_nation->color_hex, sizeof(out_nation->color_hex), sqlite3_column_text(stmt, 3));
-        copy_str(out_nation->ideology, sizeof(out_nation->ideology), sqlite3_column_text(stmt, 4));
-        out_nation->political_power = sqlite3_column_double(stmt, 5);
-        out_nation->manpower = sqlite3_column_int(stmt, 6);
-        out_nation->capital_province_id = sqlite3_column_int(stmt, 7);
-        out_nation->is_player = sqlite3_column_int(stmt, 8);
+        read_nation_row(stmt, out_nation);
         found = 0;
     } else {
         set_err(db, "nation not found");
+    }
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+int db_get_player_nation(HoIDB *db, DbNation *out_nation) {
+    if (!db || !out_nation) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
+        "COALESCE(capital_province_id, 0), is_player "
+        "FROM nations WHERE is_player = 1 ORDER BY id LIMIT 1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    int found = -1;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        read_nation_row(stmt, out_nation);
+        found = 0;
+    } else {
+        set_err(db, "player nation not found");
     }
     sqlite3_finalize(stmt);
     return found;
@@ -584,6 +638,125 @@ int db_load_frontline(HoIDB *db, int nation_id, DbFrontlineEdge *out_arr, int ma
     return 0;
 }
 
+int db_load_neighbors(HoIDB *db, DbNeighbor *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT province_a_id, province_b_id, has_river "
+        "FROM province_neighbors "
+        "WHERE province_a_id < province_b_id "
+        "ORDER BY province_a_id, province_b_id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbNeighbor *nb = &out_arr[count];
+            nb->province_a_id = sqlite3_column_int(stmt, 0);
+            nb->province_b_id = sqlite3_column_int(stmt, 1);
+            nb->has_river = sqlite3_column_int(stmt, 2);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_diplomacy(HoIDB *db, int nation_id, DbDiplomacy *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT d.nation_a_id, d.nation_b_id, na.tag, nb.tag, d.relation_type, d.opinion "
+        "FROM diplomacy d "
+        "JOIN nations na ON na.id = d.nation_a_id "
+        "JOIN nations nb ON nb.id = d.nation_b_id "
+        "WHERE d.nation_a_id = ?1 OR d.nation_b_id = ?1 "
+        "ORDER BY CASE d.relation_type WHEN 'WAR' THEN 0 WHEN 'ALLIANCE' THEN 1 ELSE 2 END, d.opinion DESC;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbDiplomacy *d = &out_arr[count];
+            memset(d, 0, sizeof(*d));
+            d->nation_a_id = sqlite3_column_int(stmt, 0);
+            d->nation_b_id = sqlite3_column_int(stmt, 1);
+            copy_str(d->tag_a, sizeof(d->tag_a), sqlite3_column_text(stmt, 2));
+            copy_str(d->tag_b, sizeof(d->tag_b), sqlite3_column_text(stmt, 3));
+            copy_str(d->relation_type, sizeof(d->relation_type), sqlite3_column_text(stmt, 4));
+            d->opinion = sqlite3_column_int(stmt, 5);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_production_lines(HoIDB *db, int nation_id, DbProductionLine *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT pl.id, pl.nation_id, pl.template_id, ut.name, ut.prod_cost, "
+        "pl.factories_assigned, pl.progress "
+        "FROM production_lines pl "
+        "JOIN unit_templates ut ON ut.id = pl.template_id "
+        "WHERE pl.nation_id = ?1 ORDER BY pl.id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbProductionLine *pl = &out_arr[count];
+            memset(pl, 0, sizeof(*pl));
+            pl->id = sqlite3_column_int(stmt, 0);
+            pl->nation_id = sqlite3_column_int(stmt, 1);
+            pl->template_id = sqlite3_column_int(stmt, 2);
+            copy_str(pl->template_name, sizeof(pl->template_name), sqlite3_column_text(stmt, 3));
+            pl->prod_cost = sqlite3_column_double(stmt, 4);
+            pl->factories_assigned = sqlite3_column_int(stmt, 5);
+            pl->progress = sqlite3_column_double(stmt, 6);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
 int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count) {
     if (!db || !out_arr || !out_count) {
         return -1;
@@ -617,4 +790,56 @@ int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count) {
     }
     *out_count = count;
     return 0;
+}
+
+int db_get_diplomacy_relation(HoIDB *db, int nation_a, int nation_b, char *out_rel, size_t rel_sz) {
+    if (!db || !out_rel || rel_sz == 0) {
+        return -1;
+    }
+    if (nation_a == nation_b) {
+        snprintf(out_rel, rel_sz, "%s", "SELF");
+        return 0;
+    }
+    int a = nation_a < nation_b ? nation_a : nation_b;
+    int b = nation_a < nation_b ? nation_b : nation_a;
+    const char *sql = "SELECT relation_type FROM diplomacy WHERE nation_a_id = ?1 AND nation_b_id = ?2;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, a);
+    sqlite3_bind_int(stmt, 2, b);
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        copy_str(out_rel, rel_sz, sqlite3_column_text(stmt, 0));
+    } else {
+        snprintf(out_rel, rel_sz, "%s", "NEUTRAL");
+    }
+    sqlite3_finalize(stmt);
+    return 0;
+}
+
+int db_are_neighbors(HoIDB *db, int prov_a, int prov_b, int *out_has_river) {
+    if (!db) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT has_river FROM province_neighbors "
+        "WHERE province_a_id = ?1 AND province_b_id = ?2;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, prov_a);
+    sqlite3_bind_int(stmt, 2, prov_b);
+    int found = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        found = 1;
+        if (out_has_river) {
+            *out_has_river = sqlite3_column_int(stmt, 0);
+        }
+    }
+    sqlite3_finalize(stmt);
+    return found ? 1 : 0;
 }

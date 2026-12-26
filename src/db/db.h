@@ -2,6 +2,7 @@
 #define HOI_DB_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <sqlite3.h>
 
 typedef struct HoIDB HoIDB;
@@ -44,7 +45,7 @@ typedef struct {
     int rubber;
     double center_x;
     double center_y;
-    char polygon_json[1024];
+    char polygon_json[2048];
 } DbProvince;
 
 typedef struct {
@@ -84,6 +85,31 @@ typedef struct {
     char description[256];
 } DbEvent;
 
+typedef struct {
+    int province_a_id;
+    int province_b_id;
+    int has_river;
+} DbNeighbor;
+
+typedef struct {
+    int nation_a_id;
+    int nation_b_id;
+    char tag_a[8];
+    char tag_b[8];
+    char relation_type[16];
+    int opinion;
+} DbDiplomacy;
+
+typedef struct {
+    int id;
+    int nation_id;
+    int template_id;
+    char template_name[48];
+    double prod_cost;
+    int factories_assigned;
+    double progress;
+} DbProductionLine;
+
 int db_open(HoIDB **out_db, const char *db_path);
 void db_close(HoIDB *db);
 sqlite3 *db_raw_handle(HoIDB *db);
@@ -97,6 +123,7 @@ int db_commit(HoIDB *db);
 int db_rollback(HoIDB *db);
 
 int db_get_game_day(HoIDB *db, int *out_day);
+int db_get_game_date(HoIDB *db, int *out_day, char *out_date, size_t date_sz);
 int db_set_game_day(HoIDB *db, int day);
 
 int db_update_supply(HoIDB *db, int *out_encircled_count);
@@ -104,12 +131,19 @@ int db_get_supplied_provinces(HoIDB *db, int nation_id, int *out_ids, int max_id
 
 int db_set_province_controller(HoIDB *db, int province_id, int new_controller_id);
 int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation);
+int db_get_player_nation(HoIDB *db, DbNation *out_nation);
 int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ);
 
 int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count);
 int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_count);
+int db_load_neighbors(HoIDB *db, DbNeighbor *out_arr, int max_count, int *out_count);
 int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count);
 int db_load_frontline(HoIDB *db, int nation_id, DbFrontlineEdge *out_arr, int max_count, int *out_count);
+int db_load_diplomacy(HoIDB *db, int nation_id, DbDiplomacy *out_arr, int max_count, int *out_count);
+int db_load_production_lines(HoIDB *db, int nation_id, DbProductionLine *out_arr, int max_count, int *out_count);
 int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count);
+
+int db_get_diplomacy_relation(HoIDB *db, int nation_a, int nation_b, char *out_rel, size_t rel_sz);
+int db_are_neighbors(HoIDB *db, int prov_a, int prov_b, int *out_has_river);
 
 #endif

@@ -1,0 +1,600 @@
+#include "ui/map_render.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static float cross_2d(Vector2 a, Vector2 b, Vector2 c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+static float signed_area_screen(const Vector2 *pts, int n) {
+    float area = 0.0f;
+    for (int i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+        area += pts[i].x * pts[j].y - pts[j].x * pts[i].y;
+    }
+    return area * 0.5f;
+}
+
+static bool same_point(Vector2 p, Vector2 q) {
+    float dx = p.x - q.x;
+    float dy = p.y - q.y;
+    return (dx * dx + dy * dy) < 1e-6f;
+}
+
+static bool point_in_tri_ccw_screen(Vector2 p, Vector2 a, Vector2 b, Vector2 c) {
+    if (same_point(p, a) || same_point(p, b) || same_point(p, c)) {
+        return false;
+    }
+    float c1 = cross_2d(a, b, p);
+    float c2 = cross_2d(b, c, p);
+    float c3 = cross_2d(c, a, p);
+    return c1 <= 1e-4f && c2 <= 1e-4f && c3 <= 1e-4f;
+}
+
+static int parse_polygon_json(const char *json, Vector2 *out_verts, int max_verts) {
+    if (!json || !out_verts || max_verts < 3) {
+        return 0;
+    }
+    const char *p = json;
+    int count = 0;
+
+    while (*p && count < max_verts) {
+        while (*p && *p != '[') {
+            p++;
+        }
+        if (*p != '[') {
+            break;
+        }
+        p++;
+        if (*p == '[') {
+            continue;
+        }
+        while (*p && isspace((unsigned char)*p)) {
+            p++;
+        }
+        if (*p == ']' || *p == '\0') {
+            break;
+        }
+
+        char *endptr = NULL;
+        float x = strtof(p, &endptr);
+        if (endptr == p) {
+            break;
+        }
+        p = endptr;
+        while (*p && (*p == ',' || isspace((unsigned char)*p))) {
+            p++;
+        }
+        float y = strtof(p, &endptr);
+        if (endptr == p) {
+            break;
+        }
+        p = endptr;
+
+        out_verts[count++] = (Vector2){x, y};
+        while (*p && *p != ']') {
+            p++;
+        }
+        if (*p == ']') {
+            p++;
+        }
+    }
+    return count;
+}
+
+static void triangulate_ear_clipping(MapProvinceGeo *pg) {
+    pg->tri_count = 0;
+    int n = pg->vert_count;
+    if (n < 3) {
+        return;
+    }
+
+    Vector2 work[MAP_MAX_VERTS];
+    memcpy(work, pg->verts, (size_t)n * sizeof(Vector2));
+
+    if (signed_area_screen(work, n) > 0.0f) {
+        for (int i = 0; i < n / 2; i++) {
+            Vector2 tmp = work[i];
+            work[i] = work[n - 1 - i];
+            work[n - 1 - i] = tmp;
+        }
+    }
+
+    int idx[MAP_MAX_VERTS];
+    for (int i = 0; i < n; i++) {
+        idx[i] = i;
+    }
+
+    int rem = n;
+    int guard = 0;
+    int max_guard = n * n * 2;
+    int i = 0;
+
+    while (rem > 3 && guard < max_guard) {
+        guard++;
+        int prev = (i + rem - 1) % rem;
+        int curr = i % rem;
+        int next = (i + 1) % rem;
+
+        Vector2 a = work[idx[prev]];
+        Vector2 b = work[idx[curr]];
+        Vector2 c = work[idx[next]];
+
+        if (cross_2d(a, b, c) < -1e-4f) {
+            bool contains_other = false;
+            for (int k = 0; k < rem; k++) {
+                if (k == prev || k == curr || k == next) {
+                    continue;
+                }
+                if (point_in_tri_ccw_screen(work[idx[k]], a, b, c)) {
+                    contains_other = true;
+                    break;
+                }
+            }
+            if (!contains_other && pg->tri_count < MAP_MAX_TRIS) {
+                int base = pg->tri_count * 3;
+                pg->tris[base + 0] = a;
+                pg->tris[base + 1] = b;
+                pg->tris[base + 2] = c;
+                pg->tri_count++;
+
+                for (int k = curr; k < rem - 1; k++) {
+                    idx[k] = idx[k + 1];
+                }
+                rem--;
+                i = curr % rem;
+                continue;
+            }
+        }
+        i = (i + 1) % rem;
+    }
+
+    if (rem == 3 && pg->tri_count < MAP_MAX_TRIS) {
+        Vector2 a = work[idx[0]];
+        Vector2 b = work[idx[1]];
+        Vector2 c = work[idx[2]];
+        if (cross_2d(a, b, c) > 0.0f) {
+            Vector2 tmp = b;
+            b = c;
+            c = tmp;
+        }
+        int base = pg->tri_count * 3;
+        pg->tris[base + 0] = a;
+        pg->tris[base + 1] = b;
+        pg->tris[base + 2] = c;
+        pg->tri_count++;
+    }
+}
+
+static bool point_in_polygon(Vector2 pt, const Vector2 *verts, int n) {
+    bool inside = false;
+    for (int i = 0, j = n - 1; i < n; j = i++) {
+        float xi = verts[i].x, yi = verts[i].y;
+        float xj = verts[j].x, yj = verts[j].y;
+        bool intersect = ((yi > pt.y) != (yj > pt.y)) &&
+                         (pt.x < (xj - xi) * (pt.y - yi) / ((yj - yi) + 1e-9f) + xi);
+        if (intersect) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+Color map_parse_hex_color(const char *hex) {
+    if (!hex || hex[0] != '#' || strlen(hex) < 7) {
+        return (Color){80, 86, 94, 255};
+    }
+    unsigned int r = 80, g = 86, b = 94;
+    if (sscanf(hex + 1, "%02x%02x%02x", &r, &g, &b) == 3) {
+        return (Color){(unsigned char)r, (unsigned char)g, (unsigned char)b, 255};
+    }
+    return (Color){80, 86, 94, 255};
+}
+
+const DbNation *world_find_nation(const WorldSnapshot *world, int nation_id) {
+    for (int i = 0; i < world->nation_count; i++) {
+        if (world->nations[i].id == nation_id) {
+            return &world->nations[i];
+        }
+    }
+    return NULL;
+}
+
+const DbProvince *world_find_province(const WorldSnapshot *world, int province_id) {
+    for (int i = 0; i < world->province_count; i++) {
+        if (world->provinces[i].id == province_id) {
+            return &world->provinces[i];
+        }
+    }
+    return NULL;
+}
+
+bool world_is_province_supplied(const WorldSnapshot *world, int province_id) {
+    for (int i = 0; i < world->supplied_count; i++) {
+        if (world->supplied_ids[i] == province_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+int map_geometry_build(MapGeometry *geo, const DbProvince *provinces, int province_count) {
+    if (!geo || !provinces || province_count <= 0) {
+        return -1;
+    }
+    memset(geo, 0, sizeof(*geo));
+    float min_x = 1e9f, min_y = 1e9f, max_x = -1e9f, max_y = -1e9f;
+
+    int count = province_count < MAP_MAX_PROVINCES ? province_count : MAP_MAX_PROVINCES;
+    for (int i = 0; i < count; i++) {
+        MapProvinceGeo *pg = &geo->geos[i];
+        pg->province_id = provinces[i].id;
+        pg->vert_count = parse_polygon_json(provinces[i].polygon_json, pg->verts, MAP_MAX_VERTS);
+
+        float pmin_x = 1e9f, pmin_y = 1e9f, pmax_x = -1e9f, pmax_y = -1e9f;
+        for (int v = 0; v < pg->vert_count; v++) {
+            float vx = pg->verts[v].x;
+            float vy = pg->verts[v].y;
+            if (vx < pmin_x) pmin_x = vx;
+            if (vy < pmin_y) pmin_y = vy;
+            if (vx > pmax_x) pmax_x = vx;
+            if (vy > pmax_y) pmax_y = vy;
+            if (vx < min_x) min_x = vx;
+            if (vy < min_y) min_y = vy;
+            if (vx > max_x) max_x = vx;
+            if (vy > max_y) max_y = vy;
+        }
+        pg->bounds = (Rectangle){pmin_x, pmin_y, pmax_x - pmin_x, pmax_y - pmin_y};
+        triangulate_ear_clipping(pg);
+    }
+
+    geo->geo_count = count;
+    geo->world_bounds = (Rectangle){min_x, min_y, max_x - min_x, max_y - min_y};
+    return 0;
+}
+
+int map_pick_province(const MapGeometry *geo, Vector2 world_pos) {
+    if (!geo) {
+        return 0;
+    }
+    for (int i = 0; i < geo->geo_count; i++) {
+        const MapProvinceGeo *pg = &geo->geos[i];
+        if (pg->vert_count < 3) {
+            continue;
+        }
+        if (!CheckCollisionPointRec(world_pos, pg->bounds)) {
+            continue;
+        }
+        if (point_in_polygon(world_pos, pg->verts, pg->vert_count)) {
+            return pg->province_id;
+        }
+    }
+    return 0;
+}
+
+static Color adjust_color(Color c, int delta) {
+    int r = (int)c.r + delta;
+    int g = (int)c.g + delta;
+    int b = (int)c.b + delta;
+    if (r < 0) r = 0; else if (r > 255) r = 255;
+    if (g < 0) g = 0; else if (g > 255) g = 255;
+    if (b < 0) b = 0; else if (b > 255) b = 255;
+    return (Color){(unsigned char)r, (unsigned char)g, (unsigned char)b, c.a};
+}
+
+static Color terrain_tint(Color base, const char *terrain) {
+    if (strcmp(terrain, "MOUNTAIN") == 0) return adjust_color(base, -12);
+    if (strcmp(terrain, "FOREST") == 0)   return (Color){base.r > 6 ? (unsigned char)(base.r - 6) : 0, base.g, base.b > 6 ? (unsigned char)(base.b - 6) : 0, 255};
+    if (strcmp(terrain, "URBAN") == 0)    return adjust_color(base, 8);
+    if (strcmp(terrain, "MARSH") == 0)    return adjust_color(base, -7);
+    return base;
+}
+
+static void draw_grid_backdrop(Rectangle wb) {
+    Rectangle sea = {wb.x - 220.0f, wb.y - 160.0f, wb.width + 440.0f, wb.height + 320.0f};
+    DrawRectangleRec(sea, (Color){13, 18, 25, 255});
+
+    Color grid_col = (Color){20, 27, 36, 255};
+    for (int x = -100; x <= 1500; x += 115) {
+        DrawLineEx((Vector2){(float)x, sea.y}, (Vector2){(float)x, sea.y + sea.height}, 1.0f, grid_col);
+    }
+    for (int y = -100; y <= 1400; y += 115) {
+        DrawLineEx((Vector2){sea.x, (float)y}, (Vector2){sea.x + sea.width, (float)y}, 1.0f, grid_col);
+    }
+    DrawRectangleLinesEx(sea, 2.0f, (Color){34, 44, 56, 255});
+}
+
+static void draw_province_polygon_outline(const MapProvinceGeo *pg, float thick, Color col) {
+    for (int v = 0; v < pg->vert_count; v++) {
+        Vector2 a = pg->verts[v];
+        Vector2 b = pg->verts[(v + 1) % pg->vert_count];
+        DrawLineEx(a, b, thick, col);
+    }
+}
+
+static void draw_capital_star(Vector2 pos, float r, Color fill, Color border) {
+    DrawCircleV(pos, r + 1.4f, border);
+    DrawCircleV(pos, r, fill);
+    DrawPoly(pos, 4, r * 0.62f, 45.0f, (Color){20, 23, 28, 255});
+}
+
+static bool unit_is_selected(int unit_id, const int *selected_unit_ids, int selected_unit_count) {
+    for (int i = 0; i < selected_unit_count; i++) {
+        if (selected_unit_ids[i] == unit_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const char *short_tpl_code(const char *name) {
+    if (strstr(name, "Panzer"))    return "ARM";
+    if (strstr(name, "Motorized")) return "MOT";
+    if (strstr(name, "Mountain"))  return "MTN";
+    if (strstr(name, "Garrison"))  return "GAR";
+    return "INF";
+}
+
+static void draw_movement_arrow(Vector2 from, Vector2 to, double progress,
+                                bool is_attack, float inv_zoom) {
+    Vector2 diff = {to.x - from.x, to.y - from.y};
+    float len = hypotf(diff.x, diff.y);
+    if (len < 6.0f) {
+        return;
+    }
+    Vector2 dir = {diff.x / len, diff.y / len};
+    Vector2 perp = {-dir.y, dir.x};
+
+    Vector2 start = {from.x + dir.x * 12.0f, from.y + dir.y * 12.0f};
+    Vector2 end   = {to.x - dir.x * 14.0f, to.y - dir.y * 14.0f};
+    Vector2 cur   = {
+        start.x + (end.x - start.x) * (float)(progress < 0.0 ? 0.0 : (progress > 1.0 ? 1.0 : progress)),
+        start.y + (end.y - start.y) * (float)(progress < 0.0 ? 0.0 : (progress > 1.0 ? 1.0 : progress))
+    };
+
+    Color bg_col = is_attack ? (Color){145, 58, 52, 160} : (Color){62, 112, 86, 160};
+    Color fg_col = is_attack ? (Color){230, 108, 86, 240} : (Color){142, 212, 152, 240};
+
+    float thick = 2.6f * inv_zoom;
+    if (thick < 1.6f) thick = 1.6f;
+    if (thick > 4.0f) thick = 4.0f;
+
+    DrawLineEx(start, end, thick, bg_col);
+    DrawLineEx(start, cur, thick * 1.25f, fg_col);
+
+    float head = 7.0f * inv_zoom;
+    if (head < 5.0f) head = 5.0f;
+    if (head > 10.0f) head = 10.0f;
+    Vector2 tip = end;
+    Vector2 left = {end.x - dir.x * head + perp.x * head * 0.55f,
+                    end.y - dir.y * head + perp.y * head * 0.55f};
+    Vector2 right = {end.x - dir.x * head - perp.x * head * 0.55f,
+                     end.y - dir.y * head - perp.y * head * 0.55f};
+    DrawLineEx(tip, left, thick, fg_col);
+    DrawLineEx(tip, right, thick, fg_col);
+}
+
+void map_render_world(const MapGeometry *geo,
+                      const WorldSnapshot *world,
+                      const Camera2D *camera,
+                      MapMode mode,
+                      int hovered_province_id,
+                      int selected_province_id,
+                      const int *selected_unit_ids,
+                      int selected_unit_count) {
+    if (!geo || !world || !camera) {
+        return;
+    }
+
+    draw_grid_backdrop(geo->world_bounds);
+
+    float inv_zoom = 1.0f / (camera->zoom > 0.1f ? camera->zoom : 1.0f);
+    float border_thick = 1.15f * inv_zoom;
+    if (border_thick < 0.7f) border_thick = 0.7f;
+    if (border_thick > 2.0f) border_thick = 2.0f;
+
+    /* 0. Coastal shallow-water halo behind gapless landmass polygons */
+    float halo_thick = 8.0f * inv_zoom;
+    if (halo_thick < 4.0f) halo_thick = 4.0f;
+    if (halo_thick > 12.0f) halo_thick = 12.0f;
+    for (int i = 0; i < geo->geo_count; i++) {
+        draw_province_polygon_outline(&geo->geos[i], halo_thick, (Color){22, 36, 52, 220});
+    }
+
+    /* 1. Filled province polygons */
+    for (int i = 0; i < geo->geo_count; i++) {
+        const MapProvinceGeo *pg = &geo->geos[i];
+        const DbProvince *prov = &world->provinces[i];
+        const DbNation *ctrl = world_find_nation(world, prov->controller_id);
+
+        Color fill = ctrl ? map_parse_hex_color(ctrl->color_hex) : (Color){70, 74, 80, 255};
+        fill = terrain_tint(fill, prov->terrain);
+
+        if (mode == MAP_MODE_SUPPLY) {
+            if (prov->controller_id == world->player_nation.id) {
+                fill = world_is_province_supplied(world, prov->id)
+                           ? (Color){46, 98, 82, 255}
+                           : (Color){132, 46, 52, 255};
+            } else {
+                fill = (Color){36, 41, 48, 255};
+            }
+        }
+
+        if (prov->id == selected_province_id) {
+            fill = adjust_color(fill, 24);
+        } else if (prov->id == hovered_province_id) {
+            fill = adjust_color(fill, 14);
+        }
+
+        for (int t = 0; t < pg->tri_count; t++) {
+            int base = t * 3;
+            DrawTriangle(pg->tris[base + 0], pg->tris[base + 1], pg->tris[base + 2], fill);
+        }
+
+        /* Occupation tint ring when controller differs from owner */
+        if (prov->owner_id != prov->controller_id && mode == MAP_MODE_POLITICAL) {
+            const DbNation *own = world_find_nation(world, prov->owner_id);
+            if (own) {
+                draw_province_polygon_outline(pg, border_thick * 1.4f,
+                                              adjust_color(map_parse_hex_color(own->color_hex), 20));
+            }
+        }
+    }
+
+    /* 2. Province borders */
+    for (int i = 0; i < geo->geo_count; i++) {
+        draw_province_polygon_outline(&geo->geos[i], border_thick, (Color){20, 24, 30, 255});
+    }
+
+    /* 3. Adjacency & river links for selected province */
+    if (selected_province_id > 0) {
+        const DbProvince *sel = world_find_province(world, selected_province_id);
+        if (sel) {
+            Vector2 sc = {(float)sel->center_x, (float)sel->center_y};
+            for (int i = 0; i < world->neighbor_count; i++) {
+                const DbNeighbor *nb = &world->neighbors[i];
+                int other_id = 0;
+                if (nb->province_a_id == selected_province_id) other_id = nb->province_b_id;
+                else if (nb->province_b_id == selected_province_id) other_id = nb->province_a_id;
+                if (other_id == 0) {
+                    continue;
+                }
+                const DbProvince *other = world_find_province(world, other_id);
+                if (!other) {
+                    continue;
+                }
+                Vector2 oc = {(float)other->center_x, (float)other->center_y};
+                Color link_col = nb->has_river ? (Color){82, 148, 210, 150} : (Color){205, 195, 155, 100};
+                DrawLineEx(sc, oc, 1.5f * inv_zoom, link_col);
+                if (nb->has_river) {
+                    Vector2 mid = {(sc.x + oc.x) * 0.5f, (sc.y + oc.y) * 0.5f};
+                    DrawCircleV(mid, 3.6f * inv_zoom, (Color){44, 96, 150, 220});
+                    DrawCircleLinesV(mid, 3.6f * inv_zoom, (Color){160, 210, 250, 220});
+                }
+            }
+        }
+    }
+
+    /* 4. Hover & selected outlines */
+    for (int i = 0; i < geo->geo_count; i++) {
+        const MapProvinceGeo *pg = &geo->geos[i];
+        if (pg->province_id == hovered_province_id && pg->province_id != selected_province_id) {
+            draw_province_polygon_outline(pg, border_thick * 1.7f, (Color){190, 200, 215, 220});
+        }
+    }
+    for (int i = 0; i < geo->geo_count; i++) {
+        const MapProvinceGeo *pg = &geo->geos[i];
+        if (pg->province_id == selected_province_id) {
+            draw_province_polygon_outline(pg, border_thick * 2.4f, (Color){229, 192, 123, 255});
+        }
+    }
+
+    /* 5. Unit movement arrows */
+    for (int u = 0; u < world->unit_count; u++) {
+        const DbUnit *unit = &world->units[u];
+        if (unit->target_province_id <= 0) {
+            continue;
+        }
+        const DbProvince *from = world_find_province(world, unit->province_id);
+        const DbProvince *to = world_find_province(world, unit->target_province_id);
+        if (!from || !to) {
+            continue;
+        }
+        bool is_attack = (to->controller_id != unit->nation_id);
+        draw_movement_arrow((Vector2){(float)from->center_x, (float)from->center_y},
+                            (Vector2){(float)to->center_x, (float)to->center_y},
+                            unit->move_progress, is_attack, inv_zoom);
+    }
+
+    /* 6. Capitals, labels, and division badges */
+    for (int i = 0; i < world->province_count; i++) {
+        const DbProvince *p = &world->provinces[i];
+        Vector2 c = {(float)p->center_x, (float)p->center_y};
+
+        bool is_capital = false;
+        const DbNation *cap_nation = NULL;
+        for (int n = 0; n < world->nation_count; n++) {
+            if (world->nations[n].capital_province_id == p->id) {
+                is_capital = true;
+                cap_nation = &world->nations[n];
+                break;
+            }
+        }
+
+        int unit_total = 0;
+        int encircled_total = 0;
+        int moving_total = 0;
+        int has_selected_unit = 0;
+        int unit_nation_id = p->controller_id;
+        const char *lead_code = "INF";
+
+        for (int u = 0; u < world->unit_count; u++) {
+            if (world->units[u].province_id == p->id) {
+                if (unit_total == 0) {
+                    lead_code = short_tpl_code(world->units[u].template_name);
+                }
+                unit_total++;
+                unit_nation_id = world->units[u].nation_id;
+                if (world->units[u].is_encircled) encircled_total++;
+                if (world->units[u].target_province_id > 0) moving_total++;
+                if (unit_is_selected(world->units[u].id, selected_unit_ids, selected_unit_count)) {
+                    has_selected_unit = 1;
+                }
+            }
+        }
+
+        if (is_capital) {
+            float r = 4.0f * inv_zoom;
+            if (r > 5.2f) r = 5.2f;
+            if (r < 2.8f) r = 2.8f;
+            draw_capital_star((Vector2){c.x, c.y - 11.0f}, r,
+                              (Color){229, 192, 123, 255}, (Color){18, 21, 26, 255});
+        }
+
+        if (camera->zoom >= 0.70f) {
+            int font_sz = 10;
+            int tw = MeasureText(p->name, font_sz);
+            int tx = (int)(c.x - (float)tw * 0.5f);
+            int ty = (int)(c.y + 8.0f);
+            DrawText(p->name, tx + 1, ty + 1, font_sz, (Color){12, 14, 18, 215});
+            DrawText(p->name, tx, ty, font_sz, (Color){216, 222, 233, 215});
+
+            if (is_capital && cap_nation && camera->zoom >= 0.85f) {
+                int tag_w = MeasureText(cap_nation->tag, 10);
+                DrawText(cap_nation->tag, (int)(c.x - (float)tag_w * 0.5f), (int)(c.y - 24.0f),
+                         10, (Color){229, 192, 123, 235});
+            }
+        }
+
+        if (unit_total > 0) {
+            const DbNation *un = world_find_nation(world, unit_nation_id);
+            Color badge_col = un ? map_parse_hex_color(un->color_hex) : (Color){80, 86, 94, 255};
+            float bw = 36.0f;
+            float bh = 14.0f;
+            Rectangle box = {c.x - bw * 0.5f, c.y - bh * 0.5f - 1.0f, bw, bh};
+
+            if (has_selected_unit) {
+                Rectangle glow = {box.x - 2.0f, box.y - 2.0f, box.width + 4.0f, box.height + 4.0f};
+                DrawRectangleLinesEx(glow, 1.5f, (Color){132, 210, 140, 255});
+            }
+
+            DrawRectangleRec(box, (Color){20, 24, 30, 240});
+            DrawRectangle((int)box.x, (int)box.y, 4, (int)bh, badge_col);
+
+            Color outline = encircled_total > 0 ? (Color){215, 78, 78, 255}
+                          : (moving_total > 0 ? (Color){132, 196, 138, 255}
+                                              : (Color){135, 146, 160, 220});
+            DrawRectangleLinesEx(box, 1.0f, outline);
+
+            char buf[16];
+            snprintf(buf, sizeof(buf), "%s %d", lead_code, unit_total);
+            int nw = MeasureText(buf, 9);
+            DrawText(buf, (int)(box.x + 5.0f + (bw - 5.0f - (float)nw) * 0.5f), (int)(box.y + 3.0f),
+                     9, (Color){229, 233, 240, 255});
+        }
+    }
+}

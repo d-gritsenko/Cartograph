@@ -35,7 +35,6 @@ int main(void) {
     HoIDB *db = NULL;
     assert(db_open(&db, db_path) == 0);
 
-    /* Verify PRAGMA foreign_keys = ON and journal_mode = WAL */
     sqlite3_stmt *stmt = NULL;
     assert(sqlite3_prepare_v2(db_raw_handle(db), "PRAGMA foreign_keys;", -1, &stmt, NULL) == SQLITE_OK);
     assert(sqlite3_step(stmt) == SQLITE_ROW);
@@ -48,8 +47,12 @@ int main(void) {
     assert(jm != NULL && strcmp((const char *)jm, "wal") == 0);
     sqlite3_finalize(stmt);
 
-    /* Initialize schema & seed Europe 1939 */
     assert(db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+
+    int day = 0;
+    char date_str[32] = {0};
+    assert(db_get_game_date(db, &day, date_str, sizeof(date_str)) == 0);
+    assert(day == 1 && strcmp(date_str, "01.09.39") == 0);
 
     DbNation nations[32];
     int nation_count = 0;
@@ -59,14 +62,13 @@ int main(void) {
     DbProvince provinces[64];
     int prov_count = 0;
     assert(db_load_provinces(db, provinces, 64, &prov_count) == 0);
-    assert(prov_count == 56);
+    assert(prov_count == 47);
 
     DbNation ger = {0}, pol = {0}, sov = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
     assert(db_get_nation_by_tag(db, "POL", &pol) == 0);
     assert(db_get_nation_by_tag(db, "SOV", &sov) == 0);
 
-    /* Verify v_nation_economy & v_frontline_status */
     DbNationEconomy ger_econ = {0};
     assert(db_get_nation_economy(db, ger.id, &ger_econ) == 0);
     assert(ger_econ.provinces_controlled == 8);
@@ -85,11 +87,11 @@ int main(void) {
     assert(db_commit(db) == 0);
     assert(encircled == 0);
 
-    /* Test 1: Cut-off exclave (East Prussia = 23) becomes encircled until corridor opens */
+    /* Test 1: Cut-off exclave (East Prussia = 21) becomes encircled until Danzig Corridor (30) opens */
     assert(db_begin(db) == 0);
     assert(sqlite3_exec(db_raw_handle(db),
         "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) "
-        "VALUES (1, 1, 23, NULL, 0.0, 60.0, 100.0, 0);",
+        "VALUES (1, 1, 21, NULL, 0.0, 60.0, 100.0, 0);",
         NULL, NULL, NULL) == SQLITE_OK);
     assert(db_update_supply(db, &encircled) == 0);
     assert(db_commit(db) == 0);
@@ -98,64 +100,63 @@ int main(void) {
     DbUnit units[128];
     int unit_count = 0;
     assert(db_load_units(db, units, 128, &unit_count) == 0);
-    int ep_idx = find_unit_in_province(units, unit_count, ger.id, 23);
+    int ep_idx = find_unit_in_province(units, unit_count, ger.id, 21);
     assert(ep_idx >= 0 && units[ep_idx].is_encircled == 1);
 
-    /* Capture Danzig Corridor (37) -> retreats POL garrison to Warsaw (38) and connects Berlin (21) to East Prussia (23) */
+    /* Capture Danzig Corridor (30) -> connects Brandenburg (17) to East Prussia (21) */
     assert(db_begin(db) == 0);
     assert(db_set_game_day(db, 3) == 0);
     assert(sqlite3_exec(db_raw_handle(db),
-        "UPDATE units SET province_id = 38 WHERE province_id = 37 AND nation_id = 6;",
+        "UPDATE units SET province_id = 31 WHERE province_id = 30 AND nation_id = 6;",
         NULL, NULL, NULL) == SQLITE_OK);
-    assert(db_set_province_controller(db, 37, ger.id) == 0);
+    assert(db_set_province_controller(db, 30, ger.id) == 0);
     assert(db_update_supply(db, &encircled) == 0);
     assert(db_commit(db) == 0);
     assert(encircled == 0);
 
     assert(db_load_units(db, units, 128, &unit_count) == 0);
-    ep_idx = find_unit_in_province(units, unit_count, ger.id, 23);
+    ep_idx = find_unit_in_province(units, unit_count, ger.id, 21);
     assert(ep_idx >= 0 && units[ep_idx].is_encircled == 0);
     assert(count_events_of_type(db, "CAPTURE") == 1);
 
-    /* Test 2: Crimea pocket (Eastern Ukraine = 55 falls -> Crimea-Don = 56 encircled) */
+    /* Test 2: Crimea pocket (Eastern Ukraine = 46 falls -> Crimea-Don = 47 encircled) */
     assert(db_begin(db) == 0);
     assert(db_set_game_day(db, 10) == 0);
     assert(sqlite3_exec(db_raw_handle(db),
-        "UPDATE units SET province_id = 53 WHERE province_id = 55 AND nation_id = 2;",
+        "UPDATE units SET province_id = 44 WHERE province_id = 46 AND nation_id = 2;",
         NULL, NULL, NULL) == SQLITE_OK);
-    assert(db_set_province_controller(db, 55, ger.id) == 0);
+    assert(db_set_province_controller(db, 46, ger.id) == 0);
     assert(db_update_supply(db, &encircled) == 0);
     assert(db_commit(db) == 0);
     assert(encircled == 1);
 
     assert(db_load_units(db, units, 128, &unit_count) == 0);
-    int crimea_idx = find_unit_in_province(units, unit_count, sov.id, 56);
-    int moscow_idx = find_unit_in_province(units, unit_count, sov.id, 53);
+    int crimea_idx = find_unit_in_province(units, unit_count, sov.id, 47);
+    int moscow_idx = find_unit_in_province(units, unit_count, sov.id, 44);
     assert(crimea_idx >= 0 && units[crimea_idx].is_encircled == 1);
     assert(moscow_idx >= 0 && units[moscow_idx].is_encircled == 0);
 
     int supplied[64];
     int supplied_count = 0;
     assert(db_get_supplied_provinces(db, sov.id, supplied, 64, &supplied_count) == 0);
-    assert(supplied_count == 4); /* Leningrad, Belarus, Moscow, Western Ukraine */
+    assert(supplied_count == 4);
 
     /* Test 3: Rollback preserves ACID consistency */
     assert(db_begin(db) == 0);
-    assert(db_set_province_controller(db, 38, ger.id) == 0);
+    assert(db_set_province_controller(db, 31, ger.id) == 0);
     assert(db_rollback(db) == 0);
-    assert(count_events_of_type(db, "CAPTURE") == 2); /* only Danzig + E.Ukraine */
+    assert(count_events_of_type(db, "CAPTURE") == 2);
 
     /* Test 4: Capitulation trigger fires when POL loses capital and all provinces */
     assert(db_begin(db) == 0);
     assert(db_set_game_day(db, 18) == 0);
-    assert(db_set_province_controller(db, 38, ger.id) == 0); /* Warsaw */
-    assert(db_set_province_controller(db, 39, ger.id) == 0); /* Krakow */
-    assert(db_set_province_controller(db, 40, ger.id) == 0); /* Eastern Poland */
+    assert(db_set_province_controller(db, 31, ger.id) == 0); /* Warsaw */
+    assert(db_set_province_controller(db, 32, ger.id) == 0); /* Krakow */
     assert(db_commit(db) == 0);
 
     assert(count_events_of_type(db, "CAPITULATION") == 1);
 
     db_close(db);
-    printf("Stage 1 DB tests passed: 56 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, views & triggers OK.\n");
+    printf("Stage 1 DB tests passed: 47 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, views & triggers OK.\n");
     return 0;
 }

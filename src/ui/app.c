@@ -1,0 +1,286 @@
+#include "ui/app.h"
+
+#include "db/db.h"
+#include "engine/engine.h"
+#include "ui/hud.h"
+#include "ui/map_render.h"
+#include "raylib.h"
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+#define WINDOW_INIT_W 1440
+#define WINDOW_INIT_H 900
+#define HUD_CLEARANCE 82.0f
+
+static float speed_interval_seconds(int speed) {
+    switch (speed) {
+        case 1:  return 1.50f;
+        case 2:  return 0.75f;
+        case 3:  return 0.38f;
+        case 4:  return 0.18f;
+        case 5:  return 0.07f;
+        default: return 0.75f;
+    }
+}
+
+static void reset_camera_to_world(Camera2D *cam, Rectangle world_bounds) {
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+    float avail_w = (float)sw - 40.0f;
+    float avail_h = (float)sh - HUD_CLEARANCE - 40.0f;
+    if (avail_w < 200.0f) avail_w = 200.0f;
+    if (avail_h < 200.0f) avail_h = 200.0f;
+
+    float zx = avail_w / (world_bounds.width > 1.0f ? world_bounds.width : 1000.0f);
+    float zy = avail_h / (world_bounds.height > 1.0f ? world_bounds.height : 900.0f);
+    float zoom = zx < zy ? zx : zy;
+    if (zoom < 0.45f) zoom = 0.45f;
+    if (zoom > 2.5f) zoom = 2.5f;
+
+    cam->zoom = zoom;
+    cam->rotation = 0.0f;
+    cam->target = (Vector2){
+        world_bounds.x + world_bounds.width * 0.5f,
+        world_bounds.y + world_bounds.height * 0.5f
+    };
+    cam->offset = (Vector2){
+        (float)sw * 0.5f,
+        HUD_CLEARANCE + ((float)sh - HUD_CLEARANCE) * 0.5f
+    };
+}
+
+static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
+    memset(world, 0, sizeof(*world));
+    if (db_get_game_date(db, &world->game_day, world->game_date, sizeof(world->game_date)) != 0 ||
+        db_load_nations(db, world->nations, MAP_MAX_NATIONS, &world->nation_count) != 0 ||
+        db_load_provinces(db, world->provinces, MAP_MAX_PROVINCES, &world->province_count) != 0 ||
+        db_load_neighbors(db, world->neighbors, MAP_MAX_NEIGHBORS, &world->neighbor_count) != 0 ||
+        db_load_units(db, world->units, MAP_MAX_UNITS, &world->unit_count) != 0 ||
+        db_load_events(db, world->events, MAP_MAX_EVENTS, &world->event_count) != 0 ||
+        db_get_player_nation(db, &world->player_nation) != 0 ||
+        db_get_nation_economy(db, world->player_nation.id, &world->player_econ) != 0 ||
+        db_get_supplied_provinces(db, world->player_nation.id,
+                                  world->supplied_ids, MAP_MAX_PROVINCES,
+                                  &world->supplied_count) != 0) {
+        return -1;
+    }
+
+    if (db_load_diplomacy(db, world->player_nation.id, hud->diplomacy, 32, &hud->diplomacy_count) != 0 ||
+        db_load_production_lines(db, world->player_nation.id, hud->production, 32, &hud->production_count) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+typedef struct {
+    bool rmb_down;
+    bool rmb_dragging;
+    Vector2 rmb_start;
+} MousePanState;
+
+static bool update_camera_controls(Camera2D *cam, Rectangle world_bounds,
+                                   bool ui_blocking_mouse, MousePanState *pan) {
+    float dt = GetFrameTime();
+    bool rmb_short_click = false;
+
+    Vector2 kb_dir = {0.0f, 0.0f};
+    if (IsKeyDown(KEY_A) || IsKeyDown(KEY_LEFT))  kb_dir.x -= 1.0f;
+    if (IsKeyDown(KEY_D) || IsKeyDown(KEY_RIGHT)) kb_dir.x += 1.0f;
+    if (IsKeyDown(KEY_W) || IsKeyDown(KEY_UP))    kb_dir.y -= 1.0f;
+    if (IsKeyDown(KEY_S) || IsKeyDown(KEY_DOWN))  kb_dir.y += 1.0f;
+    if (kb_dir.x != 0.0f || kb_dir.y != 0.0f) {
+        float pan_speed = 520.0f / (cam->zoom > 0.1f ? cam->zoom : 0.1f);
+        cam->target.x += kb_dir.x * pan_speed * dt;
+        cam->target.y += kb_dir.y * pan_speed * dt;
+    }
+
+    if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+        pan->rmb_down = true;
+        pan->rmb_dragging = false;
+        pan->rmb_start = GetMousePosition();
+    }
+    if (pan->rmb_down && IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+        Vector2 cur = GetMousePosition();
+        float dist = hypotf(cur.x - pan->rmb_start.x, cur.y - pan->rmb_start.y);
+        if (dist > 5.0f) {
+            pan->rmb_dragging = true;
+        }
+        if (pan->rmb_dragging) {
+            Vector2 delta = GetMouseDelta();
+            cam->target.x -= delta.x / cam->zoom;
+            cam->target.y -= delta.y / cam->zoom;
+        }
+    }
+    if (pan->rmb_down && IsMouseButtonReleased(MOUSE_BUTTON_RIGHT)) {
+        if (!pan->rmb_dragging && !ui_blocking_mouse) {
+            rmb_short_click = true;
+        }
+        pan->rmb_down = false;
+        pan->rmb_dragging = false;
+    }
+
+    if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) {
+        Vector2 delta = GetMouseDelta();
+        cam->target.x -= delta.x / cam->zoom;
+        cam->target.y -= delta.y / cam->zoom;
+    }
+
+    float wheel = GetMouseWheelMove();
+    if (wheel != 0.0f && !ui_blocking_mouse) {
+        Vector2 mouse = GetMousePosition();
+        Vector2 world_before = GetScreenToWorld2D(mouse, *cam);
+
+        float scale = 1.0f + wheel * 0.12f;
+        if (scale < 0.5f) scale = 0.5f;
+        cam->zoom *= scale;
+        if (cam->zoom < 0.40f) cam->zoom = 0.40f;
+        if (cam->zoom > 4.50f) cam->zoom = 4.50f;
+
+        cam->offset = mouse;
+        cam->target = world_before;
+    }
+
+    float pad = 260.0f;
+    if (cam->target.x < world_bounds.x - pad) cam->target.x = world_bounds.x - pad;
+    if (cam->target.x > world_bounds.x + world_bounds.width + pad) {
+        cam->target.x = world_bounds.x + world_bounds.width + pad;
+    }
+    if (cam->target.y < world_bounds.y - pad) cam->target.y = world_bounds.y - pad;
+    if (cam->target.y > world_bounds.y + world_bounds.height + pad) {
+        cam->target.y = world_bounds.y + world_bounds.height + pad;
+    }
+    return rmb_short_click;
+}
+
+int app_run(const char *db_path) {
+    HoIDB *db = NULL;
+    if (db_open(&db, db_path) != 0) {
+        fprintf(stderr, "DB open error: %s\n", db_last_error(db));
+        return 1;
+    }
+    if (db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") != 0) {
+        fprintf(stderr, "DB init error: %s\n", db_last_error(db));
+        db_close(db);
+        return 1;
+    }
+    if (db_begin(db) != 0 || db_update_supply(db, NULL) != 0 || db_commit(db) != 0) {
+        fprintf(stderr, "Supply init error: %s\n", db_last_error(db));
+        db_rollback(db);
+        db_close(db);
+        return 1;
+    }
+
+    WorldSnapshot world;
+    HudState hud;
+    hud_init(&hud);
+
+    if (load_world_snapshot(db, &world, &hud) != 0) {
+        fprintf(stderr, "Snapshot load error: %s\n", db_last_error(db));
+        db_close(db);
+        return 1;
+    }
+
+    MapGeometry geo;
+    if (map_geometry_build(&geo, world.provinces, world.province_count) != 0) {
+        fprintf(stderr, "Failed to build map polygon geometry\n");
+        db_close(db);
+        return 1;
+    }
+
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    InitWindow(WINDOW_INIT_W, WINDOW_INIT_H, "Cartograph - Europe 1939 (SQLite3 + Raylib)");
+    SetWindowMinSize(1024, 640);
+    SetExitKey(KEY_NULL);
+    SetTargetFPS(60);
+
+    Camera2D camera = {0};
+    reset_camera_to_world(&camera, geo.world_bounds);
+
+    int selected_province_id = world.player_nation.capital_province_id;
+    hud_select_province_units(&hud, &world, selected_province_id);
+    int hovered_province_id = 0;
+
+    MousePanState pan = {0};
+    float tick_accum = 0.0f;
+
+    while (!WindowShouldClose()) {
+        float dt = GetFrameTime();
+        Vector2 mouse = GetMousePosition();
+        bool ui_mouse = hud_wants_mouse(&hud, mouse, GetScreenWidth(), GetScreenHeight(),
+                                        selected_province_id);
+
+        if (IsKeyPressed(KEY_SPACE)) {
+            hud.paused = !hud.paused;
+        }
+        if (IsKeyPressed(KEY_ONE))   { hud.speed = 1; hud.paused = false; }
+        if (IsKeyPressed(KEY_TWO))   { hud.speed = 2; hud.paused = false; }
+        if (IsKeyPressed(KEY_THREE)) { hud.speed = 3; hud.paused = false; }
+        if (IsKeyPressed(KEY_FOUR))  { hud.speed = 4; hud.paused = false; }
+        if (IsKeyPressed(KEY_FIVE))  { hud.speed = 5; hud.paused = false; }
+        if (IsKeyPressed(KEY_M)) {
+            hud.map_mode = (hud.map_mode == MAP_MODE_POLITICAL) ? MAP_MODE_SUPPLY : MAP_MODE_POLITICAL;
+        }
+        if (IsKeyPressed(KEY_R)) {
+            reset_camera_to_world(&camera, geo.world_bounds);
+        }
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            if (hud.active_drawer != HUD_DRAWER_NONE) {
+                hud.active_drawer = HUD_DRAWER_NONE;
+            } else {
+                selected_province_id = 0;
+                hud.selected_unit_count = 0;
+            }
+        }
+
+        bool rmb_order_click = update_camera_controls(&camera, geo.world_bounds, ui_mouse, &pan);
+
+        if (!ui_mouse) {
+            Vector2 world_mouse = GetScreenToWorld2D(mouse, camera);
+            hovered_province_id = map_pick_province(&geo, world_mouse);
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                selected_province_id = hovered_province_id;
+                hud_select_province_units(&hud, &world, selected_province_id);
+            } else if (rmb_order_click && hovered_province_id > 0 && hud.selected_unit_count > 0) {
+                engine_issue_move_order(db, world.player_nation.id,
+                                        hud.selected_unit_ids, hud.selected_unit_count,
+                                        hovered_province_id,
+                                        hud.status_msg, sizeof(hud.status_msg));
+                hud.status_timer = 3.0f;
+                load_world_snapshot(db, &world, &hud);
+            }
+        } else {
+            hovered_province_id = 0;
+        }
+
+        if (!hud.paused) {
+            tick_accum += dt;
+            float interval = speed_interval_seconds(hud.speed);
+            if (tick_accum >= interval) {
+                tick_accum -= interval;
+                if (tick_accum > interval) tick_accum = 0.0f;
+                if (engine_step_day(db) == 0) {
+                    load_world_snapshot(db, &world, &hud);
+                }
+            }
+        } else {
+            tick_accum = 0.0f;
+        }
+
+        BeginDrawing();
+        ClearBackground((Color){12, 16, 21, 255});
+
+        BeginMode2D(camera);
+        map_render_world(&geo, &world, &camera, hud.map_mode,
+                         hovered_province_id, selected_province_id,
+                         hud.selected_unit_ids, hud.selected_unit_count);
+        EndMode2D();
+
+        hud_update_and_draw(&hud, &world, hovered_province_id, selected_province_id);
+        EndDrawing();
+    }
+
+    CloseWindow();
+    db_close(db);
+    return 0;
+}
