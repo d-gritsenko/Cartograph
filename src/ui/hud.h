@@ -13,6 +13,14 @@ typedef enum {
     HUD_DRAWER_EVENTS
 } HudDrawerTab;
 
+#define HUD_MAX_TOASTS 5
+
+typedef struct {
+    char event_type[24];
+    char text[256];
+    float timer;
+} HudToast;
+
 typedef struct {
     bool paused;
     int speed; /* 1..5 */
@@ -28,6 +36,16 @@ typedef struct {
     char status_msg[96];
     float status_timer;
 
+    int last_seen_event_id;
+    bool modal_active;
+    char modal_title[48];
+    char modal_body[256];
+    char modal_date[32];
+    HudToast toasts[HUD_MAX_TOASTS];
+
+    bool return_to_menu;
+    bool save_requested;
+
     /* Read-only data loaded for player drawers */
     DbDiplomacy diplomacy[32];
     int diplomacy_count;
@@ -39,6 +57,7 @@ void hud_init(HudState *hud);
 bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int screen_h,
                      int selected_province_id);
 void hud_select_province_units(HudState *hud, const WorldSnapshot *world, int province_id);
+void hud_sync_events(HudState *hud, const WorldSnapshot *world, bool initial_load);
 bool hud_update_and_draw(HudState *hud,
                          HoIDB *db,
                          const WorldSnapshot *world,

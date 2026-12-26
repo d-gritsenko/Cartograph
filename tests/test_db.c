@@ -147,14 +147,52 @@ int main(void) {
     assert(db_rollback(db) == 0);
     assert(count_events_of_type(db, "CAPTURE") == 2);
 
-    /* Test 4: Capitulation trigger fires when POL loses capital and all provinces */
+    /* Test 4: Capitulation trigger fires when POL loses capital and >= 2/3 of core provinces,
+     * even if POL temporarily occupies foreign territory (East Prussia = 21). */
     assert(db_begin(db) == 0);
     assert(db_set_game_day(db, 18) == 0);
-    assert(db_set_province_controller(db, 31, ger.id) == 0); /* Warsaw */
-    assert(db_set_province_controller(db, 32, ger.id) == 0); /* Krakow */
+    assert(db_set_province_controller(db, 21, pol.id) == 0); /* POL occupies East Prussia */
+    assert(db_set_province_controller(db, 31, ger.id) == 0); /* GER captures Warsaw -> POL capitulates! */
     assert(db_commit(db) == 0);
 
     assert(count_events_of_type(db, "CAPITULATION") == 1);
+
+    /* All POL units disbanded, production cleared, war ended, East Prussia liberated back to GER,
+     * and remaining core province Krakow (32) annexed by GER. */
+    assert(db_load_units(db, units, 128, &unit_count) == 0);
+    for (int i = 0; i < unit_count; i++) {
+        assert(units[i].nation_id != pol.id);
+    }
+    DbProductionLine pol_prod[16];
+    int pol_prod_cnt = 0;
+    assert(db_load_production_lines(db, pol.id, pol_prod, 16, &pol_prod_cnt) == 0);
+    assert(pol_prod_cnt == 0);
+    char pol_rel[16] = {0};
+    assert(db_get_diplomacy_relation(db, ger.id, pol.id, pol_rel, sizeof(pol_rel)) == 0);
+    assert(strcmp(pol_rel, "NEUTRAL") == 0);
+    assert(db_load_provinces(db, provinces, 64, &prov_count) == 0);
+    for (int i = 0; i < prov_count; i++) {
+        assert(provinces[i].owner_id != pol.id);
+        assert(provinces[i].controller_id != pol.id);
+        if (provinces[i].id == 21 || provinces[i].id == 30 || provinces[i].id == 31 || provinces[i].id == 32) {
+            assert(provinces[i].owner_id == ger.id);
+            assert(provinces[i].controller_id == ger.id);
+        }
+    }
+
+    /* Test 5: Switching player nation and peeking save metadata */
+    assert(db_set_player_nation(db, sov.id) == 0);
+    DbNation cur_player = {0};
+    assert(db_get_player_nation(db, &cur_player) == 0);
+    assert(cur_player.id == sov.id);
+    assert(db_checkpoint(db) == 0);
+
+    DbSaveInfo info = {0};
+    assert(db_peek_save_info(db_path, &info) == 0);
+    assert(strcmp(info.nation_tag, "SOV") == 0);
+    assert(info.game_day == 18);
+    assert(strcmp(info.game_date, "18.09.39") == 0);
+    assert(info.provinces_controlled == 5); /* E.Ukraine captured in Test 2 */
 
     db_close(db);
     printf("Stage 1 DB tests passed: 47 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, views & triggers OK.\n");

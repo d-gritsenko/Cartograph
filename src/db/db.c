@@ -426,6 +426,33 @@ int db_get_player_nation(HoIDB *db, DbNation *out_nation) {
     return found;
 }
 
+int db_set_player_nation(HoIDB *db, int nation_id) {
+    if (!db || nation_id <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn,
+            "UPDATE nations SET is_player = CASE WHEN id = ?1 THEN 1 ELSE 0 END;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    int rc = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
+    if (rc != 0) {
+        set_err(db, NULL);
+    }
+    sqlite3_finalize(stmt);
+    return rc;
+}
+
+int db_checkpoint(HoIDB *db) {
+    if (!db || !db->conn) {
+        return -1;
+    }
+    return sqlite3_wal_checkpoint_v2(db->conn, NULL, SQLITE_CHECKPOINT_TRUNCATE, NULL, NULL) == SQLITE_OK ? 0 : -1;
+}
+
 int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ) {
     if (!db || !out_econ) {
         return -1;
@@ -880,4 +907,44 @@ int db_are_neighbors(HoIDB *db, int prov_a, int prov_b, int *out_has_river) {
     }
     sqlite3_finalize(stmt);
     return found ? 1 : 0;
+}
+
+int db_peek_save_info(const char *db_path, DbSaveInfo *out_info) {
+    if (!db_path || !out_info) {
+        return -1;
+    }
+    memset(out_info, 0, sizeof(*out_info));
+
+    sqlite3 *conn = NULL;
+    if (sqlite3_open_v2(db_path, &conn, SQLITE_OPEN_READONLY, NULL) != SQLITE_OK) {
+        if (conn) sqlite3_close(conn);
+        return -1;
+    }
+
+    const char *sql =
+        "SELECT n.tag, n.name, n.color_hex, "
+        "gs.current_day, "
+        "strftime('%d.%m.', date(gs.start_date, '+' || (gs.current_day - 1) || ' days')) || "
+        "substr(strftime('%Y', date(gs.start_date, '+' || (gs.current_day - 1) || ' days')), 3, 2), "
+        "(SELECT COUNT(*) FROM provinces p WHERE p.controller_id = n.id) "
+        "FROM game_state gs "
+        "JOIN nations n ON n.is_player = 1 "
+        "WHERE gs.id = 1 LIMIT 1;";
+
+    sqlite3_stmt *stmt = NULL;
+    int rc = -1;
+    if (sqlite3_prepare_v2(conn, sql, -1, &stmt, NULL) == SQLITE_OK) {
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            copy_str(out_info->nation_tag, sizeof(out_info->nation_tag), sqlite3_column_text(stmt, 0));
+            copy_str(out_info->nation_name, sizeof(out_info->nation_name), sqlite3_column_text(stmt, 1));
+            copy_str(out_info->color_hex, sizeof(out_info->color_hex), sqlite3_column_text(stmt, 2));
+            out_info->game_day = sqlite3_column_int(stmt, 3);
+            copy_str(out_info->game_date, sizeof(out_info->game_date), sqlite3_column_text(stmt, 4));
+            out_info->provinces_controlled = sqlite3_column_int(stmt, 5);
+            rc = 0;
+        }
+        sqlite3_finalize(stmt);
+    }
+    sqlite3_close(conn);
+    return rc;
 }

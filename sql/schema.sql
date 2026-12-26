@@ -141,7 +141,8 @@ JOIN diplomacy d ON d.nation_a_id = MIN(n1.id, n2.id) AND d.nation_b_id = MAX(n1
 WHERE p1.controller_id <> p2.controller_id
   AND d.relation_type = 'WAR';
 
-CREATE TRIGGER IF NOT EXISTS trg_province_controller_change
+DROP TRIGGER IF EXISTS trg_province_controller_change;
+CREATE TRIGGER trg_province_controller_change
 AFTER UPDATE OF controller_id ON provinces
 FOR EACH ROW
 WHEN OLD.controller_id <> NEW.controller_id
@@ -155,6 +156,8 @@ BEGIN
         (SELECT tag FROM nations WHERE id = OLD.controller_id)
     );
 
+    -- Capitulation fires when a nation loses its capital AND either holds no core
+    -- provinces or has <= 1/3 of its owned provinces left (for nations with 3+ cores).
     INSERT INTO event_log (game_day, event_type, description)
     SELECT
         COALESCE((SELECT current_day FROM game_state WHERE id = 1), 1),
@@ -162,13 +165,113 @@ BEGIN
         old_n.name || ' (' || old_n.tag || ') has capitulated!'
     FROM nations old_n
     WHERE old_n.id = OLD.controller_id
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces p
-          WHERE p.controller_id = old_n.id
-      )
+      AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id) > 0
       AND NOT EXISTS (
           SELECT 1 FROM provinces cap
           WHERE cap.id = old_n.capital_province_id
             AND cap.controller_id = old_n.id
+      )
+      AND (
+          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id AND p.controller_id = old_n.id) = 0
+          OR (
+              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id) >= 3
+              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id AND p.controller_id = old_n.id) * 3
+                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id)
+          )
+      );
+
+    -- Disband all remaining divisions of the capitulated nation
+    DELETE FROM units
+    WHERE nation_id = OLD.controller_id
+      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM provinces cap
+          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
+            AND cap.controller_id = OLD.controller_id
+      )
+      AND (
+          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
+          OR (
+              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
+              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
+                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
+          )
+      );
+
+    -- Clear production lines of the capitulated nation
+    DELETE FROM production_lines
+    WHERE nation_id = OLD.controller_id
+      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM provinces cap
+          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
+            AND cap.controller_id = OLD.controller_id
+      )
+      AND (
+          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
+          OR (
+              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
+              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
+                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
+          )
+      );
+
+    -- End active wars involving the capitulated nation
+    UPDATE diplomacy
+    SET relation_type = 'NEUTRAL', opinion = 0
+    WHERE (nation_a_id = OLD.controller_id OR nation_b_id = OLD.controller_id)
+      AND relation_type = 'WAR'
+      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM provinces cap
+          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
+            AND cap.controller_id = OLD.controller_id
+      )
+      AND (
+          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
+          OR (
+              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
+              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
+                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
+          )
+      );
+
+    -- Liberate any foreign provinces occupied by the capitulated nation back to their owner
+    UPDATE provinces
+    SET controller_id = owner_id
+    WHERE controller_id = OLD.controller_id
+      AND owner_id <> OLD.controller_id
+      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM provinces cap
+          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
+            AND cap.controller_id = OLD.controller_id
+      )
+      AND (
+          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
+          OR (
+              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
+              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
+                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
+          )
+      );
+
+    -- Annex all provinces owned by the capitulated nation to their controller (or victor if still held)
+    UPDATE provinces
+    SET owner_id = CASE WHEN controller_id = OLD.controller_id THEN NEW.controller_id ELSE controller_id END,
+        controller_id = CASE WHEN controller_id = OLD.controller_id THEN NEW.controller_id ELSE controller_id END
+    WHERE owner_id = OLD.controller_id
+      AND NOT EXISTS (
+          SELECT 1 FROM provinces cap
+          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
+            AND cap.controller_id = OLD.controller_id
+      )
+      AND (
+          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
+          OR (
+              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
+              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
+                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
+          )
       );
 END;

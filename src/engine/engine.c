@@ -244,6 +244,12 @@ int engine_set_diplomacy(HoIDB *db,
     int ti = find_nation_idx(nations, ncount, target_id);
     if (ai < 0 || ti < 0) return -1;
 
+    DbNationEconomy target_econ = {0};
+    if (db_get_nation_economy(db, target_id, &target_econ) == 0 && target_econ.provinces_controlled == 0) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s has capitulated", nations[ti].tag);
+        return -1;
+    }
+
     char cur_rel[16] = {0};
     if (db_get_diplomacy_relation(db, actor_id, target_id, cur_rel, sizeof(cur_rel)) != 0) return -1;
 
@@ -990,11 +996,30 @@ int engine_step_day(HoIDB *db) {
                 units[i].move_progress = 0.0;
 
                 if (strcmp(rel, "WAR") == 0 && provs[tp_idx].controller_id != units[i].nation_id) {
+                    int old_ctrl = provs[tp_idx].controller_id;
                     if (db_set_province_controller(db, target_id, units[i].nation_id) != 0) {
                         db_rollback(db);
                         return -1;
                     }
-                    provs[tp_idx].controller_id = units[i].nation_id;
+                    /* Refresh province state in case the capitulation trigger annexed/liberated territory */
+                    if (db_load_provinces(db, provs, 128, &prov_count) != 0) {
+                        db_rollback(db);
+                        return -1;
+                    }
+
+                    int remaining = 0;
+                    for (int p = 0; p < prov_count; p++) {
+                        if (provs[p].controller_id == old_ctrl) {
+                            remaining++;
+                        }
+                    }
+                    if (remaining == 0) {
+                        for (int k = 0; k < unit_count; k++) {
+                            if (units[k].nation_id == old_ctrl) {
+                                destroyed[k] = true;
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -7,7 +7,7 @@ RAYLIB_LIBS   := $(shell pkg-config --libs raylib 2>/dev/null || echo "-L/usr/lo
 BUILD_DIR := build
 DB_OBJS   := $(BUILD_DIR)/db.o
 ENG_OBJS  := $(BUILD_DIR)/engine.o
-UI_OBJS   := $(BUILD_DIR)/map_render.o $(BUILD_DIR)/hud.o $(BUILD_DIR)/app.o $(BUILD_DIR)/main.o
+UI_OBJS   := $(BUILD_DIR)/map_render.o $(BUILD_DIR)/saves.o $(BUILD_DIR)/menu.o $(BUILD_DIR)/hud.o $(BUILD_DIR)/app.o $(BUILD_DIR)/main.o
 APP_BIN   := $(BUILD_DIR)/cartograph
 TEST_DB   := $(BUILD_DIR)/test_db
 TEST_MAP  := $(BUILD_DIR)/test_map
@@ -29,10 +29,16 @@ $(BUILD_DIR)/engine.o: src/engine/engine.c src/engine/engine.h src/db/db.h | $(B
 $(BUILD_DIR)/map_render.o: src/ui/map_render.c src/ui/map_render.h src/db/db.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(RAYLIB_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/hud.o: src/ui/hud.c src/ui/hud.h src/ui/map_render.h src/db/db.h | $(BUILD_DIR)
+$(BUILD_DIR)/saves.o: src/ui/saves.c src/ui/saves.h src/db/db.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/menu.o: src/ui/menu.c src/ui/menu.h src/ui/saves.h src/ui/map_render.h src/db/db.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(RAYLIB_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/app.o: src/ui/app.c src/ui/app.h src/ui/hud.h src/ui/map_render.h src/engine/engine.h src/db/db.h | $(BUILD_DIR)
+$(BUILD_DIR)/hud.o: src/ui/hud.c src/ui/hud.h src/ui/map_render.h src/engine/engine.h src/db/db.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) $(RAYLIB_CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/app.o: src/ui/app.c src/ui/app.h src/ui/menu.h src/ui/saves.h src/ui/hud.h src/ui/map_render.h src/engine/engine.h src/db/db.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $(RAYLIB_CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/main.o: src/main.c src/ui/app.h | $(BUILD_DIR)

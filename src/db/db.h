@@ -142,6 +142,8 @@ int db_get_supplied_provinces(HoIDB *db, int nation_id, int *out_ids, int max_id
 int db_set_province_controller(HoIDB *db, int province_id, int new_controller_id);
 int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation);
 int db_get_player_nation(HoIDB *db, DbNation *out_nation);
+int db_set_player_nation(HoIDB *db, int nation_id);
+int db_checkpoint(HoIDB *db);
 int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ);
 
 int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count);
@@ -156,5 +158,16 @@ int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count);
 
 int db_get_diplomacy_relation(HoIDB *db, int nation_a, int nation_b, char *out_rel, size_t rel_sz);
 int db_are_neighbors(HoIDB *db, int prov_a, int prov_b, int *out_has_river);
+
+typedef struct {
+    char nation_tag[8];
+    char nation_name[64];
+    char color_hex[16];
+    char game_date[32];
+    int game_day;
+    int provinces_controlled;
+} DbSaveInfo;
+
+int db_peek_save_info(const char *db_path, DbSaveInfo *out_info);
 
 #endif

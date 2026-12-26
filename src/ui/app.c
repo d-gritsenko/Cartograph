@@ -4,6 +4,8 @@
 #include "engine/engine.h"
 #include "ui/hud.h"
 #include "ui/map_render.h"
+#include "ui/menu.h"
+#include "ui/saves.h"
 #include "raylib.h"
 #include <math.h>
 #include <stdio.h>
@@ -154,83 +156,154 @@ static bool update_camera_controls(Camera2D *cam, Rectangle world_bounds,
     return rmb_short_click;
 }
 
-int app_run(const char *db_path) {
+static int open_campaign(HoIDB **out_db,
+                         const char *db_path,
+                         int new_player_nation_id,
+                         WorldSnapshot *world,
+                         MapGeometry *geo,
+                         HudState *hud,
+                         Camera2D *camera,
+                         int *selected_province_id) {
     HoIDB *db = NULL;
     if (db_open(&db, db_path) != 0) {
         fprintf(stderr, "DB open error: %s\n", db_last_error(db));
-        return 1;
+        return -1;
     }
     if (db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") != 0) {
         fprintf(stderr, "DB init error: %s\n", db_last_error(db));
         db_close(db);
-        return 1;
+        return -1;
     }
-    if (db_begin(db) != 0 || db_update_supply(db, NULL) != 0 || db_commit(db) != 0) {
+    if (db_begin(db) != 0) {
+        db_close(db);
+        return -1;
+    }
+    if (new_player_nation_id > 0 && db_set_player_nation(db, new_player_nation_id) != 0) {
+        fprintf(stderr, "Set player nation error: %s\n", db_last_error(db));
+        db_rollback(db);
+        db_close(db);
+        return -1;
+    }
+    if (db_update_supply(db, NULL) != 0 || db_commit(db) != 0) {
         fprintf(stderr, "Supply init error: %s\n", db_last_error(db));
         db_rollback(db);
         db_close(db);
-        return 1;
+        return -1;
     }
 
-    WorldSnapshot world;
-    HudState hud;
-    hud_init(&hud);
-
-    if (load_world_snapshot(db, &world, &hud) != 0) {
+    hud_init(hud);
+    if (load_world_snapshot(db, world, hud) != 0) {
         fprintf(stderr, "Snapshot load error: %s\n", db_last_error(db));
         db_close(db);
-        return 1;
+        return -1;
     }
+    hud_sync_events(hud, world, true);
 
-    MapGeometry geo;
-    if (map_geometry_build(&geo, world.provinces, world.province_count) != 0) {
+    if (map_geometry_build(geo, world->provinces, world->province_count) != 0) {
         fprintf(stderr, "Failed to build map polygon geometry\n");
         db_close(db);
-        return 1;
+        return -1;
     }
 
+    reset_camera_to_world(camera, geo->world_bounds);
+    *selected_province_id = world->player_nation.capital_province_id;
+    hud_select_province_units(hud, world, *selected_province_id);
+    *out_db = db;
+    return 0;
+}
+
+int app_run(const char *db_path) {
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
     InitWindow(WINDOW_INIT_W, WINDOW_INIT_H, "Cartograph - Europe 1939 (SQLite3 + Raylib)");
     SetWindowMinSize(1024, 640);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
 
+    MenuState menu;
+    menu_init(&menu);
+
+    HoIDB *db = NULL;
+    WorldSnapshot world;
+    MapGeometry geo;
+    HudState hud;
+    hud_init(&hud);
     Camera2D camera = {0};
-    reset_camera_to_world(&camera, geo.world_bounds);
-
-    int selected_province_id = world.player_nation.capital_province_id;
-    hud_select_province_units(&hud, &world, selected_province_id);
-    int hovered_province_id = 0;
-
     MousePanState pan = {0};
-    float tick_accum = 0.0f;
 
-    while (!WindowShouldClose()) {
+    int selected_province_id = 0;
+    int hovered_province_id = 0;
+    float tick_accum = 0.0f;
+    bool playing = false;
+    bool should_quit = false;
+
+    /* If an explicit DB path was passed on CLI, open that campaign directly */
+    if (db_path && db_path[0] != '\0') {
+        if (open_campaign(&db, db_path, 0, &world, &geo, &hud, &camera, &selected_province_id) != 0) {
+            CloseWindow();
+            return 1;
+        }
+        playing = true;
+    }
+
+    while (!WindowShouldClose() && !should_quit) {
+        if (!playing) {
+            char save_path[256] = {0};
+            int new_nation_id = 0;
+            char new_nation_tag[16] = {0};
+
+            BeginDrawing();
+            MenuAction act = menu_update_and_draw(&menu, save_path, sizeof(save_path),
+                                                  &new_nation_id, new_nation_tag, sizeof(new_nation_tag));
+            EndDrawing();
+
+            if (act == MENU_ACTION_QUIT) {
+                should_quit = true;
+            } else if (act == MENU_ACTION_LOAD_SAVE) {
+                if (open_campaign(&db, save_path, 0, &world, &geo, &hud, &camera, &selected_province_id) == 0) {
+                    playing = true;
+                    tick_accum = 0.0f;
+                    memset(&pan, 0, sizeof(pan));
+                }
+            } else if (act == MENU_ACTION_NEW_GAME) {
+                char new_path[256] = {0};
+                if (saves_make_new_path(new_nation_tag, new_path, sizeof(new_path)) == 0 &&
+                    open_campaign(&db, new_path, new_nation_id, &world, &geo, &hud, &camera, &selected_province_id) == 0) {
+                    db_checkpoint(db);
+                    playing = true;
+                    tick_accum = 0.0f;
+                    memset(&pan, 0, sizeof(pan));
+                }
+            }
+            continue;
+        }
+
         float dt = GetFrameTime();
         Vector2 mouse = GetMousePosition();
         bool ui_mouse = hud_wants_mouse(&hud, mouse, GetScreenWidth(), GetScreenHeight(),
                                         selected_province_id);
 
-        if (IsKeyPressed(KEY_SPACE)) {
-            hud.paused = !hud.paused;
-        }
-        if (IsKeyPressed(KEY_ONE))   { hud.speed = 1; hud.paused = false; }
-        if (IsKeyPressed(KEY_TWO))   { hud.speed = 2; hud.paused = false; }
-        if (IsKeyPressed(KEY_THREE)) { hud.speed = 3; hud.paused = false; }
-        if (IsKeyPressed(KEY_FOUR))  { hud.speed = 4; hud.paused = false; }
-        if (IsKeyPressed(KEY_FIVE))  { hud.speed = 5; hud.paused = false; }
-        if (IsKeyPressed(KEY_M)) {
-            hud.map_mode = (hud.map_mode == MAP_MODE_POLITICAL) ? MAP_MODE_SUPPLY : MAP_MODE_POLITICAL;
-        }
-        if (IsKeyPressed(KEY_R)) {
-            reset_camera_to_world(&camera, geo.world_bounds);
-        }
-        if (IsKeyPressed(KEY_ESCAPE)) {
-            if (hud.active_drawer != HUD_DRAWER_NONE) {
-                hud.active_drawer = HUD_DRAWER_NONE;
-            } else {
-                selected_province_id = 0;
-                hud.selected_unit_count = 0;
+        if (!hud.modal_active) {
+            if (IsKeyPressed(KEY_SPACE)) {
+                hud.paused = !hud.paused;
+            }
+            if (IsKeyPressed(KEY_ONE))   { hud.speed = 1; hud.paused = false; }
+            if (IsKeyPressed(KEY_TWO))   { hud.speed = 2; hud.paused = false; }
+            if (IsKeyPressed(KEY_THREE)) { hud.speed = 3; hud.paused = false; }
+            if (IsKeyPressed(KEY_FOUR))  { hud.speed = 4; hud.paused = false; }
+            if (IsKeyPressed(KEY_FIVE))  { hud.speed = 5; hud.paused = false; }
+            if (IsKeyPressed(KEY_M)) {
+                hud.map_mode = (hud.map_mode == MAP_MODE_POLITICAL) ? MAP_MODE_SUPPLY : MAP_MODE_POLITICAL;
+            }
+            if (IsKeyPressed(KEY_R)) {
+                reset_camera_to_world(&camera, geo.world_bounds);
+            }
+            if (IsKeyPressed(KEY_ESCAPE)) {
+                if (hud.active_drawer != HUD_DRAWER_NONE) {
+                    hud.active_drawer = HUD_DRAWER_NONE;
+                } else {
+                    selected_province_id = 0;
+                    hud.selected_unit_count = 0;
+                }
             }
         }
 
@@ -249,12 +322,13 @@ int app_run(const char *db_path) {
                                         hud.status_msg, sizeof(hud.status_msg));
                 hud.status_timer = 3.0f;
                 load_world_snapshot(db, &world, &hud);
+                hud_sync_events(&hud, &world, false);
             }
         } else {
             hovered_province_id = 0;
         }
 
-        if (!hud.paused) {
+        if (!hud.paused && !hud.modal_active) {
             tick_accum += dt;
             float interval = speed_interval_seconds(hud.speed);
             if (tick_accum >= interval) {
@@ -262,6 +336,7 @@ int app_run(const char *db_path) {
                 if (tick_accum > interval) tick_accum = 0.0f;
                 if (engine_step_day(db) == 0) {
                     load_world_snapshot(db, &world, &hud);
+                    hud_sync_events(&hud, &world, false);
                 }
             }
         } else {
@@ -280,11 +355,35 @@ int app_run(const char *db_path) {
         if (hud_update_and_draw(&hud, db, &world, hovered_province_id,
                                 &selected_province_id, &camera)) {
             load_world_snapshot(db, &world, &hud);
+            hud_sync_events(&hud, &world, false);
         }
         EndDrawing();
+
+        if (hud.save_requested) {
+            hud.save_requested = false;
+            if (db_checkpoint(db) == 0) {
+                snprintf(hud.status_msg, sizeof(hud.status_msg), "Campaign saved");
+            } else {
+                snprintf(hud.status_msg, sizeof(hud.status_msg), "Save failed");
+            }
+            hud.status_timer = 2.5f;
+        }
+
+        if (hud.return_to_menu) {
+            hud.return_to_menu = false;
+            db_checkpoint(db);
+            db_close(db);
+            db = NULL;
+            playing = false;
+            menu_refresh_saves(&menu);
+            menu.screen = MENU_GAME_HUB;
+        }
     }
 
+    if (db) {
+        db_checkpoint(db);
+        db_close(db);
+    }
     CloseWindow();
-    db_close(db);
     return 0;
 }

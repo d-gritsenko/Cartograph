@@ -24,9 +24,11 @@ static const Color COL_GREEN      = {132, 178, 124, 255};
 static const Color COL_RED        = {198, 92, 92, 255};
 static const Color COL_BLUE       = {110, 164, 212, 255};
 
+static bool g_modal_block = false;
+
 static bool ui_button(Rectangle r, const char *label, bool active) {
     Vector2 m = GetMousePosition();
-    bool hovered = CheckCollisionPointRec(m, r);
+    bool hovered = !g_modal_block && CheckCollisionPointRec(m, r);
     Color bg = active ? COL_BG_BTN_ACT : (hovered ? COL_BG_BTN_HOV : COL_BG_BTN);
     Color border = active ? COL_ACCENT : COL_BORDER;
 
@@ -84,6 +86,9 @@ static bool is_unit_selected(const HudState *hud, int unit_id) {
 
 bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int screen_h,
                      int selected_province_id) {
+    if (hud->modal_active) {
+        return true;
+    }
     Rectangle top = {0.0f, 0.0f, (float)screen_w, (float)HUD_BAR_TOTAL};
     if (CheckCollisionPointRec(mouse_pos, top)) {
         return true;
@@ -202,6 +207,16 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
     if (ui_button((Rectangle){mx + 102.0f, (float)(HUD_TOP_H + 4), 96.0f, 22.0f},
                   "Supply", hud->map_mode == MAP_MODE_SUPPLY)) {
         hud->map_mode = MAP_MODE_SUPPLY;
+    }
+
+    float sx_btn = mx - 138.0f;
+    if (sx_btn > tx + 10.0f) {
+        if (ui_button((Rectangle){sx_btn, (float)(HUD_TOP_H + 4), 64.0f, 22.0f}, "Save", false)) {
+            hud->save_requested = true;
+        }
+        if (ui_button((Rectangle){sx_btn + 68.0f, (float)(HUD_TOP_H + 4), 64.0f, 22.0f}, "Menu", false)) {
+            hud->return_to_menu = true;
+        }
     }
 }
 
@@ -385,6 +400,16 @@ static void lookup_diplomacy_for(const HudState *hud, const WorldSnapshot *world
     }
 }
 
+static int count_controlled_provinces(const WorldSnapshot *world, int nation_id) {
+    int count = 0;
+    for (int i = 0; i < world->province_count; i++) {
+        if (world->provinces[i].controller_id == nation_id) {
+            count++;
+        }
+    }
+    return count;
+}
+
 static bool draw_side_drawer(HudState *hud,
                              HoIDB *db,
                              const WorldSnapshot *world,
@@ -440,12 +465,21 @@ static bool draw_side_drawer(HudState *hud,
 
         for (int idx = hud->diplo_scroll; idx < other_count && y + 22 <= max_y; idx++) {
             const DbNation *n = &world->nations[other_ids[idx]];
+            int ctrl_cnt = count_controlled_provinces(world, n->id);
             const char *rel = "NEUTRAL";
             int op = 0;
             lookup_diplomacy_for(hud, world, n->id, &rel, &op);
 
             Color swatch = map_parse_hex_color(n->color_hex);
-            DrawRectangle(x, y + 4, 8, 12, swatch);
+            DrawRectangle(x, y + 4, 8, 12, ctrl_cnt > 0 ? swatch : (Color){52, 56, 62, 255});
+
+            if (ctrl_cnt == 0) {
+                char info[64];
+                snprintf(info, sizeof(info), "[%s] DEFEATED (Capitulated)", n->tag);
+                DrawText(info, x + 13, y + 4, 11, COL_TEXT_DIM);
+                y += 24;
+                continue;
+            }
 
             Color rel_col = COL_TEXT_DIM;
             if (strcmp(rel, "WAR") == 0) rel_col = COL_RED;
@@ -638,6 +672,110 @@ static bool draw_side_drawer(HudState *hud,
     return dirty;
 }
 
+static void push_toast(HudState *hud, const char *event_type, const char *text) {
+    for (int i = HUD_MAX_TOASTS - 1; i > 0; i--) {
+        hud->toasts[i] = hud->toasts[i - 1];
+    }
+    snprintf(hud->toasts[0].event_type, sizeof(hud->toasts[0].event_type), "%s", event_type);
+    snprintf(hud->toasts[0].text, sizeof(hud->toasts[0].text), "%s", text);
+    hud->toasts[0].timer = strcmp(event_type, "CAPITULATION") == 0 ? 8.0f : 5.0f;
+}
+
+void hud_sync_events(HudState *hud, const WorldSnapshot *world, bool initial_load) {
+    if (!hud || !world || world->event_count <= 0) {
+        return;
+    }
+    int max_id = hud->last_seen_event_id;
+    for (int i = 0; i < world->event_count; i++) {
+        if (world->events[i].id > max_id) {
+            max_id = world->events[i].id;
+        }
+    }
+    if (initial_load) {
+        hud->last_seen_event_id = max_id;
+        return;
+    }
+    /* world->events is ordered newest-first; scan backwards for chronological order */
+    for (int i = world->event_count - 1; i >= 0; i--) {
+        const DbEvent *e = &world->events[i];
+        if (e->id <= hud->last_seen_event_id) {
+            continue;
+        }
+        push_toast(hud, e->event_type, e->description);
+        if (strcmp(e->event_type, "CAPITULATION") == 0) {
+            hud->modal_active = true;
+            hud->paused = true;
+            snprintf(hud->modal_title, sizeof(hud->modal_title), "CAPITULATION");
+            snprintf(hud->modal_body, sizeof(hud->modal_body), "%s", e->description);
+            snprintf(hud->modal_date, sizeof(hud->modal_date), "%s", world->game_date);
+        }
+    }
+    hud->last_seen_event_id = max_id;
+}
+
+static void draw_event_toasts(const HudState *hud, int screen_w) {
+    int y = HUD_BAR_TOTAL + 12;
+    int tw_box = 330;
+    int x = screen_w - tw_box - 12;
+
+    for (int i = 0; i < HUD_MAX_TOASTS; i++) {
+        const HudToast *t = &hud->toasts[i];
+        if (t->timer <= 0.0f) {
+            continue;
+        }
+        Color accent = COL_ACCENT;
+        if (strcmp(t->event_type, "CAPITULATION") == 0) accent = COL_RED;
+        else if (strcmp(t->event_type, "WAR") == 0)     accent = COL_RED;
+        else if (strcmp(t->event_type, "ALLIANCE") == 0) accent = COL_BLUE;
+        else if (strcmp(t->event_type, "CAPTURE") == 0) accent = COL_GREEN;
+
+        float alpha_f = t->timer < 1.0f ? t->timer : 1.0f;
+        unsigned char a = (unsigned char)(238.0f * alpha_f);
+        Rectangle r = {(float)x, (float)y, (float)tw_box, 42.0f};
+        DrawRectangleRec(r, (Color){24, 28, 35, a});
+        DrawRectangle(x, y, 4, 42, (Color){accent.r, accent.g, accent.b, a});
+        DrawRectangleLinesEx(r, 1.0f, (Color){COL_BORDER.r, COL_BORDER.g, COL_BORDER.b, a});
+
+        DrawText(t->event_type, x + 12, y + 6, 10, (Color){accent.r, accent.g, accent.b, a});
+        draw_wrapped_text(t->text, x + 12, y + 19, tw_box - 20, 10, (Color){COL_TEXT.r, COL_TEXT.g, COL_TEXT.b, a});
+        y += 48;
+    }
+}
+
+static void draw_capitulation_modal(HudState *hud, int screen_w, int screen_h) {
+    if (!hud->modal_active) {
+        return;
+    }
+    DrawRectangle(0, 0, screen_w, screen_h, (Color){0, 0, 0, 150});
+
+    float mw = 460.0f;
+    float mh = 180.0f;
+    Rectangle box = {((float)screen_w - mw) * 0.5f, ((float)screen_h - mh) * 0.5f, mw, mh};
+    DrawRectangleRec(box, (Color){24, 27, 34, 252});
+    DrawRectangle((int)box.x, (int)box.y, (int)mw, 34, (Color){128, 42, 46, 255});
+    DrawRectangleLinesEx(box, 2.0f, COL_ACCENT);
+
+    int tw = MeasureText(hud->modal_title, 16);
+    DrawText(hud->modal_title, (int)(box.x + (mw - (float)tw) * 0.5f), (int)(box.y + 9.0f), 16, COL_TEXT);
+
+    if (hud->modal_date[0] != '\0') {
+        int dw = MeasureText(hud->modal_date, 11);
+        DrawText(hud->modal_date, (int)(box.x + (mw - (float)dw) * 0.5f), (int)(box.y + 46.0f), 11, COL_ACCENT);
+    }
+
+    int bw = MeasureText(hud->modal_body, 14);
+    if (bw <= (int)mw - 32) {
+        DrawText(hud->modal_body, (int)(box.x + (mw - (float)bw) * 0.5f), (int)(box.y + 76.0f), 14, COL_TEXT);
+    } else {
+        draw_wrapped_text(hud->modal_body, (int)box.x + 20, (int)box.y + 68, (int)mw - 40, 13, COL_TEXT);
+    }
+
+    Rectangle ok_btn = {box.x + (mw - 120.0f) * 0.5f, box.y + mh - 46.0f, 120.0f, 30.0f};
+    if (ui_button(ok_btn, "OK", true) || IsKeyPressed(KEY_ENTER) || IsKeyPressed(KEY_ESCAPE)) {
+        hud->modal_active = false;
+    }
+}
+
 static void draw_status_banner(const HudState *hud, int screen_w) {
     char banner[128] = {0};
     Color col = COL_TEXT;
@@ -700,13 +838,22 @@ bool hud_update_and_draw(HudState *hud,
     int sh = GetScreenHeight();
     bool dirty = false;
 
+    float dt = GetFrameTime();
     if (hud->status_timer > 0.0f) {
-        hud->status_timer -= GetFrameTime();
+        hud->status_timer -= dt;
         if (hud->status_timer < 0.0f) hud->status_timer = 0.0f;
     }
+    for (int i = 0; i < HUD_MAX_TOASTS; i++) {
+        if (hud->toasts[i].timer > 0.0f) {
+            hud->toasts[i].timer -= dt;
+            if (hud->toasts[i].timer < 0.0f) hud->toasts[i].timer = 0.0f;
+        }
+    }
 
+    g_modal_block = hud->modal_active;
     draw_top_bars(hud, world, sw);
     draw_status_banner(hud, sw);
+    draw_event_toasts(hud, sw);
     if (draw_side_drawer(hud, db, world, sh, selected_province_id, camera)) {
         dirty = true;
     }
@@ -716,5 +863,7 @@ bool hud_update_and_draw(HudState *hud,
         }
     }
     draw_bottom_right_hint(world, hovered_province_id, sw, sh);
+    g_modal_block = false;
+    draw_capitulation_modal(hud, sw, sh);
     return dirty;
 }
