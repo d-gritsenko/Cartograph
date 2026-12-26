@@ -1,0 +1,174 @@
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+
+CREATE TABLE IF NOT EXISTS game_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    current_day INTEGER NOT NULL DEFAULT 1,
+    start_date TEXT NOT NULL DEFAULT '1939-09-01'
+);
+
+CREATE TABLE IF NOT EXISTS nations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tag TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    color_hex TEXT NOT NULL,
+    ideology TEXT NOT NULL CHECK (ideology IN ('FASCISM', 'COMMUNISM', 'DEMOCRACY', 'NON_ALIGNED')),
+    political_power REAL NOT NULL DEFAULT 0.0,
+    manpower INTEGER NOT NULL DEFAULT 0,
+    capital_province_id INTEGER REFERENCES provinces(id) DEFERRABLE INITIALLY DEFERRED,
+    is_player INTEGER NOT NULL DEFAULT 0 CHECK (is_player IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS provinces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    owner_id INTEGER NOT NULL REFERENCES nations(id),
+    controller_id INTEGER NOT NULL REFERENCES nations(id),
+    terrain TEXT NOT NULL CHECK (terrain IN ('PLAINS', 'FOREST', 'HILLS', 'MOUNTAIN', 'URBAN', 'MARSH')),
+    factories_civ INTEGER NOT NULL DEFAULT 0,
+    factories_mil INTEGER NOT NULL DEFAULT 0,
+    steel INTEGER NOT NULL DEFAULT 0,
+    oil INTEGER NOT NULL DEFAULT 0,
+    rubber INTEGER NOT NULL DEFAULT 0,
+    center_x REAL NOT NULL,
+    center_y REAL NOT NULL,
+    polygon_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS province_neighbors (
+    province_a_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
+    province_b_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
+    has_river INTEGER NOT NULL DEFAULT 0 CHECK (has_river IN (0, 1)),
+    PRIMARY KEY (province_a_id, province_b_id),
+    CHECK (province_a_id <> province_b_id)
+);
+
+CREATE TABLE IF NOT EXISTS unit_templates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    attack REAL NOT NULL,
+    defense REAL NOT NULL,
+    max_org REAL NOT NULL,
+    supply_use REAL NOT NULL,
+    prod_cost REAL NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS units (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    template_id INTEGER NOT NULL REFERENCES unit_templates(id),
+    province_id INTEGER NOT NULL REFERENCES provinces(id),
+    target_province_id INTEGER REFERENCES provinces(id),
+    move_progress REAL NOT NULL DEFAULT 0.0,
+    org REAL NOT NULL,
+    hp REAL NOT NULL DEFAULT 100.0,
+    is_encircled INTEGER NOT NULL DEFAULT 0 CHECK (is_encircled IN (0, 1))
+);
+
+CREATE TABLE IF NOT EXISTS production_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    template_id INTEGER NOT NULL REFERENCES unit_templates(id),
+    factories_assigned INTEGER NOT NULL DEFAULT 1,
+    progress REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS diplomacy (
+    nation_a_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    nation_b_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    relation_type TEXT NOT NULL DEFAULT 'NEUTRAL' CHECK (relation_type IN ('NEUTRAL', 'ALLIANCE', 'WAR')),
+    opinion INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (nation_a_id, nation_b_id),
+    CHECK (nation_a_id < nation_b_id)
+);
+
+CREATE TABLE IF NOT EXISTS event_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_day INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    description TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_provinces_owner_id ON provinces(owner_id);
+CREATE INDEX IF NOT EXISTS idx_provinces_controller_id ON provinces(controller_id);
+CREATE INDEX IF NOT EXISTS idx_units_province_id ON units(province_id);
+CREATE INDEX IF NOT EXISTS idx_units_target_province_id ON units(target_province_id);
+CREATE INDEX IF NOT EXISTS idx_units_nation_id ON units(nation_id);
+CREATE INDEX IF NOT EXISTS idx_production_lines_nation_id ON production_lines(nation_id);
+CREATE INDEX IF NOT EXISTS idx_province_neighbors_a ON province_neighbors(province_a_id);
+CREATE INDEX IF NOT EXISTS idx_province_neighbors_b ON province_neighbors(province_b_id);
+CREATE INDEX IF NOT EXISTS idx_event_log_day ON event_log(game_day);
+
+CREATE VIEW IF NOT EXISTS v_nation_economy AS
+SELECT
+    n.id AS nation_id,
+    n.tag AS tag,
+    n.name AS name,
+    COUNT(p.id) AS provinces_controlled,
+    COALESCE(SUM(p.factories_civ), 0) AS factories_civ,
+    COALESCE(SUM(p.factories_mil), 0) AS factories_mil,
+    COALESCE(SUM(p.steel), 0) AS steel,
+    COALESCE(SUM(p.oil), 0) AS oil,
+    COALESCE(SUM(p.rubber), 0) AS rubber,
+    COALESCE((
+        SELECT SUM(pl.factories_assigned)
+        FROM production_lines pl
+        WHERE pl.nation_id = n.id
+    ), 0) AS assigned_mil_factories
+FROM nations n
+LEFT JOIN provinces p ON p.controller_id = n.id
+GROUP BY n.id, n.tag, n.name;
+
+CREATE VIEW IF NOT EXISTS v_frontline_status AS
+SELECT
+    n1.id AS nation_id,
+    n1.tag AS nation_tag,
+    p1.id AS province_id,
+    p1.name AS province_name,
+    n2.id AS enemy_nation_id,
+    n2.tag AS enemy_tag,
+    p2.id AS enemy_province_id,
+    p2.name AS enemy_province_name,
+    pn.has_river AS has_river,
+    (SELECT COUNT(*) FROM units u1 WHERE u1.province_id = p1.id AND u1.nation_id = n1.id) AS friendly_units,
+    (SELECT COUNT(*) FROM units u2 WHERE u2.province_id = p2.id AND u2.nation_id = n2.id) AS enemy_units
+FROM province_neighbors pn
+JOIN provinces p1 ON p1.id = pn.province_a_id
+JOIN provinces p2 ON p2.id = pn.province_b_id
+JOIN nations n1 ON n1.id = p1.controller_id
+JOIN nations n2 ON n2.id = p2.controller_id
+JOIN diplomacy d ON d.nation_a_id = MIN(n1.id, n2.id) AND d.nation_b_id = MAX(n1.id, n2.id)
+WHERE p1.controller_id <> p2.controller_id
+  AND d.relation_type = 'WAR';
+
+CREATE TRIGGER IF NOT EXISTS trg_province_controller_change
+AFTER UPDATE OF controller_id ON provinces
+FOR EACH ROW
+WHEN OLD.controller_id <> NEW.controller_id
+BEGIN
+    INSERT INTO event_log (game_day, event_type, description)
+    VALUES (
+        COALESCE((SELECT current_day FROM game_state WHERE id = 1), 1),
+        'CAPTURE',
+        (SELECT tag FROM nations WHERE id = NEW.controller_id) ||
+        ' captured ' || NEW.name || ' from ' ||
+        (SELECT tag FROM nations WHERE id = OLD.controller_id)
+    );
+
+    INSERT INTO event_log (game_day, event_type, description)
+    SELECT
+        COALESCE((SELECT current_day FROM game_state WHERE id = 1), 1),
+        'CAPITULATION',
+        old_n.name || ' (' || old_n.tag || ') has capitulated!'
+    FROM nations old_n
+    WHERE old_n.id = OLD.controller_id
+      AND NOT EXISTS (
+          SELECT 1 FROM provinces p
+          WHERE p.controller_id = old_n.id
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM provinces cap
+          WHERE cap.id = old_n.capital_province_id
+            AND cap.controller_id = old_n.id
+      );
+END;

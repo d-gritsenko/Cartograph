@@ -1,0 +1,620 @@
+#include "db.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+struct HoIDB {
+    sqlite3 *conn;
+    sqlite3_stmt *stmt_update_supply;
+    sqlite3_stmt *stmt_supplied_provinces;
+    sqlite3_stmt *stmt_set_controller;
+    sqlite3_stmt *stmt_get_day;
+    sqlite3_stmt *stmt_set_day;
+    char err_msg[512];
+};
+
+static void set_err(HoIDB *db, const char *msg) {
+    if (!db) {
+        return;
+    }
+    if (msg) {
+        snprintf(db->err_msg, sizeof(db->err_msg), "%s", msg);
+    } else if (db->conn) {
+        snprintf(db->err_msg, sizeof(db->err_msg), "%s", sqlite3_errmsg(db->conn));
+    } else {
+        db->err_msg[0] = '\0';
+    }
+}
+
+static void copy_str(char *dst, size_t dst_sz, const unsigned char *src) {
+    if (!dst || dst_sz == 0) {
+        return;
+    }
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    snprintf(dst, dst_sz, "%s", (const char *)src);
+}
+
+static int exec_simple(HoIDB *db, const char *sql) {
+    char *errmsg = NULL;
+    int rc = sqlite3_exec(db->conn, sql, NULL, NULL, &errmsg);
+    if (rc != SQLITE_OK) {
+        set_err(db, errmsg ? errmsg : sqlite3_errmsg(db->conn));
+        sqlite3_free(errmsg);
+        return -1;
+    }
+    return 0;
+}
+
+static int prepare_cached_statements(HoIDB *db) {
+    const char *sql_supply =
+        "WITH RECURSIVE supply_net(nation_id, province_id) AS ("
+        "    SELECT n.id, n.capital_province_id "
+        "    FROM nations n "
+        "    JOIN provinces p ON p.id = n.capital_province_id "
+        "    WHERE n.capital_province_id IS NOT NULL "
+        "      AND p.controller_id = n.id "
+        "    UNION "
+        "    SELECT s.nation_id, pn.province_b_id "
+        "    FROM supply_net s "
+        "    JOIN province_neighbors pn ON pn.province_a_id = s.province_id "
+        "    JOIN provinces p ON p.id = pn.province_b_id "
+        "    WHERE p.controller_id = s.nation_id"
+        ") "
+        "UPDATE units "
+        "SET is_encircled = CASE "
+        "    WHEN EXISTS ("
+        "        SELECT 1 FROM supply_net s "
+        "        WHERE s.nation_id = units.nation_id "
+        "          AND s.province_id = units.province_id"
+        "    ) THEN 0 "
+        "    ELSE 1 "
+        "END;";
+
+    const char *sql_supplied_for_nation =
+        "WITH RECURSIVE supply_net(province_id) AS ("
+        "    SELECT n.capital_province_id "
+        "    FROM nations n "
+        "    JOIN provinces p ON p.id = n.capital_province_id "
+        "    WHERE n.id = ?1 "
+        "      AND n.capital_province_id IS NOT NULL "
+        "      AND p.controller_id = n.id "
+        "    UNION "
+        "    SELECT pn.province_b_id "
+        "    FROM supply_net s "
+        "    JOIN province_neighbors pn ON pn.province_a_id = s.province_id "
+        "    JOIN provinces p ON p.id = pn.province_b_id "
+        "    WHERE p.controller_id = ?1"
+        ") "
+        "SELECT province_id FROM supply_net ORDER BY province_id;";
+
+    const char *sql_set_ctrl =
+        "UPDATE provinces SET controller_id = ?2 WHERE id = ?1;";
+
+    const char *sql_get_day =
+        "SELECT current_day FROM game_state WHERE id = 1;";
+
+    const char *sql_set_day =
+        "UPDATE game_state SET current_day = ?1 WHERE id = 1;";
+
+    if (sqlite3_prepare_v2(db->conn, sql_supply, -1, &db->stmt_update_supply, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db->conn, sql_supplied_for_nation, -1, &db->stmt_supplied_provinces, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db->conn, sql_set_ctrl, -1, &db->stmt_set_controller, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db->conn, sql_get_day, -1, &db->stmt_get_day, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(db->conn, sql_set_day, -1, &db->stmt_set_day, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    return 0;
+}
+
+static void finalize_cached_statements(HoIDB *db) {
+    sqlite3_finalize(db->stmt_update_supply);
+    sqlite3_finalize(db->stmt_supplied_provinces);
+    sqlite3_finalize(db->stmt_set_controller);
+    sqlite3_finalize(db->stmt_get_day);
+    sqlite3_finalize(db->stmt_set_day);
+    db->stmt_update_supply = NULL;
+    db->stmt_supplied_provinces = NULL;
+    db->stmt_set_controller = NULL;
+    db->stmt_get_day = NULL;
+    db->stmt_set_day = NULL;
+}
+
+int db_open(HoIDB **out_db, const char *db_path) {
+    if (!out_db || !db_path) {
+        return -1;
+    }
+    HoIDB *db = calloc(1, sizeof(HoIDB));
+    if (!db) {
+        return -1;
+    }
+
+    if (sqlite3_open(db_path, &db->conn) != SQLITE_OK) {
+        set_err(db, NULL);
+        db_close(db);
+        return -1;
+    }
+
+    if (exec_simple(db, "PRAGMA foreign_keys = ON;") != 0 ||
+        exec_simple(db, "PRAGMA journal_mode = WAL;") != 0 ||
+        exec_simple(db, "PRAGMA synchronous = NORMAL;") != 0) {
+        db_close(db);
+        return -1;
+    }
+
+    *out_db = db;
+    return 0;
+}
+
+void db_close(HoIDB *db) {
+    if (!db) {
+        return;
+    }
+    finalize_cached_statements(db);
+    if (db->conn) {
+        sqlite3_close(db->conn);
+        db->conn = NULL;
+    }
+    free(db);
+}
+
+sqlite3 *db_raw_handle(HoIDB *db) {
+    return db ? db->conn : NULL;
+}
+
+const char *db_last_error(const HoIDB *db) {
+    return db ? db->err_msg : "null db handle";
+}
+
+int db_exec_file(HoIDB *db, const char *sql_path) {
+    if (!db || !sql_path) {
+        return -1;
+    }
+    FILE *fp = fopen(sql_path, "rb");
+    if (!fp) {
+        snprintf(db->err_msg, sizeof(db->err_msg), "failed to open SQL file: %s", sql_path);
+        return -1;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        set_err(db, "fseek failed");
+        return -1;
+    }
+    long len = ftell(fp);
+    if (len < 0) {
+        fclose(fp);
+        set_err(db, "ftell failed");
+        return -1;
+    }
+    rewind(fp);
+
+    char *buf = malloc((size_t)len + 1);
+    if (!buf) {
+        fclose(fp);
+        set_err(db, "out of memory");
+        return -1;
+    }
+    size_t nread = fread(buf, 1, (size_t)len, fp);
+    fclose(fp);
+    buf[nread] = '\0';
+
+    int rc = exec_simple(db, buf);
+    free(buf);
+    return rc;
+}
+
+int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
+    if (!db || !schema_path || !seed_path) {
+        return -1;
+    }
+    if (db_exec_file(db, schema_path) != 0) {
+        return -1;
+    }
+
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, "SELECT COUNT(*) FROM nations;", -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    int count = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        count = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+
+    if (count == 0) {
+        if (db_exec_file(db, seed_path) != 0) {
+            return -1;
+        }
+    }
+
+    finalize_cached_statements(db);
+    return prepare_cached_statements(db);
+}
+
+int db_begin(HoIDB *db) {
+    return exec_simple(db, "BEGIN TRANSACTION;");
+}
+
+int db_commit(HoIDB *db) {
+    return exec_simple(db, "COMMIT;");
+}
+
+int db_rollback(HoIDB *db) {
+    return exec_simple(db, "ROLLBACK;");
+}
+
+int db_get_game_day(HoIDB *db, int *out_day) {
+    if (!db || !out_day || !db->stmt_get_day) {
+        return -1;
+    }
+    sqlite3_reset(db->stmt_get_day);
+    int rc = sqlite3_step(db->stmt_get_day);
+    if (rc != SQLITE_ROW) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_day = sqlite3_column_int(db->stmt_get_day, 0);
+    return 0;
+}
+
+int db_set_game_day(HoIDB *db, int day) {
+    if (!db || !db->stmt_set_day) {
+        return -1;
+    }
+    sqlite3_reset(db->stmt_set_day);
+    sqlite3_bind_int(db->stmt_set_day, 1, day);
+    if (sqlite3_step(db->stmt_set_day) != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    return 0;
+}
+
+int db_update_supply(HoIDB *db, int *out_encircled_count) {
+    if (!db || !db->stmt_update_supply) {
+        return -1;
+    }
+    sqlite3_reset(db->stmt_update_supply);
+    if (sqlite3_step(db->stmt_update_supply) != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    if (out_encircled_count) {
+        sqlite3_stmt *stmt = NULL;
+        if (sqlite3_prepare_v2(db->conn, "SELECT COUNT(*) FROM units WHERE is_encircled = 1;", -1, &stmt, NULL) != SQLITE_OK) {
+            set_err(db, NULL);
+            return -1;
+        }
+        *out_encircled_count = 0;
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            *out_encircled_count = sqlite3_column_int(stmt, 0);
+        }
+        sqlite3_finalize(stmt);
+    }
+    return 0;
+}
+
+int db_get_supplied_provinces(HoIDB *db, int nation_id, int *out_ids, int max_ids, int *out_count) {
+    if (!db || !db->stmt_supplied_provinces || !out_ids || !out_count) {
+        return -1;
+    }
+    sqlite3_reset(db->stmt_supplied_provinces);
+    sqlite3_bind_int(db->stmt_supplied_provinces, 1, nation_id);
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(db->stmt_supplied_provinces)) == SQLITE_ROW) {
+        if (count < max_ids) {
+            out_ids[count] = sqlite3_column_int(db->stmt_supplied_provinces, 0);
+        }
+        count++;
+    }
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_set_province_controller(HoIDB *db, int province_id, int new_controller_id) {
+    if (!db || !db->stmt_set_controller) {
+        return -1;
+    }
+    sqlite3_reset(db->stmt_set_controller);
+    sqlite3_bind_int(db->stmt_set_controller, 1, province_id);
+    sqlite3_bind_int(db->stmt_set_controller, 2, new_controller_id);
+    if (sqlite3_step(db->stmt_set_controller) != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    return 0;
+}
+
+int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
+    if (!db || !tag || !out_nation) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
+        "COALESCE(capital_province_id, 0), is_player "
+        "FROM nations WHERE tag = ?1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_text(stmt, 1, tag, -1, SQLITE_STATIC);
+
+    int found = -1;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        memset(out_nation, 0, sizeof(*out_nation));
+        out_nation->id = sqlite3_column_int(stmt, 0);
+        copy_str(out_nation->tag, sizeof(out_nation->tag), sqlite3_column_text(stmt, 1));
+        copy_str(out_nation->name, sizeof(out_nation->name), sqlite3_column_text(stmt, 2));
+        copy_str(out_nation->color_hex, sizeof(out_nation->color_hex), sqlite3_column_text(stmt, 3));
+        copy_str(out_nation->ideology, sizeof(out_nation->ideology), sqlite3_column_text(stmt, 4));
+        out_nation->political_power = sqlite3_column_double(stmt, 5);
+        out_nation->manpower = sqlite3_column_int(stmt, 6);
+        out_nation->capital_province_id = sqlite3_column_int(stmt, 7);
+        out_nation->is_player = sqlite3_column_int(stmt, 8);
+        found = 0;
+    } else {
+        set_err(db, "nation not found");
+    }
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ) {
+    if (!db || !out_econ) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT nation_id, tag, name, provinces_controlled, factories_civ, factories_mil, "
+        "steel, oil, rubber, assigned_mil_factories "
+        "FROM v_nation_economy WHERE nation_id = ?1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int found = -1;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        memset(out_econ, 0, sizeof(*out_econ));
+        out_econ->nation_id = sqlite3_column_int(stmt, 0);
+        copy_str(out_econ->tag, sizeof(out_econ->tag), sqlite3_column_text(stmt, 1));
+        copy_str(out_econ->name, sizeof(out_econ->name), sqlite3_column_text(stmt, 2));
+        out_econ->provinces_controlled = sqlite3_column_int(stmt, 3);
+        out_econ->factories_civ = sqlite3_column_int(stmt, 4);
+        out_econ->factories_mil = sqlite3_column_int(stmt, 5);
+        out_econ->steel = sqlite3_column_int(stmt, 6);
+        out_econ->oil = sqlite3_column_int(stmt, 7);
+        out_econ->rubber = sqlite3_column_int(stmt, 8);
+        out_econ->assigned_mil_factories = sqlite3_column_int(stmt, 9);
+        found = 0;
+    }
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
+        "COALESCE(capital_province_id, 0), is_player "
+        "FROM nations ORDER BY id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbNation *n = &out_arr[count];
+            memset(n, 0, sizeof(*n));
+            n->id = sqlite3_column_int(stmt, 0);
+            copy_str(n->tag, sizeof(n->tag), sqlite3_column_text(stmt, 1));
+            copy_str(n->name, sizeof(n->name), sqlite3_column_text(stmt, 2));
+            copy_str(n->color_hex, sizeof(n->color_hex), sqlite3_column_text(stmt, 3));
+            copy_str(n->ideology, sizeof(n->ideology), sqlite3_column_text(stmt, 4));
+            n->political_power = sqlite3_column_double(stmt, 5);
+            n->manpower = sqlite3_column_int(stmt, 6);
+            n->capital_province_id = sqlite3_column_int(stmt, 7);
+            n->is_player = sqlite3_column_int(stmt, 8);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, "
+        "steel, oil, rubber, center_x, center_y, polygon_json "
+        "FROM provinces ORDER BY id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbProvince *p = &out_arr[count];
+            memset(p, 0, sizeof(*p));
+            p->id = sqlite3_column_int(stmt, 0);
+            copy_str(p->name, sizeof(p->name), sqlite3_column_text(stmt, 1));
+            p->owner_id = sqlite3_column_int(stmt, 2);
+            p->controller_id = sqlite3_column_int(stmt, 3);
+            copy_str(p->terrain, sizeof(p->terrain), sqlite3_column_text(stmt, 4));
+            p->factories_civ = sqlite3_column_int(stmt, 5);
+            p->factories_mil = sqlite3_column_int(stmt, 6);
+            p->steel = sqlite3_column_int(stmt, 7);
+            p->oil = sqlite3_column_int(stmt, 8);
+            p->rubber = sqlite3_column_int(stmt, 9);
+            p->center_x = sqlite3_column_double(stmt, 10);
+            p->center_y = sqlite3_column_double(stmt, 11);
+            copy_str(p->polygon_json, sizeof(p->polygon_json), sqlite3_column_text(stmt, 12));
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT u.id, u.nation_id, u.template_id, ut.name, u.province_id, "
+        "COALESCE(u.target_province_id, 0), u.move_progress, u.org, ut.max_org, "
+        "u.hp, ut.attack, ut.defense, u.is_encircled "
+        "FROM units u "
+        "JOIN unit_templates ut ON ut.id = u.template_id "
+        "ORDER BY u.id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbUnit *u = &out_arr[count];
+            memset(u, 0, sizeof(*u));
+            u->id = sqlite3_column_int(stmt, 0);
+            u->nation_id = sqlite3_column_int(stmt, 1);
+            u->template_id = sqlite3_column_int(stmt, 2);
+            copy_str(u->template_name, sizeof(u->template_name), sqlite3_column_text(stmt, 3));
+            u->province_id = sqlite3_column_int(stmt, 4);
+            u->target_province_id = sqlite3_column_int(stmt, 5);
+            u->move_progress = sqlite3_column_double(stmt, 6);
+            u->org = sqlite3_column_double(stmt, 7);
+            u->max_org = sqlite3_column_double(stmt, 8);
+            u->hp = sqlite3_column_double(stmt, 9);
+            u->attack = sqlite3_column_double(stmt, 10);
+            u->defense = sqlite3_column_double(stmt, 11);
+            u->is_encircled = sqlite3_column_int(stmt, 12);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_frontline(HoIDB *db, int nation_id, DbFrontlineEdge *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT nation_id, nation_tag, province_id, province_name, enemy_nation_id, "
+        "enemy_tag, enemy_province_id, enemy_province_name, has_river, friendly_units, enemy_units "
+        "FROM v_frontline_status WHERE nation_id = ?1 ORDER BY province_id, enemy_province_id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbFrontlineEdge *f = &out_arr[count];
+            memset(f, 0, sizeof(*f));
+            f->nation_id = sqlite3_column_int(stmt, 0);
+            copy_str(f->nation_tag, sizeof(f->nation_tag), sqlite3_column_text(stmt, 1));
+            f->province_id = sqlite3_column_int(stmt, 2);
+            copy_str(f->province_name, sizeof(f->province_name), sqlite3_column_text(stmt, 3));
+            f->enemy_nation_id = sqlite3_column_int(stmt, 4);
+            copy_str(f->enemy_tag, sizeof(f->enemy_tag), sqlite3_column_text(stmt, 5));
+            f->enemy_province_id = sqlite3_column_int(stmt, 6);
+            copy_str(f->enemy_province_name, sizeof(f->enemy_province_name), sqlite3_column_text(stmt, 7));
+            f->has_river = sqlite3_column_int(stmt, 8);
+            f->friendly_units = sqlite3_column_int(stmt, 9);
+            f->enemy_units = sqlite3_column_int(stmt, 10);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT id, game_day, event_type, description "
+        "FROM event_log ORDER BY id DESC;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbEvent *e = &out_arr[count];
+            memset(e, 0, sizeof(*e));
+            e->id = sqlite3_column_int(stmt, 0);
+            e->game_day = sqlite3_column_int(stmt, 1);
+            copy_str(e->event_type, sizeof(e->event_type), sqlite3_column_text(stmt, 2));
+            copy_str(e->description, sizeof(e->description), sqlite3_column_text(stmt, 3));
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}

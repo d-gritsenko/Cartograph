@@ -1,0 +1,115 @@
+#ifndef HOI_DB_H
+#define HOI_DB_H
+
+#include <stdbool.h>
+#include <sqlite3.h>
+
+typedef struct HoIDB HoIDB;
+
+typedef struct {
+    int id;
+    char tag[8];
+    char name[64];
+    char color_hex[16];
+    char ideology[24];
+    double political_power;
+    int manpower;
+    int capital_province_id;
+    int is_player;
+} DbNation;
+
+typedef struct {
+    int nation_id;
+    char tag[8];
+    char name[64];
+    int provinces_controlled;
+    int factories_civ;
+    int factories_mil;
+    int steel;
+    int oil;
+    int rubber;
+    int assigned_mil_factories;
+} DbNationEconomy;
+
+typedef struct {
+    int id;
+    char name[64];
+    int owner_id;
+    int controller_id;
+    char terrain[16];
+    int factories_civ;
+    int factories_mil;
+    int steel;
+    int oil;
+    int rubber;
+    double center_x;
+    double center_y;
+    char polygon_json[1024];
+} DbProvince;
+
+typedef struct {
+    int id;
+    int nation_id;
+    int template_id;
+    char template_name[48];
+    int province_id;
+    int target_province_id;
+    double move_progress;
+    double org;
+    double max_org;
+    double hp;
+    double attack;
+    double defense;
+    int is_encircled;
+} DbUnit;
+
+typedef struct {
+    int nation_id;
+    char nation_tag[8];
+    int province_id;
+    char province_name[64];
+    int enemy_nation_id;
+    char enemy_tag[8];
+    int enemy_province_id;
+    char enemy_province_name[64];
+    int has_river;
+    int friendly_units;
+    int enemy_units;
+} DbFrontlineEdge;
+
+typedef struct {
+    int id;
+    int game_day;
+    char event_type[24];
+    char description[256];
+} DbEvent;
+
+int db_open(HoIDB **out_db, const char *db_path);
+void db_close(HoIDB *db);
+sqlite3 *db_raw_handle(HoIDB *db);
+const char *db_last_error(const HoIDB *db);
+
+int db_exec_file(HoIDB *db, const char *sql_path);
+int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path);
+
+int db_begin(HoIDB *db);
+int db_commit(HoIDB *db);
+int db_rollback(HoIDB *db);
+
+int db_get_game_day(HoIDB *db, int *out_day);
+int db_set_game_day(HoIDB *db, int day);
+
+int db_update_supply(HoIDB *db, int *out_encircled_count);
+int db_get_supplied_provinces(HoIDB *db, int nation_id, int *out_ids, int max_ids, int *out_count);
+
+int db_set_province_controller(HoIDB *db, int province_id, int new_controller_id);
+int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation);
+int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ);
+
+int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count);
+int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_count);
+int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count);
+int db_load_frontline(HoIDB *db, int nation_id, DbFrontlineEdge *out_arr, int max_count, int *out_count);
+int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count);
+
+#endif
