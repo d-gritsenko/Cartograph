@@ -278,6 +278,7 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     /* Safe migrations for older saved campaign databases */
     bool added_infra = ensure_column_exists(db, "provinces", "infrastructure", "INTEGER NOT NULL DEFAULT 3");
     ensure_construction_infra_check(db);
+    ensure_column_exists(db, "units", "equip_ratio", "REAL NOT NULL DEFAULT 1.0");
     ensure_column_exists(db, "war_casualties", "inf_kit_lost", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "war_casualties", "trucks_lost", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "war_casualties", "tanks_lost", "INTEGER NOT NULL DEFAULT 0");
@@ -502,11 +503,12 @@ int db_get_supplied_provinces(HoIDB *db, int nation_id, int *out_ids, int max_id
     int rc;
     while ((rc = sqlite3_step(db->stmt_supplied_provinces)) == SQLITE_ROW) {
         if (count < max_ids) {
-            out_ids[count] = sqlite3_column_int(db->stmt_supplied_provinces, 0);
+            out_ids[count++] = sqlite3_column_int(db->stmt_supplied_provinces, 0);
+        } else {
+            break;
         }
-        count++;
     }
-    if (rc != SQLITE_DONE) {
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
         set_err(db, NULL);
         return -1;
     }
@@ -825,7 +827,7 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
     const char *sql =
         "SELECT u.id, u.nation_id, u.template_id, ut.name, u.province_id, "
         "COALESCE(u.target_province_id, 0), u.move_progress, u.org, ut.max_org, "
-        "u.hp, ut.max_hp, ut.attack, ut.defense, ut.soft_attack, ut.soft_defense, "
+        "u.hp, ut.max_hp, u.equip_ratio, ut.attack, ut.defense, ut.soft_attack, ut.soft_defense, "
         "ut.hard_attack, ut.hard_defense, ut.req_inf_kit, ut.req_truck, ut.req_tank, "
         "u.is_encircled "
         "FROM units u "
@@ -854,16 +856,19 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
             u->max_org = sqlite3_column_double(stmt, 8);
             u->hp = sqlite3_column_double(stmt, 9);
             u->max_hp = sqlite3_column_double(stmt, 10);
-            u->attack = sqlite3_column_double(stmt, 11);
-            u->defense = sqlite3_column_double(stmt, 12);
-            u->soft_attack = sqlite3_column_double(stmt, 13);
-            u->soft_defense = sqlite3_column_double(stmt, 14);
-            u->hard_attack = sqlite3_column_double(stmt, 15);
-            u->hard_defense = sqlite3_column_double(stmt, 16);
-            u->req_inf_kit = sqlite3_column_int(stmt, 17);
-            u->req_truck = sqlite3_column_int(stmt, 18);
-            u->req_tank = sqlite3_column_int(stmt, 19);
-            u->is_encircled = sqlite3_column_int(stmt, 20);
+            u->equip_ratio = sqlite3_column_double(stmt, 11);
+            if (u->equip_ratio < 0.0) u->equip_ratio = 0.0;
+            if (u->equip_ratio > 1.0) u->equip_ratio = 1.0;
+            u->attack = sqlite3_column_double(stmt, 12);
+            u->defense = sqlite3_column_double(stmt, 13);
+            u->soft_attack = sqlite3_column_double(stmt, 14);
+            u->soft_defense = sqlite3_column_double(stmt, 15);
+            u->hard_attack = sqlite3_column_double(stmt, 16);
+            u->hard_defense = sqlite3_column_double(stmt, 17);
+            u->req_inf_kit = sqlite3_column_int(stmt, 18);
+            u->req_truck = sqlite3_column_int(stmt, 19);
+            u->req_tank = sqlite3_column_int(stmt, 20);
+            u->is_encircled = sqlite3_column_int(stmt, 21);
             count++;
         }
     }
@@ -1093,7 +1098,7 @@ int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count) {
     }
     const char *sql =
         "SELECT id, game_day, event_type, description "
-        "FROM event_log ORDER BY id DESC;";
+        "FROM event_log ORDER BY id DESC LIMIT 128;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
         set_err(db, NULL);

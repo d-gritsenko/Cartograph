@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS units (
     move_progress REAL NOT NULL DEFAULT 0.0,
     org REAL NOT NULL,
     hp REAL NOT NULL DEFAULT 100.0,
+    equip_ratio REAL NOT NULL DEFAULT 1.0,
     is_encircled INTEGER NOT NULL DEFAULT 0 CHECK (is_encircled IN (0, 1))
 );
 

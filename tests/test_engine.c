@@ -235,8 +235,30 @@ int main(void) {
     assert(swe_war == false);
     assert(swe_ca == 0 && swe_cb == 0);
 
+    /* Verify encirclement is lethal (no immortal hp=5.0 zombies) */
+    HoIDB *enc_db = NULL;
+    assert(db_open(&enc_db, ":memory:") == 0);
+    assert(db_init_world(enc_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(sqlite3_exec(db_raw_handle(enc_db),
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) "
+        "VALUES (1, 1, 21, NULL, 0.0, 40.0, 10.0, 0.8, 1);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    int enc_uid = (int)sqlite3_last_insert_rowid(db_raw_handle(enc_db));
+    for (int d = 0; d < 5; d++) {
+        assert(engine_step_day(enc_db) == 0);
+    }
+    DbUnit eunits[512];
+    int ecnt = 0;
+    assert(db_load_units(enc_db, eunits, 512, &ecnt) == 0);
+    bool enc_alive = false;
+    for (int i = 0; i < ecnt; i++) {
+        if (eunits[i].id == enc_uid) enc_alive = true;
+    }
+    assert(!enc_alive); /* Encircled unit at 10 HP died within 5 days (-3.5 HP/day) */
+    db_close(enc_db);
+
     db_close(db);
-    printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), diplomacy/production/recruit/AI OK.\n",
+    printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",
            date_str, side_a[0].manpower_lost, ca, cb);
     return 0;
 }

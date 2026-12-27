@@ -694,20 +694,18 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
     }
     if (intel == 1) {
         int enemy_cnt = 0;
-        bool is_war_prov = false;
         for (int i = 0; i < world->unit_count; i++) {
             if (world->units[i].province_id == prov->id) {
-                enemy_cnt++;
                 for (int e = 0; e < world->enemy_count; e++) {
                     if (world->enemy_ids[e] == world->units[i].nation_id) {
-                        is_war_prov = true;
+                        enemy_cnt++;
                         break;
                     }
                 }
             }
         }
         char fbuf[128];
-        if (is_war_prov && enemy_cnt > 0) {
+        if (enemy_cnt > 0) {
             snprintf(fbuf, sizeof(fbuf),
                      i18n_t("Border intel: ~%d enemy division(s) (composition hidden)",
                             "Разведка на границе: обнаружено див.: %d (состав скрыт)"),
@@ -771,18 +769,22 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
         const DbProvince *tgt = u->target_province_id > 0
                                     ? world_find_province(world, u->target_province_id)
                                     : NULL;
-        char uline[192];
+        int eq_pct = (int)(u->equip_ratio * 100.0 + 0.5);
+        char uline[220];
         if (tgt) {
-            snprintf(uline, sizeof(uline), "[%s] %s  %.0f/%.0f → %s",
+            snprintf(uline, sizeof(uline), "[%s] %s  %.0f/%.0f %d%% → %s",
                      un ? un->tag : "?", i18n_template_name(u->template_name),
-                     u->hp, u->org, i18n_province_name(tgt->name));
+                     u->hp, u->org, eq_pct, i18n_province_name(tgt->name));
         } else {
-            snprintf(uline, sizeof(uline), "[%s] %s  HP:%.0f ORG:%.0f%s",
+            snprintf(uline, sizeof(uline), "[%s] %s  HP:%.0f O:%.0f %s:%d%%%s",
                      un ? un->tag : "?", i18n_template_name(u->template_name),
                      u->hp, u->org,
+                     i18n_t("EQ", "Осн"), eq_pct,
                      u->is_encircled ? i18n_t(" [ENC]", " [КОТЁЛ]") : "");
         }
-        ui_draw_text(uline, text_x, y + ui_s(1), 10, u->is_encircled ? COL_RED : (sel ? COL_GREEN : COL_TEXT));
+        Color ucol = u->is_encircled ? COL_RED
+                   : (eq_pct < 55 ? COL_ORANGE : (sel ? COL_GREEN : COL_TEXT));
+        ui_draw_text(uline, text_x, y + ui_s(1), 10, ucol);
         y += ui_s(18);
         shown++;
     }

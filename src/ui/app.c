@@ -101,6 +101,24 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
             world->enemy_ids[world->enemy_count++] = other;
         }
     }
+
+    /* Prune any deleted/destroyed unit IDs from player selection */
+    int kept = 0;
+    for (int i = 0; i < hud->selected_unit_count; i++) {
+        int uid = hud->selected_unit_ids[i];
+        bool alive = false;
+        for (int u = 0; u < world->unit_count; u++) {
+            if (world->units[u].id == uid &&
+                world->units[u].nation_id == world->player_nation.id) {
+                alive = true;
+                break;
+            }
+        }
+        if (alive) {
+            hud->selected_unit_ids[kept++] = uid;
+        }
+    }
+    hud->selected_unit_count = kept;
     return 0;
 }
 

@@ -143,6 +143,7 @@ typedef struct {
     double max_org;
     double hp;
     double max_hp;
+    double equip_ratio; /* 0.0..1.0 equipment & manpower readiness */
     double attack;
     double defense;
     double soft_attack;
