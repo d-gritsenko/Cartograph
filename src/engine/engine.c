@@ -999,10 +999,15 @@ int engine_step_day(HoIDB *db) {
     /* Attrition & recovery */
     for (int i = 0; i < unit_count; i++) {
         if (units[i].is_encircled) {
+            double prev_hp = units[i].hp;
             units[i].hp -= 3.5;
             units[i].org -= 4.5;
             if (units[i].hp < 5.0) units[i].hp = 5.0;
             if (units[i].org < 5.0) units[i].org = 5.0;
+            double lost_hp = prev_hp - units[i].hp;
+            if (lost_hp > 0.0) {
+                db_add_casualties(db, units[i].nation_id, (int)(lost_hp * 100.0 + 0.5), 0);
+            }
         } else if (units[i].target_province_id == 0) {
             units[i].org += 3.5;
             units[i].hp += 1.5;
@@ -1068,10 +1073,22 @@ int engine_step_day(HoIDB *db) {
             double hp_to_def  = org_to_def * 0.25;
             double hp_to_atk  = org_to_atk * 0.20;
 
+            double prev_def_hp = units[d_idx].hp;
+            double prev_atk_hp = units[i].hp;
+
             units[d_idx].org -= org_to_def;
             units[d_idx].hp  -= hp_to_def;
             units[i].org     -= org_to_atk;
             units[i].hp      -= hp_to_atk;
+
+            double def_hp_lost = prev_def_hp - (units[d_idx].hp > 0.0 ? units[d_idx].hp : 0.0);
+            double atk_hp_lost = prev_atk_hp - (units[i].hp > 0.0 ? units[i].hp : 0.0);
+            if (def_hp_lost > 0.0) {
+                db_add_casualties(db, units[d_idx].nation_id, (int)(def_hp_lost * 100.0 + 0.5), 0);
+            }
+            if (atk_hp_lost > 0.0) {
+                db_add_casualties(db, units[i].nation_id, (int)(atk_hp_lost * 100.0 + 0.5), 0);
+            }
 
             if (units[d_idx].org <= 0.0 || units[d_idx].hp <= 0.0) {
                 int retreat_p = find_retreat_province(db, units[d_idx].nation_id, target_id,
@@ -1083,6 +1100,8 @@ int engine_step_day(HoIDB *db) {
                     units[d_idx].org = 10.0;
                     if (units[d_idx].hp < 15.0) units[d_idx].hp = 15.0;
                 } else {
+                    double rem_hp = units[d_idx].hp > 0.0 ? units[d_idx].hp : 0.0;
+                    db_add_casualties(db, units[d_idx].nation_id, (int)(rem_hp * 100.0 + 0.5), 1);
                     destroyed[d_idx] = true;
                 }
             }

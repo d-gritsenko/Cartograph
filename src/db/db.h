@@ -55,6 +55,19 @@ typedef struct {
 } DbNationThreat;
 
 typedef struct {
+    int nation_id;
+    char tag[8];
+    char name[64];
+    char color_hex[16];
+    int divisions;
+    int factories_civ;
+    int factories_mil;
+    int total_factories;
+    int manpower_lost;
+    int divisions_lost;
+} DbWarParticipant;
+
+typedef struct {
     int id;
     char name[64];
     int owner_id;
@@ -199,5 +212,16 @@ int db_province_budget_yield(int factories_civ, const char *terrain);
 int db_load_escalation_regions(HoIDB *db, DbEscalationRegion *out_arr, int max_count, int *out_count);
 int db_load_nation_threats(HoIDB *db, DbNationThreat *out_arr, int max_count, int *out_count);
 int db_get_global_escalation(HoIDB *db, double *out_level);
+
+int db_add_casualties(HoIDB *db, int nation_id, int manpower_lost, int divisions_lost);
+int db_load_war_summary(HoIDB *db,
+                        int nation_id,
+                        DbWarParticipant *out_side_a,
+                        int max_a,
+                        int *out_count_a,
+                        DbWarParticipant *out_side_b,
+                        int max_b,
+                        int *out_count_b,
+                        bool *out_at_war);
 
 #endif

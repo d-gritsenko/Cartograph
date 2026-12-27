@@ -3,6 +3,7 @@
 #include "engine/engine.h"
 #include "ui/i18n.h"
 #include "ui/icons.h"
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -93,6 +94,27 @@ static Rectangle escalation_rect(int screen_w, int screen_h) {
     return (Rectangle){(float)(screen_w - ESC_W - ui_s(12)), (float)(HUD_BAR_TOTAL + ui_s(8)), (float)ESC_W, h};
 }
 
+static Rectangle war_badge_rect(const HudState *hud) {
+    int sz = ui_s(42);
+    int bx = (hud->active_drawer != HUD_DRAWER_NONE)
+                 ? (ui_s(12) + DRAWER_W + ui_s(10))
+                 : ui_s(12);
+    int by = HUD_BAR_TOTAL + ui_s(10);
+    return (Rectangle){(float)bx, (float)by, (float)sz, (float)sz};
+}
+
+static Rectangle war_popup_rect(int screen_w, int screen_h) {
+    float max_w = (float)(screen_w - ui_s(40));
+    float max_h = (float)(screen_h - HUD_BAR_TOTAL - ui_s(56));
+    float w = max_w < (float)ui_s(820) ? max_w : (float)ui_s(820);
+    float h = max_h < (float)ui_s(420) ? max_h : (float)ui_s(420);
+    float x = ((float)screen_w - w) * 0.5f;
+    float y = ((float)screen_h - h) * 0.5f;
+    float min_y = (float)(HUD_BAR_TOTAL + ui_s(18));
+    if (y < min_y) y = min_y;
+    return (Rectangle){x, y, w, h};
+}
+
 void hud_init(HudState *hud) {
     memset(hud, 0, sizeof(*hud));
     hud->paused = true;
@@ -135,6 +157,13 @@ bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int s
         CheckCollisionPointRec(mouse_pos, escalation_rect(screen_w, screen_h))) {
         return true;
     }
+    if (hud->at_war && CheckCollisionPointRec(mouse_pos, war_badge_rect(hud))) {
+        return true;
+    }
+    if (hud->at_war && hud->war_open &&
+        CheckCollisionPointRec(mouse_pos, war_popup_rect(screen_w, screen_h))) {
+        return true;
+    }
     if (hud->active_drawer != HUD_DRAWER_NONE &&
         CheckCollisionPointRec(mouse_pos, drawer_rect(screen_h))) {
         return true;
@@ -148,7 +177,13 @@ bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int s
 
 static void format_manpower(int mp, char *buf, size_t sz) {
     if (mp >= 1000000) snprintf(buf, sz, "%.2fM", (double)mp / 1000000.0);
-    else if (mp >= 1000) snprintf(buf, sz, "%dK", mp / 1000);
+    else if (mp >= 1000) snprintf(buf, sz, "%.1fK", (double)mp / 1000.0);
+    else snprintf(buf, sz, "%d", mp);
+}
+
+static void format_losses(int mp, char *buf, size_t sz) {
+    if (mp >= 1000000) snprintf(buf, sz, "%.2fM", (double)mp / 1000000.0);
+    else if (mp >= 1000) snprintf(buf, sz, "%.1fK", (double)mp / 1000.0);
     else snprintf(buf, sz, "%d", mp);
 }
 
@@ -1007,7 +1042,12 @@ static void push_toast(HudState *hud, const char *event_type, const char *text) 
 }
 
 void hud_sync_events(HudState *hud, const WorldSnapshot *world, bool initial_load) {
-    if (!hud || !world || world->event_count <= 0) return;
+    if (!hud || !world) return;
+    hud->at_war = world->at_war;
+    if (!hud->at_war) {
+        hud->war_open = false;
+    }
+    if (world->event_count <= 0) return;
     int max_id = hud->last_seen_event_id;
     for (int i = 0; i < world->event_count; i++) {
         if (world->events[i].id > max_id) max_id = world->events[i].id;
@@ -1165,6 +1205,191 @@ static void draw_tooltip(int screen_w) {
     ui_draw_text(g_tooltip_text, tx, ty, fs, COL_TEXT);
 }
 
+static void draw_war_side_table(int x, int y, int w, int max_y,
+                                const char *side_title, Color header_col,
+                                const DbWarParticipant *list, int count, int scroll) {
+    int hdr_h = ui_s(26);
+    DrawRectangle(x, y, w, hdr_h, (Color){header_col.r / 4, header_col.g / 4, header_col.b / 4, 240});
+    DrawRectangleLines(x, y, w, hdr_h, header_col);
+    ui_draw_text(side_title, x + ui_s(10), y + (hdr_h - ui_s(12)) / 2, 12, header_col);
+    y += hdr_h + ui_s(6);
+
+    /* Column positions: Nation | Div. | Ind. | Losses */
+    int col_div = x + (int)((float)w * 0.48f);
+    int col_ind = x + (int)((float)w * 0.63f);
+    int col_los = x + (int)((float)w * 0.78f);
+
+    ui_draw_text(i18n_t("Nation", "Страна"), x + ui_s(4), y, 11, COL_TEXT_DIM);
+    ui_draw_text(i18n_t("Div.", "Див."), col_div, y, 11, COL_TEXT_DIM);
+    ui_draw_text(i18n_t("Ind.", "Пром."), col_ind, y, 11, COL_TEXT_DIM);
+    ui_draw_text(i18n_t("Losses", "Потери"), col_los, y, 11, COL_TEXT_DIM);
+    y += ui_s(18);
+    DrawLine(x, y, x + w, y, COL_BORDER);
+    y += ui_s(6);
+
+    int total_div = 0;
+    int total_ind = 0;
+    int total_mp_loss = 0;
+    int total_div_loss = 0;
+    for (int i = 0; i < count; i++) {
+        total_div += list[i].divisions;
+        total_ind += list[i].total_factories;
+        total_mp_loss += list[i].manpower_lost;
+        total_div_loss += list[i].divisions_lost;
+    }
+
+    int footer_y = max_y - ui_s(32);
+    int row_h = ui_s(26);
+    Vector2 mouse = GetMousePosition();
+
+    int start = scroll;
+    if (start < 0) start = 0;
+    for (int i = start; i < count && y + row_h <= footer_y - ui_s(4); i++) {
+        const DbWarParticipant *p = &list[i];
+        Rectangle row = {(float)x, (float)y, (float)w, (float)(row_h - ui_s(2))};
+        bool hov = !g_modal_block && CheckCollisionPointRec(mouse, row);
+        if (hov) {
+            DrawRectangleRec(row, (Color){44, 52, 64, 210});
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                     i18n_t("%s | Ind: %d CIV + %d MIL | Lost: %d men, %d div.",
+                            "%s | Пром.: %d ГЗ + %d ВЗ | Потери: %d чел., %d див."),
+                     i18n_nation_name(p->tag, p->name),
+                     p->factories_civ, p->factories_mil,
+                     p->manpower_lost, p->divisions_lost);
+        } else if ((i % 2) == 1) {
+            DrawRectangleRec(row, (Color){32, 37, 45, 160});
+        }
+
+        Color sw = map_parse_hex_color(p->color_hex);
+        DrawRectangle(x + ui_s(4), y + ui_s(5), ui_s(6), ui_s(14), sw);
+        DrawRectangleLines(x + ui_s(4), y + ui_s(5), ui_s(6), ui_s(14), COL_BORDER);
+        ui_draw_text(i18n_nation_short(p->tag), x + ui_s(15), y + ui_s(5), 11, COL_TEXT);
+
+        char vbuf[32];
+        snprintf(vbuf, sizeof(vbuf), "%d", p->divisions);
+        ui_draw_text(vbuf, col_div, y + ui_s(5), 11, COL_TEXT);
+
+        snprintf(vbuf, sizeof(vbuf), "%d", p->total_factories);
+        ui_draw_text(vbuf, col_ind, y + ui_s(5), 11, COL_ACCENT);
+
+        format_losses(p->manpower_lost, vbuf, sizeof(vbuf));
+        ui_draw_text(vbuf, col_los, y + ui_s(5), 11, p->manpower_lost > 0 ? COL_RED : COL_TEXT_DIM);
+
+        y += row_h;
+    }
+
+    DrawLine(x, footer_y, x + w, footer_y, COL_BORDER);
+    int fy = footer_y + ui_s(8);
+    ui_draw_text(i18n_t("TOTAL", "ИТОГО"), x + ui_s(4), fy, 11, COL_ACCENT);
+
+    char tbuf[48];
+    snprintf(tbuf, sizeof(tbuf), "%d", total_div);
+    ui_draw_text(tbuf, col_div, fy, 11, COL_TEXT);
+
+    snprintf(tbuf, sizeof(tbuf), "%d", total_ind);
+    ui_draw_text(tbuf, col_ind, fy, 11, COL_ACCENT);
+
+    char lbuf[24];
+    format_losses(total_mp_loss, lbuf, sizeof(lbuf));
+    if (total_div_loss > 0) {
+        snprintf(tbuf, sizeof(tbuf), "%s (-%d)", lbuf, total_div_loss);
+    } else {
+        snprintf(tbuf, sizeof(tbuf), "%s", lbuf);
+    }
+    ui_draw_text(tbuf, col_los, fy, 11, total_mp_loss > 0 ? COL_RED : COL_TEXT_DIM);
+}
+
+static void draw_war_notification_and_popup(HudState *hud, const WorldSnapshot *world,
+                                            int screen_w, int screen_h) {
+    hud->at_war = world->at_war;
+    if (!world->at_war) {
+        hud->war_open = false;
+        return;
+    }
+
+    Rectangle badge = war_badge_rect(hud);
+    Vector2 m = GetMousePosition();
+    bool hov = !g_modal_block && CheckCollisionPointRec(m, badge);
+
+    float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 3.5f);
+    Color bg = hud->war_open ? (Color){84, 30, 32, 248}
+                             : (hov ? (Color){78, 28, 30, 246} : (Color){56, 22, 24, 238});
+    Color border = (hud->war_open || hov)
+                       ? COL_ACCENT
+                       : (Color){(unsigned char)(180 + (int)(45.0f * pulse)), 72, 68, 255};
+
+    DrawRectangleRec(badge, bg);
+    DrawRectangleLinesEx(badge, hud->war_open ? 2.0f : 1.5f, border);
+    draw_hud_icon(ICON_WAR, badge.x + (float)ui_s(7), badge.y + (float)ui_s(7), (float)ui_s(28));
+
+    /* Compact enemy count pill in the bottom-right corner of the square */
+    if (world->war_side_b_count > 0) {
+        char cbuf[16];
+        snprintf(cbuf, sizeof(cbuf), "%d", world->war_side_b_count);
+        int cw = ui_measure_text(cbuf, 11);
+        float px = badge.x + badge.width - (float)cw - (float)ui_s(6);
+        float py = badge.y + badge.height - (float)ui_s(14);
+        DrawRectangle((int)px - 2, (int)py - 1, cw + 5, ui_s(13), (Color){18, 20, 24, 235});
+        ui_draw_text(cbuf, (int)px, (int)py, 11, COL_ACCENT);
+    }
+
+    if (hov) {
+        snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                 i18n_t("Active War — click for summary (divisions, industry, losses)",
+                        "Активная война — клик для сводки (дивизии, пром., потери)"));
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            hud->war_open = !hud->war_open;
+            hud->war_scroll = 0;
+        }
+    }
+
+    if (!hud->war_open) return;
+
+    Rectangle r = war_popup_rect(screen_w, screen_h);
+    DrawRectangleRec(r, COL_BG_PANEL);
+    DrawRectangle((int)r.x, (int)r.y, (int)r.width, ui_s(38), (Color){88, 28, 32, 250});
+    DrawRectangleLinesEx(r, 1.5f, COL_ACCENT);
+
+    draw_hud_icon(ICON_WAR, r.x + (float)ui_s(12), r.y + (float)ui_s(9), (float)ui_s(20));
+    ui_draw_text(i18n_t("WAR SUMMARY", "СВОДКА ВОЙНЫ"),
+                 (int)r.x + ui_s(38), (int)r.y + ui_s(10), 15, COL_TEXT);
+
+    if (ui_button((Rectangle){r.x + r.width - (float)ui_s(34), r.y + (float)ui_s(8),
+                              (float)ui_s(24), (float)ui_s(22)}, "x", false)) {
+        hud->war_open = false;
+        return;
+    }
+
+    float wheel = (!g_modal_block && CheckCollisionPointRec(m, r)) ? GetMouseWheelMove() : 0.0f;
+    int max_rows = world->war_side_a_count > world->war_side_b_count
+                       ? world->war_side_a_count
+                       : world->war_side_b_count;
+    int pad = ui_s(14);
+    int top_y = (int)r.y + ui_s(48);
+    int bot_y = (int)(r.y + r.height) - ui_s(12);
+    int usable_rows = (bot_y - top_y - ui_s(86)) / (ui_s(26) > 1 ? ui_s(26) : 1);
+    if (usable_rows < 1) usable_rows = 1;
+    int max_sc = max_rows > usable_rows ? max_rows - usable_rows : 0;
+    if (wheel != 0.0f) hud->war_scroll -= (int)wheel;
+    if (hud->war_scroll < 0) hud->war_scroll = 0;
+    if (hud->war_scroll > max_sc) hud->war_scroll = max_sc;
+
+    int mid_x = (int)(r.x + r.width * 0.5f);
+    int side_w = (int)(r.width * 0.5f) - pad - ui_s(8);
+
+    DrawLine(mid_x, top_y, mid_x, bot_y, COL_BORDER);
+
+    draw_war_side_table((int)r.x + pad, top_y, side_w, bot_y,
+                        i18n_t("OUR SIDE / ALLIES", "НАША СТОРОНА / СОЮЗНИКИ"),
+                        COL_BLUE,
+                        world->war_side_a, world->war_side_a_count, hud->war_scroll);
+
+    draw_war_side_table(mid_x + ui_s(8), top_y, side_w, bot_y,
+                        i18n_t("ENEMIES", "ПРОТИВНИКИ"),
+                        COL_RED,
+                        world->war_side_b, world->war_side_b_count, hud->war_scroll);
+}
+
 bool hud_update_and_draw(HudState *hud,
                          HoIDB *db,
                          const WorldSnapshot *world,
@@ -1201,6 +1426,7 @@ bool hud_update_and_draw(HudState *hud,
             dirty = true;
         }
     }
+    draw_war_notification_and_popup(hud, world, sw, sh);
     draw_bottom_right_hint(world, hovered_province_id, sw, sh);
     draw_tooltip(sw);
     g_modal_block = false;

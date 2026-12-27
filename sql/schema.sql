@@ -107,6 +107,12 @@ CREATE TABLE IF NOT EXISTS nation_threat (
     threat_delta REAL NOT NULL DEFAULT 0.0
 );
 
+CREATE TABLE IF NOT EXISTS war_casualties (
+    nation_id INTEGER PRIMARY KEY REFERENCES nations(id) ON DELETE CASCADE,
+    manpower_lost INTEGER NOT NULL DEFAULT 0,
+    divisions_lost INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE INDEX IF NOT EXISTS idx_provinces_owner_id ON provinces(owner_id);
 CREATE INDEX IF NOT EXISTS idx_provinces_controller_id ON provinces(controller_id);
 CREATE INDEX IF NOT EXISTS idx_units_province_id ON units(province_id);
@@ -165,6 +171,23 @@ SELECT
 FROM nations n
 LEFT JOIN provinces p ON p.controller_id = n.id
 GROUP BY n.id, n.tag, n.name;
+
+DROP VIEW IF EXISTS v_war_summary;
+CREATE VIEW v_war_summary AS
+SELECT
+    n.id AS nation_id,
+    n.tag AS tag,
+    n.name AS name,
+    n.color_hex AS color_hex,
+    (SELECT COUNT(*) FROM units u WHERE u.nation_id = n.id) AS divisions,
+    COALESCE(e.factories_civ, 0) AS factories_civ,
+    COALESCE(e.factories_mil, 0) AS factories_mil,
+    COALESCE(e.factories_civ, 0) + COALESCE(e.factories_mil, 0) AS total_factories,
+    COALESCE(wc.manpower_lost, 0) AS manpower_lost,
+    COALESCE(wc.divisions_lost, 0) AS divisions_lost
+FROM nations n
+LEFT JOIN v_nation_economy e ON e.nation_id = n.id
+LEFT JOIN war_casualties wc ON wc.nation_id = n.id;
 
 CREATE VIEW IF NOT EXISTS v_frontline_status AS
 SELECT

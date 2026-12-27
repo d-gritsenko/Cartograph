@@ -258,7 +258,9 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "  WHEN 'ITA' THEN 2.0 "
         "  ELSE 0.0 "
         "END "
-        "FROM nations;";
+        "FROM nations;"
+        "INSERT OR IGNORE INTO war_casualties (nation_id, manpower_lost, divisions_lost) "
+        "SELECT id, 0, 0 FROM nations;";
     if (exec_simple(db, sql_seed_extra) != 0) {
         return -1;
     }
@@ -1087,5 +1089,141 @@ int db_get_global_escalation(HoIDB *db, double *out_level) {
         *out_level = sqlite3_column_double(stmt, 0);
     }
     sqlite3_finalize(stmt);
+    return 0;
+}
+
+int db_add_casualties(HoIDB *db, int nation_id, int manpower_lost, int divisions_lost) {
+    if (!db || nation_id <= 0 || (manpower_lost <= 0 && divisions_lost <= 0)) {
+        return 0;
+    }
+    if (manpower_lost < 0) manpower_lost = 0;
+    if (divisions_lost < 0) divisions_lost = 0;
+
+    sqlite3_stmt *stmt = NULL;
+    const char *sql =
+        "INSERT INTO war_casualties (nation_id, manpower_lost, divisions_lost) "
+        "VALUES (?1, ?2, ?3) "
+        "ON CONFLICT(nation_id) DO UPDATE SET "
+        "    manpower_lost = manpower_lost + excluded.manpower_lost, "
+        "    divisions_lost = divisions_lost + excluded.divisions_lost;";
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_int(stmt, 2, manpower_lost);
+    sqlite3_bind_int(stmt, 3, divisions_lost);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    return 0;
+}
+
+static void fill_war_participant(sqlite3_stmt *stmt, DbWarParticipant *p) {
+    memset(p, 0, sizeof(*p));
+    p->nation_id = sqlite3_column_int(stmt, 0);
+    copy_str(p->tag, sizeof(p->tag), sqlite3_column_text(stmt, 1));
+    copy_str(p->name, sizeof(p->name), sqlite3_column_text(stmt, 2));
+    copy_str(p->color_hex, sizeof(p->color_hex), sqlite3_column_text(stmt, 3));
+    p->divisions = sqlite3_column_int(stmt, 4);
+    p->factories_civ = sqlite3_column_int(stmt, 5);
+    p->factories_mil = sqlite3_column_int(stmt, 6);
+    p->total_factories = sqlite3_column_int(stmt, 7);
+    p->manpower_lost = sqlite3_column_int(stmt, 8);
+    p->divisions_lost = sqlite3_column_int(stmt, 9);
+}
+
+int db_load_war_summary(HoIDB *db,
+                        int nation_id,
+                        DbWarParticipant *out_side_a,
+                        int max_a,
+                        int *out_count_a,
+                        DbWarParticipant *out_side_b,
+                        int max_b,
+                        int *out_count_b,
+                        bool *out_at_war) {
+    if (!db || nation_id <= 0 || !out_side_a || !out_count_a ||
+        !out_side_b || !out_count_b || !out_at_war) {
+        return -1;
+    }
+    *out_count_a = 0;
+    *out_count_b = 0;
+    *out_at_war = false;
+
+    const char *sql_enemies =
+        "SELECT w.nation_id, w.tag, w.name, w.color_hex, w.divisions, "
+        "       w.factories_civ, w.factories_mil, w.total_factories, "
+        "       w.manpower_lost, w.divisions_lost "
+        "FROM v_war_summary w "
+        "JOIN diplomacy d ON d.nation_a_id = MIN(?1, w.nation_id) "
+        "                AND d.nation_b_id = MAX(?1, w.nation_id) "
+        "WHERE w.nation_id <> ?1 "
+        "  AND d.relation_type = 'WAR' "
+        "  AND EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = w.nation_id) "
+        "ORDER BY w.total_factories DESC, w.divisions DESC, w.nation_id;";
+
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql_enemies, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int cb = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (cb < max_b) {
+            fill_war_participant(stmt, &out_side_b[cb++]);
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    if (cb == 0) {
+        return 0;
+    }
+
+    const char *sql_allies =
+        "SELECT w.nation_id, w.tag, w.name, w.color_hex, w.divisions, "
+        "       w.factories_civ, w.factories_mil, w.total_factories, "
+        "       w.manpower_lost, w.divisions_lost "
+        "FROM v_war_summary w "
+        "WHERE (w.nation_id = ?1 OR EXISTS ("
+        "    SELECT 1 FROM diplomacy d "
+        "    WHERE d.nation_a_id = MIN(?1, w.nation_id) "
+        "      AND d.nation_b_id = MAX(?1, w.nation_id) "
+        "      AND d.relation_type = 'ALLIANCE'"
+        ")) "
+        "AND EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = w.nation_id) "
+        "ORDER BY CASE WHEN w.nation_id = ?1 THEN 0 ELSE 1 END, "
+        "         w.total_factories DESC, w.divisions DESC, w.nation_id;";
+
+    if (sqlite3_prepare_v2(db->conn, sql_allies, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int ca = 0;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (ca < max_a) {
+            fill_war_participant(stmt, &out_side_a[ca++]);
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+
+    *out_count_a = ca;
+    *out_count_b = cb;
+    *out_at_war = true;
     return 0;
 }

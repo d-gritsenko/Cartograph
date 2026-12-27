@@ -111,5 +111,30 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             DrawCircle((int)cx, (int)(cy + size * 0.22f), size * 0.07f, (Color){24, 18, 18, 255});
             break;
         }
+        case ICON_WAR: {
+            /* Crossed swords notification emblem */
+            Color blade = (Color){236, 224, 210, 255};
+            Color hilt = (Color){229, 192, 123, 255};
+            float t = size * 0.11f;
+            if (t < 1.8f) t = 1.8f;
+
+            Vector2 a1 = {x + size * 0.18f, y + size * 0.80f};
+            Vector2 a2 = {x + size * 0.80f, y + size * 0.18f};
+            Vector2 b1 = {x + size * 0.82f, y + size * 0.80f};
+            Vector2 b2 = {x + size * 0.20f, y + size * 0.18f};
+            DrawLineEx(a1, a2, t, blade);
+            DrawLineEx(b1, b2, t, blade);
+
+            /* Crossguards */
+            DrawLineEx((Vector2){x + size * 0.24f, y + size * 0.56f},
+                       (Vector2){x + size * 0.44f, y + size * 0.76f}, t, hilt);
+            DrawLineEx((Vector2){x + size * 0.76f, y + size * 0.56f},
+                       (Vector2){x + size * 0.56f, y + size * 0.76f}, t, hilt);
+
+            /* Pommels */
+            DrawCircleV(a1, t * 0.7f, hilt);
+            DrawCircleV(b1, t * 0.7f, hilt);
+            break;
+        }
     }
 }

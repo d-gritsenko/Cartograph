@@ -12,7 +12,8 @@ typedef enum {
     ICON_FUEL,
     ICON_FOOD,
     ICON_BUDGET,
-    ICON_ESCALATION
+    ICON_ESCALATION,
+    ICON_WAR
 } HudIconType;
 
 void draw_hud_icon(HudIconType type, float x, float y, float size);

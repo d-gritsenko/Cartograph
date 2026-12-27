@@ -46,6 +46,11 @@ typedef struct {
     DbNationThreat nation_threats[MAP_MAX_NATIONS];
     int nation_threat_count;
     double global_escalation;
+    bool at_war;
+    DbWarParticipant war_side_a[16];
+    int war_side_a_count;
+    DbWarParticipant war_side_b[16];
+    int war_side_b_count;
     int supplied_ids[MAP_MAX_PROVINCES];
     int supplied_count;
     DbNation player_nation;

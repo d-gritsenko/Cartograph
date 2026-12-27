@@ -75,7 +75,11 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
     }
 
     if (db_load_diplomacy(db, world->player_nation.id, hud->diplomacy, 32, &hud->diplomacy_count) != 0 ||
-        db_load_production_lines(db, world->player_nation.id, hud->production, 32, &hud->production_count) != 0) {
+        db_load_production_lines(db, world->player_nation.id, hud->production, 32, &hud->production_count) != 0 ||
+        db_load_war_summary(db, world->player_nation.id,
+                            world->war_side_a, 16, &world->war_side_a_count,
+                            world->war_side_b, 16, &world->war_side_b_count,
+                            &world->at_war) != 0) {
         return -1;
     }
     return 0;
@@ -328,7 +332,9 @@ int app_run(const char *db_path) {
                 reset_camera_to_world(&camera, geo.world_bounds);
             }
             if (IsKeyPressed(KEY_ESCAPE)) {
-                if (hud.escalation_open) {
+                if (hud.war_open) {
+                    hud.war_open = false;
+                } else if (hud.escalation_open) {
                     hud.escalation_open = false;
                 } else if (hud.active_drawer != HUD_DRAWER_NONE) {
                     hud.active_drawer = HUD_DRAWER_NONE;

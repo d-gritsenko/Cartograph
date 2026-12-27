@@ -91,8 +91,27 @@ int main(void) {
     assert(strcmp(date_str, "21.09.39") == 0);
     assert(engine_build_factory(db, ger.id, 17, true, msg, sizeof(msg)) == 0);
 
+    /* War summary & casualties check: GER is at war (with ITA allied), SWE is neutral */
+    DbWarParticipant side_a[16], side_b[16];
+    int ca = 0, cb = 0;
+    bool at_war = false;
+    assert(db_load_war_summary(db, ger.id, side_a, 16, &ca, side_b, 16, &cb, &at_war) == 0);
+    assert(at_war == true);
+    assert(ca == 2); /* GER + allied ITA */
+    assert(cb >= 2); /* FRA, ENG (and POL if not capitulated yet) */
+    assert(side_a[0].nation_id == ger.id);
+    assert(side_a[0].divisions > 0);
+    assert(side_a[0].total_factories > 0);
+    assert(side_a[0].manpower_lost > 0);
+
+    int swe_ca = 0, swe_cb = 0;
+    bool swe_war = true;
+    assert(db_load_war_summary(db, swe.id, side_a, 16, &swe_ca, side_b, 16, &swe_cb, &swe_war) == 0);
+    assert(swe_war == false);
+    assert(swe_ca == 0 && swe_cb == 0);
+
     db_close(db);
-    printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, diplomacy/production/recruit/AI OK.\n",
-           date_str);
+    printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), diplomacy/production/recruit/AI OK.\n",
+           date_str, side_a[0].manpower_lost, ca, cb);
     return 0;
 }

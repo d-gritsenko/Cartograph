@@ -37,6 +37,10 @@ typedef struct {
     EscalationTab escalation_tab;
     int escalation_scroll;
 
+    bool at_war;
+    bool war_open;
+    int war_scroll;
+
     int selected_unit_ids[64];
     int selected_unit_count;
 
