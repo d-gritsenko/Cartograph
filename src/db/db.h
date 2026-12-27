@@ -65,7 +65,25 @@ typedef struct {
     int total_factories;
     int manpower_lost;
     int divisions_lost;
+    int inf_kit_lost;
+    int trucks_lost;
+    int tanks_lost;
 } DbWarParticipant;
+
+typedef struct {
+    int nation_id;
+    double inf_kit;
+    double trucks;
+    double tanks;
+} DbEquipmentStock;
+
+typedef struct {
+    int id;
+    int nation_id;
+    char equip_type[16]; /* INF_KIT, TRUCK, TANK */
+    int factories_assigned;
+    double daily_output;
+} DbEquipProduction;
 
 typedef struct {
     int id;
@@ -94,8 +112,16 @@ typedef struct {
     double org;
     double max_org;
     double hp;
+    double max_hp;
     double attack;
     double defense;
+    double soft_attack;
+    double soft_defense;
+    double hard_attack;
+    double hard_defense;
+    int req_inf_kit;
+    int req_truck;
+    int req_tank;
     int is_encircled;
 } DbUnit;
 
@@ -143,6 +169,14 @@ typedef struct {
     double max_org;
     double supply_use;
     double prod_cost;
+    double soft_attack;
+    double soft_defense;
+    double hard_attack;
+    double hard_defense;
+    double max_hp;
+    int req_inf_kit;
+    int req_truck;
+    int req_tank;
 } DbUnitTemplate;
 
 typedef struct {
@@ -214,6 +248,7 @@ int db_load_nation_threats(HoIDB *db, DbNationThreat *out_arr, int max_count, in
 int db_get_global_escalation(HoIDB *db, double *out_level);
 
 int db_add_casualties(HoIDB *db, int nation_id, int manpower_lost, int divisions_lost);
+int db_add_equipment_casualties(HoIDB *db, int nation_id, int inf_kit_lost, int trucks_lost, int tanks_lost);
 int db_load_war_summary(HoIDB *db,
                         int nation_id,
                         DbWarParticipant *out_side_a,
@@ -223,5 +258,10 @@ int db_load_war_summary(HoIDB *db,
                         int max_b,
                         int *out_count_b,
                         bool *out_at_war);
+
+double db_equip_output_per_factory(const char *equip_type);
+int db_get_equipment_stock(HoIDB *db, int nation_id, DbEquipmentStock *out_stock);
+int db_load_equip_production(HoIDB *db, int nation_id, DbEquipProduction *out_arr, int max_count, int *out_count);
+int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl);
 
 #endif

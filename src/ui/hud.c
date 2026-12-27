@@ -33,7 +33,7 @@ static const Color COL_ORANGE     = {214, 138, 72, 255};
 static const Color COL_BLUE       = {110, 164, 212, 255};
 
 static bool g_modal_block = false;
-static char g_tooltip_text[192] = {0};
+static char g_tooltip_text[256] = {0};
 
 static bool ui_button(Rectangle r, const char *label, bool active) {
     Vector2 m = GetMousePosition();
@@ -843,132 +843,311 @@ static bool draw_side_drawer(HudState *hud,
             y += step_y;
         }
     } else if (hud->active_drawer == HUD_DRAWER_PRODUCTION) {
-        char fac_hdr[96];
-        snprintf(fac_hdr, sizeof(fac_hdr), "%s: %d / %d",
-                 i18n_t("MIL Factories Assigned", "Военных заводов занято"),
-                 world->player_econ.assigned_mil_factories, world->player_econ.factories_mil);
-        ui_draw_text(fac_hdr, x, y, 12, COL_TEXT);
-        y += ui_s(22);
+        int free_mil = world->player_econ.factories_mil - world->player_econ.assigned_mil_factories;
+        if (free_mil < 0) free_mil = 0;
 
-        for (int i = 0; i < hud->production_count && y + ui_s(40) <= max_y - ui_s(54); i++) {
-            const DbProductionLine *pl = &hud->production[i];
-            char line[128];
-            snprintf(line, sizeof(line), "%s  %d %s  (%.0f/%.0f)",
-                     i18n_template_name(pl->template_name),
-                     pl->factories_assigned,
-                     i18n_t("MIL", "ВЗ"),
-                     pl->progress, pl->prod_cost);
-            ui_draw_text(line, x, y, 11, COL_TEXT);
+        char fac_hdr[128];
+        snprintf(fac_hdr, sizeof(fac_hdr),
+                 i18n_t("MIL Factories: %d / %d  (Free: %d)",
+                        "Военные заводы: %d / %d  (Свободно: %d)"),
+                 world->player_econ.assigned_mil_factories,
+                 world->player_econ.factories_mil, free_mil);
+        ui_draw_text(fac_hdr, x, y, 12, free_mil > 0 ? COL_ACCENT : COL_TEXT);
+        y += ui_s(26);
 
-            float bx = (float)(x + w - ui_s(74));
-            float bh = (float)ui_s(17);
-            if (ui_button((Rectangle){bx, (float)(y - ui_s(2)), (float)ui_s(20), bh}, "-", false)) {
-                engine_adjust_production(db, world->player_nation.id, pl->id, -1,
-                                         hud->status_msg, sizeof(hud->status_msg));
+        const char *eq_types[3] = {"INF_KIT", "TRUCK", "TANK"};
+        const char *eq_names_en[3] = {"Infantry Equipment", "Trucks", "Tanks"};
+        const char *eq_names_ru[3] = {"Пех. снаряжение", "Грузовики", "Танки"};
+        const char *eq_unit_en[3] = {"kits/day", "tr./day", "tanks/day"};
+        const char *eq_unit_ru[3] = {"п.с./день", "гр./день", "тнк./день"};
+        HudIconType eq_icons[3] = {ICON_INF_KIT, ICON_TRUCK, ICON_TANK};
+        double eq_stocks[3] = {
+            world->player_equip.inf_kit,
+            world->player_equip.trucks,
+            world->player_equip.tanks
+        };
+        Color eq_cols[3] = {COL_BLUE, COL_GREEN, COL_ORANGE};
+
+        for (int e = 0; e < 3; e++) {
+            int assigned = 0;
+            double daily = 0.0;
+            for (int i = 0; i < world->equip_prod_count; i++) {
+                if (strcmp(world->equip_prod[i].equip_type, eq_types[e]) == 0) {
+                    assigned = world->equip_prod[i].factories_assigned;
+                    daily = world->equip_prod[i].daily_output;
+                    break;
+                }
+            }
+
+            int ch = ui_s(96);
+            Rectangle card = {(float)x, (float)y, (float)w, (float)ch};
+            DrawRectangleRec(card, COL_BG_CARD);
+            DrawRectangleLinesEx(card, 1.0f, COL_BORDER);
+            DrawRectangle(x, y, ui_s(4), ch, eq_cols[e]);
+
+            draw_hud_icon(eq_icons[e], (float)(x + ui_s(12)), (float)(y + ui_s(10)), (float)ui_s(24));
+            ui_draw_text(i18n_t(eq_names_en[e], eq_names_ru[e]),
+                         x + ui_s(44), y + ui_s(11), 13, COL_TEXT);
+
+            char stk_buf[64];
+            snprintf(stk_buf, sizeof(stk_buf), "%s: %.0f",
+                     i18n_t("Stock", "Склад"), eq_stocks[e]);
+            int sw = ui_measure_text(stk_buf, 11);
+            ui_draw_text(stk_buf, x + w - sw - ui_s(12), y + ui_s(13), 11, COL_TEXT_DIM);
+
+            /* Daily output line */
+            char out_buf[96];
+            snprintf(out_buf, sizeof(out_buf), "+%.1f %s",
+                     daily, i18n_t(eq_unit_en[e], eq_unit_ru[e]));
+            ui_draw_text(out_buf, x + ui_s(44), y + ui_s(34), 14,
+                         assigned > 0 ? COL_GREEN : COL_TEXT_DIM);
+
+            /* Factory count + assignment buttons: [-5] [-]  N ВЗ  [+] [+5] */
+            int by = y + ui_s(62);
+            float bh = (float)ui_s(22);
+            float bx = (float)(x + ui_s(12));
+            if (ui_button((Rectangle){bx, (float)by, (float)ui_s(34), bh}, "-5", false)) {
+                engine_adjust_equip_production(db, world->player_nation.id, eq_types[e], -5,
+                                               hud->status_msg, sizeof(hud->status_msg));
                 hud->status_timer = 2.5f;
                 dirty = true;
             }
-            if (ui_button((Rectangle){bx + (float)ui_s(24), (float)(y - ui_s(2)), (float)ui_s(20), bh}, "+", false)) {
-                engine_adjust_production(db, world->player_nation.id, pl->id, 1,
-                                         hud->status_msg, sizeof(hud->status_msg));
+            bx += (float)ui_s(38);
+            if (ui_button((Rectangle){bx, (float)by, (float)ui_s(28), bh}, "-", false)) {
+                engine_adjust_equip_production(db, world->player_nation.id, eq_types[e], -1,
+                                               hud->status_msg, sizeof(hud->status_msg));
                 hud->status_timer = 2.5f;
                 dirty = true;
             }
-            if (ui_button((Rectangle){bx + (float)ui_s(48), (float)(y - ui_s(2)), (float)ui_s(24), bh}, "X", false)) {
-                engine_remove_production_line(db, world->player_nation.id, pl->id,
-                                              hud->status_msg, sizeof(hud->status_msg));
+            bx += (float)ui_s(34);
+            char fac_lbl[32];
+            snprintf(fac_lbl, sizeof(fac_lbl), "%d %s", assigned, i18n_t("MIL", "ВЗ"));
+            int fw = ui_measure_text(fac_lbl, 12);
+            ui_draw_text(fac_lbl, (int)bx + (ui_s(56) - fw) / 2, by + ui_s(5), 12, COL_ACCENT);
+            bx += (float)ui_s(62);
+            if (ui_button((Rectangle){bx, (float)by, (float)ui_s(28), bh}, "+", false)) {
+                engine_adjust_equip_production(db, world->player_nation.id, eq_types[e], 1,
+                                               hud->status_msg, sizeof(hud->status_msg));
                 hud->status_timer = 2.5f;
                 dirty = true;
             }
-            y += ui_s(17);
-            draw_progress_bar((Rectangle){(float)x, (float)y, (float)w, (float)ui_s(8)},
-                              pl->progress, pl->prod_cost, COL_GREEN);
-            y += ui_s(18);
+            bx += (float)ui_s(32);
+            if (ui_button((Rectangle){bx, (float)by, (float)ui_s(34), bh}, "+5", false)) {
+                engine_adjust_equip_production(db, world->player_nation.id, eq_types[e], 5,
+                                               hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+
+            char per_buf[48];
+            snprintf(per_buf, sizeof(per_buf), "(%.1f / %s)",
+                     db_equip_output_per_factory(eq_types[e]), i18n_t("1 MIL", "1 ВЗ"));
+            int pw = ui_measure_text(per_buf, 11);
+            ui_draw_text(per_buf, x + w - pw - ui_s(12), by + ui_s(5), 11, COL_TEXT_DIM);
+
+            y += ch + ui_s(10);
         }
 
-        DrawLine(x, max_y - ui_s(46), x + w, max_y - ui_s(46), COL_BORDER);
-        ui_draw_text(i18n_t("Add Production Line:", "Добавить линию:"), x, max_y - ui_s(40), 11, COL_TEXT_DIM);
-        float px = (float)x;
-        for (int t = 0; t < world->template_count && t < 5; t++) {
-            char lbl[24];
-            snprintf(lbl, sizeof(lbl), "+%s", short_tpl_tag(world->templates[t].name));
-            if (ui_button((Rectangle){px, (float)(max_y - ui_s(22)), (float)ui_s(72), (float)ui_s(20)}, lbl, false)) {
-                engine_add_production_line(db, world->player_nation.id, world->templates[t].id,
-                                           hud->status_msg, sizeof(hud->status_msg));
-                hud->status_timer = 2.5f;
-                dirty = true;
-            }
-            px += (float)ui_s(78);
-        }
+        ui_draw_text(i18n_t("Tip: Stockpile supplies divisions & template editor.",
+                            "Склад питает дивизии и редактор шаблонов."),
+                     x, y + ui_s(6), 11, COL_TEXT_DIM);
     } else if (hud->active_drawer == HUD_DRAWER_ARMY) {
-        ui_draw_text(i18n_t("Templates (Deploy: 10K MP + 25 PP):",
-                            "Шаблоны (10K резерва + 25 ПВ):"), x, y, 11, COL_TEXT_DIM);
-        y += ui_s(17);
-        for (int t = 0; t < world->template_count; t++) {
-            const DbUnitTemplate *ut = &world->templates[t];
-            char tline[128];
-            snprintf(tline, sizeof(tline), "%s  A:%.0f D:%.0f O:%.0f",
-                     i18n_template_name(ut->name), ut->attack, ut->defense, ut->max_org);
-            ui_draw_text(tline, x, y + ui_s(2), 11, COL_TEXT);
-            if (ui_button((Rectangle){(float)(x + w - ui_s(82)), (float)y, (float)ui_s(82), (float)ui_s(17)},
-                          i18n_t("Deploy", "Развернуть"), false)) {
-                engine_recruit_division(db, world->player_nation.id, ut->id, *selected_province_id,
-                                        hud->status_msg, sizeof(hud->status_msg));
-                hud->status_timer = 3.0f;
-                dirty = true;
+        /* Sub-tabs: Divisions | Templates editor */
+        float sub_w = ((float)w - (float)ui_s(6)) * 0.5f;
+        if (ui_button((Rectangle){(float)x, (float)y, sub_w, (float)ui_s(22)},
+                      i18n_t("Divisions", "Дивизии"), hud->army_subtab == 0)) {
+            hud->army_subtab = 0;
+        }
+        if (ui_button((Rectangle){(float)x + sub_w + (float)ui_s(6), (float)y, sub_w, (float)ui_s(22)},
+                      i18n_t("Templates", "Шаблоны"), hud->army_subtab == 1)) {
+            hud->army_subtab = 1;
+        }
+        y += ui_s(30);
+
+        if (hud->army_subtab == 1 && world->template_count > 0) {
+            /* Template selector strip */
+            int sel_idx = 0;
+            for (int t = 0; t < world->template_count; t++) {
+                if (world->templates[t].id == hud->selected_template_id) {
+                    sel_idx = t;
+                    break;
+                }
             }
+            hud->selected_template_id = world->templates[sel_idx].id;
+
+            float pill_gap = (float)ui_s(4);
+            int pcnt = world->template_count < 5 ? world->template_count : 5;
+            float pill_w = ((float)w - pill_gap * (float)(pcnt - 1)) / (float)pcnt;
+            for (int t = 0; t < pcnt; t++) {
+                bool act = (t == sel_idx);
+                if (ui_button((Rectangle){(float)x + (float)t * (pill_w + pill_gap),
+                                          (float)y, pill_w, (float)ui_s(22)},
+                              short_tpl_tag(world->templates[t].name), act)) {
+                    hud->selected_template_id = world->templates[t].id;
+                    sel_idx = t;
+                }
+            }
+            y += ui_s(30);
+
+            const DbUnitTemplate *ut = &world->templates[sel_idx];
+            ui_draw_text(i18n_template_name(ut->name), x, y, 14, COL_ACCENT);
+            y += ui_s(22);
+
+            /* Unified stat card */
+            int sc_h = ui_s(154);
+            Rectangle scard = {(float)x, (float)y, (float)w, (float)sc_h};
+            DrawRectangleRec(scard, COL_BG_CARD);
+            DrawRectangleLinesEx(scard, 1.0f, COL_BORDER);
+
+            int sx = x + ui_s(10);
+            int sy = y + ui_s(9);
+            int sw = w - ui_s(20);
+            int bar_x = sx + ui_s(152);
+            int bar_w = sw - ui_s(196);
+            int val_x = sx + sw - ui_s(38);
+
+            struct {
+                const char *en;
+                const char *ru;
+                double val;
+                double max_v;
+                Color col;
+            } stats[] = {
+                {"Soft Attack",  "Противопех. атака",   ut->soft_attack,  50.0,  COL_ORANGE},
+                {"Soft Defense", "Противопех. защита",  ut->soft_defense, 50.0,  COL_GREEN},
+                {"Hard Attack",  "Противотанк. атака",  ut->hard_attack,  50.0,  COL_RED},
+                {"Hard Defense", "Противотанк. защита", ut->hard_defense, 50.0,  COL_BLUE},
+                {"Strength (HP)","Прочность",           ut->max_hp,      200.0,  COL_ACCENT},
+                {"Organization", "Организация",         ut->max_org,      80.0,  COL_TEXT}
+            };
+            for (int s = 0; s < 6; s++) {
+                ui_draw_text(i18n_t(stats[s].en, stats[s].ru), sx, sy, 11, COL_TEXT_DIM);
+                draw_progress_bar((Rectangle){(float)bar_x, (float)(sy + ui_s(2)),
+                                              (float)bar_w, (float)ui_s(9)},
+                                  stats[s].val, stats[s].max_v, stats[s].col);
+                char vb[16];
+                snprintf(vb, sizeof(vb), "%.1f", stats[s].val);
+                ui_draw_text(vb, val_x, sy, 11, stats[s].col);
+                sy += ui_s(23);
+            }
+            y += sc_h + ui_s(12);
+
+            /* Equipment requirement editor (+/-) */
+            ui_draw_text(i18n_t("Required Equipment (adjust composition):",
+                                "Необходимое снаряжение (состав):"),
+                         x, y, 11, COL_TEXT_DIM);
             y += ui_s(20);
-        }
 
-        DrawLine(x, y + ui_s(2), x + w, y + ui_s(2), COL_BORDER);
-        y += ui_s(8);
-        ui_draw_text(i18n_t("Player Divisions (click to focus):",
-                            "Дивизии игрока (клик — переход):"), x, y, 11, COL_TEXT_DIM);
-        y += ui_s(16);
+            struct {
+                const char *code;
+                const char *en;
+                const char *ru;
+                HudIconType icon;
+                int val;
+            } reqs[] = {
+                {"INF_KIT", "Inf. Equipment",  "Пех. снаряжение", ICON_INF_KIT, ut->req_inf_kit},
+                {"TRUCK",   "Trucks",          "Грузовики",       ICON_TRUCK,   ut->req_truck},
+                {"TANK",    "Tanks",           "Танки",           ICON_TANK,    ut->req_tank}
+            };
+            for (int q = 0; q < 3; q++) {
+                int rh = ui_s(32);
+                Rectangle rrow = {(float)x, (float)y, (float)w, (float)rh};
+                DrawRectangleRec(rrow, COL_BG_CARD);
+                DrawRectangleLinesEx(rrow, 1.0f, COL_BORDER);
 
-        int my_indices[256];
-        int my_count = 0;
-        for (int i = 0; i < world->unit_count; i++) {
-            if (world->units[i].nation_id == world->player_nation.id) my_indices[my_count++] = i;
-        }
-        int step_y = ui_s(18);
-        if (wheel != 0.0f) hud->army_scroll -= (int)wheel * 2;
-        int vis = (max_y - y) / (step_y > 1 ? step_y : 1);
-        if (vis < 1) vis = 1;
-        int max_sc = my_count > vis ? my_count - vis : 0;
-        if (hud->army_scroll < 0) hud->army_scroll = 0;
-        if (hud->army_scroll > max_sc) hud->army_scroll = max_sc;
+                draw_hud_icon(reqs[q].icon, (float)(x + ui_s(8)), (float)(y + ui_s(7)), (float)ui_s(18));
+                ui_draw_text(i18n_t(reqs[q].en, reqs[q].ru), x + ui_s(32), y + ui_s(9), 12, COL_TEXT);
 
-        for (int k = hud->army_scroll; k < my_count && y + ui_s(17) <= max_y; k++) {
-            const DbUnit *u = &world->units[my_indices[k]];
-            const DbProvince *p = world_find_province(world, u->province_id);
-            const DbProvince *t = u->target_province_id > 0
-                                    ? world_find_province(world, u->target_province_id)
-                                    : NULL;
-
-            Rectangle row = {(float)(x - ui_s(3)), (float)(y - 1), (float)(w + ui_s(6)), (float)ui_s(16)};
-            bool hov = !g_modal_block && CheckCollisionPointRec(mouse, row);
-            if (hov) DrawRectangleRec(row, (Color){44, 52, 62, 180});
-            if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && p) {
-                *selected_province_id = p->id;
-                hud->selected_unit_ids[0] = u->id;
-                hud->selected_unit_count = 1;
-                if (camera) camera->target = (Vector2){(float)p->center_x, (float)p->center_y};
+                float bx = (float)(x + w - ui_s(122));
+                if (ui_button((Rectangle){bx, (float)(y + ui_s(5)), (float)ui_s(26), (float)ui_s(22)}, "-", false)) {
+                    engine_adjust_template_equip(db, ut->id, reqs[q].code, -1,
+                                                 hud->status_msg, sizeof(hud->status_msg));
+                    hud->status_timer = 2.0f;
+                    dirty = true;
+                }
+                char qb[24];
+                snprintf(qb, sizeof(qb), "%d", reqs[q].val);
+                int qw = ui_measure_text(qb, 12);
+                ui_draw_text(qb, (int)(bx + (float)ui_s(30)) + (ui_s(56) - qw) / 2,
+                             y + ui_s(9), 12, COL_ACCENT);
+                if (ui_button((Rectangle){bx + (float)ui_s(90), (float)(y + ui_s(5)), (float)ui_s(26), (float)ui_s(22)}, "+", false)) {
+                    engine_adjust_template_equip(db, ut->id, reqs[q].code, 1,
+                                                 hud->status_msg, sizeof(hud->status_msg));
+                    hud->status_timer = 2.0f;
+                    dirty = true;
+                }
+                y += rh + ui_s(6);
+            }
+        } else {
+            ui_draw_text(i18n_t("Quick Deploy (10K MP + 25 PP, Stage 3 -> training queue):",
+                                "Найм (10K резерва + 25 ПВ, этап 3 -> обучение):"), x, y, 10, COL_TEXT_DIM);
+            y += ui_s(17);
+            for (int t = 0; t < world->template_count; t++) {
+                const DbUnitTemplate *ut = &world->templates[t];
+                char tline[128];
+                snprintf(tline, sizeof(tline), "%s  П:%.0f Т:%.0f HP:%.0f",
+                         i18n_template_name(ut->name), ut->soft_attack, ut->hard_attack, ut->max_hp);
+                ui_draw_text(tline, x, y + ui_s(2), 11, COL_TEXT);
+                if (ui_button((Rectangle){(float)(x + w - ui_s(82)), (float)y, (float)ui_s(82), (float)ui_s(17)},
+                              i18n_t("Deploy", "Развернуть"), false)) {
+                    engine_recruit_division(db, world->player_nation.id, ut->id, *selected_province_id,
+                                            hud->status_msg, sizeof(hud->status_msg));
+                    hud->status_timer = 3.0f;
+                    dirty = true;
+                }
+                y += ui_s(20);
             }
 
-            char line[220];
-            if (t) {
-                snprintf(line, sizeof(line), "#%d %s  %s → %s",
-                         u->id, i18n_template_name(u->template_name),
-                         p ? i18n_province_name(p->name) : "?", i18n_province_name(t->name));
-            } else {
-                snprintf(line, sizeof(line), "#%d %s  @ %s%s",
-                         u->id, i18n_template_name(u->template_name),
-                         p ? i18n_province_name(p->name) : "?",
-                         u->is_encircled ? i18n_t(" [ENC]", " [КОТЁЛ]") : "");
+            DrawLine(x, y + ui_s(2), x + w, y + ui_s(2), COL_BORDER);
+            y += ui_s(8);
+            ui_draw_text(i18n_t("Player Divisions (click to focus):",
+                                "Дивизии игрока (клик — переход):"), x, y, 11, COL_TEXT_DIM);
+            y += ui_s(16);
+
+            int my_indices[256];
+            int my_count = 0;
+            for (int i = 0; i < world->unit_count; i++) {
+                if (world->units[i].nation_id == world->player_nation.id) my_indices[my_count++] = i;
             }
-            ui_draw_text(line, x, y + ui_s(1), 10, u->is_encircled ? COL_RED : COL_TEXT);
-            y += step_y;
+            int step_y = ui_s(18);
+            if (wheel != 0.0f) hud->army_scroll -= (int)wheel * 2;
+            int vis = (max_y - y) / (step_y > 1 ? step_y : 1);
+            if (vis < 1) vis = 1;
+            int max_sc = my_count > vis ? my_count - vis : 0;
+            if (hud->army_scroll < 0) hud->army_scroll = 0;
+            if (hud->army_scroll > max_sc) hud->army_scroll = max_sc;
+
+            for (int k = hud->army_scroll; k < my_count && y + ui_s(17) <= max_y; k++) {
+                const DbUnit *u = &world->units[my_indices[k]];
+                const DbProvince *p = world_find_province(world, u->province_id);
+                const DbProvince *t = u->target_province_id > 0
+                                        ? world_find_province(world, u->target_province_id)
+                                        : NULL;
+
+                Rectangle row = {(float)(x - ui_s(3)), (float)(y - 1), (float)(w + ui_s(6)), (float)ui_s(16)};
+                bool hov = !g_modal_block && CheckCollisionPointRec(mouse, row);
+                if (hov) DrawRectangleRec(row, (Color){44, 52, 62, 180});
+                if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && p) {
+                    *selected_province_id = p->id;
+                    hud->selected_unit_ids[0] = u->id;
+                    hud->selected_unit_count = 1;
+                    if (camera) camera->target = (Vector2){(float)p->center_x, (float)p->center_y};
+                }
+
+                char line[220];
+                if (t) {
+                    snprintf(line, sizeof(line), "#%d %s  %s → %s",
+                             u->id, i18n_template_name(u->template_name),
+                             p ? i18n_province_name(p->name) : "?", i18n_province_name(t->name));
+                } else {
+                    snprintf(line, sizeof(line), "#%d %s  @ %s%s",
+                             u->id, i18n_template_name(u->template_name),
+                             p ? i18n_province_name(p->name) : "?",
+                             u->is_encircled ? i18n_t(" [ENC]", " [КОТЁЛ]") : "");
+                }
+                ui_draw_text(line, x, y + ui_s(1), 10, u->is_encircled ? COL_RED : COL_TEXT);
+                y += step_y;
+            }
         }
     } else if (hud->active_drawer == HUD_DRAWER_RESOURCES) {
         const DbNationEconomy *e = &world->player_econ;
@@ -1231,14 +1410,20 @@ static void draw_war_side_table(int x, int y, int w, int max_y,
     int total_ind = 0;
     int total_mp_loss = 0;
     int total_div_loss = 0;
+    int total_inf_loss = 0;
+    int total_trk_loss = 0;
+    int total_tnk_loss = 0;
     for (int i = 0; i < count; i++) {
         total_div += list[i].divisions;
         total_ind += list[i].total_factories;
         total_mp_loss += list[i].manpower_lost;
         total_div_loss += list[i].divisions_lost;
+        total_inf_loss += list[i].inf_kit_lost;
+        total_trk_loss += list[i].trucks_lost;
+        total_tnk_loss += list[i].tanks_lost;
     }
 
-    int footer_y = max_y - ui_s(32);
+    int footer_y = max_y - ui_s(46);
     int row_h = ui_s(26);
     Vector2 mouse = GetMousePosition();
 
@@ -1251,11 +1436,12 @@ static void draw_war_side_table(int x, int y, int w, int max_y,
         if (hov) {
             DrawRectangleRec(row, (Color){44, 52, 64, 210});
             snprintf(g_tooltip_text, sizeof(g_tooltip_text),
-                     i18n_t("%s | Ind: %d CIV + %d MIL | Lost: %d men, %d div.",
-                            "%s | Пром.: %d ГЗ + %d ВЗ | Потери: %d чел., %d див."),
+                     i18n_t("%s | %d+%d ind | Men: %d (-%d div) | Kits: %d, Trk: %d, Tnk: %d",
+                            "%s | %d+%d з-д | Люди: %d (-%d див.) | П.с.: %d, Гр.: %d, Тнк.: %d"),
                      i18n_nation_name(p->tag, p->name),
                      p->factories_civ, p->factories_mil,
-                     p->manpower_lost, p->divisions_lost);
+                     p->manpower_lost, p->divisions_lost,
+                     p->inf_kit_lost, p->trucks_lost, p->tanks_lost);
         } else if ((i % 2) == 1) {
             DrawRectangleRec(row, (Color){32, 37, 45, 160});
         }
@@ -1279,7 +1465,7 @@ static void draw_war_side_table(int x, int y, int w, int max_y,
     }
 
     DrawLine(x, footer_y, x + w, footer_y, COL_BORDER);
-    int fy = footer_y + ui_s(8);
+    int fy = footer_y + ui_s(7);
     ui_draw_text(i18n_t("TOTAL", "ИТОГО"), x + ui_s(4), fy, 11, COL_ACCENT);
 
     char tbuf[48];
@@ -1297,6 +1483,15 @@ static void draw_war_side_table(int x, int y, int w, int max_y,
         snprintf(tbuf, sizeof(tbuf), "%s", lbuf);
     }
     ui_draw_text(tbuf, col_los, fy, 11, total_mp_loss > 0 ? COL_RED : COL_TEXT_DIM);
+
+    char ibuf[24];
+    format_losses(total_inf_loss, ibuf, sizeof(ibuf));
+    char eqline[128];
+    snprintf(eqline, sizeof(eqline),
+             i18n_t("Gear lost: %s kits • %d trucks • %d tanks",
+                    "Потери техники: %s п.с. • %d гр. • %d тнк."),
+             ibuf, total_trk_loss, total_tnk_loss);
+    ui_draw_text(eqline, x + ui_s(4), fy + ui_s(18), 11, COL_TEXT_DIM);
 }
 
 static void draw_war_notification_and_popup(HudState *hud, const WorldSnapshot *world,
@@ -1367,7 +1562,7 @@ static void draw_war_notification_and_popup(HudState *hud, const WorldSnapshot *
     int pad = ui_s(14);
     int top_y = (int)r.y + ui_s(48);
     int bot_y = (int)(r.y + r.height) - ui_s(12);
-    int usable_rows = (bot_y - top_y - ui_s(86)) / (ui_s(26) > 1 ? ui_s(26) : 1);
+    int usable_rows = (bot_y - top_y - ui_s(100)) / (ui_s(26) > 1 ? ui_s(26) : 1);
     if (usable_rows < 1) usable_rows = 1;
     int max_sc = max_rows > usable_rows ? max_rows - usable_rows : 0;
     if (wheel != 0.0f) hud->war_scroll -= (int)wheel;

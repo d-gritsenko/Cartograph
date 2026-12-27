@@ -207,6 +207,29 @@ int db_exec_file(HoIDB *db, const char *sql_path) {
     return rc;
 }
 
+static void ensure_column_exists(HoIDB *db, const char *table, const char *column, const char *def_sql) {
+    char pragma[128];
+    snprintf(pragma, sizeof(pragma), "PRAGMA table_info(%s);", table);
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, pragma, -1, &stmt, NULL) != SQLITE_OK) {
+        return;
+    }
+    bool found = false;
+    while (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char *cname = sqlite3_column_text(stmt, 1);
+        if (cname && strcmp((const char *)cname, column) == 0) {
+            found = true;
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (!found) {
+        char alter[256];
+        snprintf(alter, sizeof(alter), "ALTER TABLE %s ADD COLUMN %s %s;", table, column, def_sql);
+        exec_simple(db, alter);
+    }
+}
+
 int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     if (!db || !schema_path || !seed_path) {
         return -1;
@@ -214,6 +237,19 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     if (db_exec_file(db, schema_path) != 0) {
         return -1;
     }
+
+    /* Safe migrations for older saved campaign databases */
+    ensure_column_exists(db, "war_casualties", "inf_kit_lost", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "war_casualties", "trucks_lost", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "war_casualties", "tanks_lost", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "unit_templates", "soft_attack", "REAL NOT NULL DEFAULT 18.0");
+    ensure_column_exists(db, "unit_templates", "soft_defense", "REAL NOT NULL DEFAULT 25.0");
+    ensure_column_exists(db, "unit_templates", "hard_attack", "REAL NOT NULL DEFAULT 4.0");
+    ensure_column_exists(db, "unit_templates", "hard_defense", "REAL NOT NULL DEFAULT 6.0");
+    ensure_column_exists(db, "unit_templates", "max_hp", "REAL NOT NULL DEFAULT 100.0");
+    ensure_column_exists(db, "unit_templates", "req_inf_kit", "INTEGER NOT NULL DEFAULT 800");
+    ensure_column_exists(db, "unit_templates", "req_truck", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "unit_templates", "req_tank", "INTEGER NOT NULL DEFAULT 0");
 
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, "SELECT COUNT(*) FROM nations;", -1, &stmt, NULL) != SQLITE_OK) {
@@ -260,7 +296,44 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "END "
         "FROM nations;"
         "INSERT OR IGNORE INTO war_casualties (nation_id, manpower_lost, divisions_lost) "
-        "SELECT id, 0, 0 FROM nations;";
+        "SELECT id, 0, 0 FROM nations;"
+        /* Seed equipment stockpiles and initial military factory splits if absent */
+        "INSERT OR IGNORE INTO equipment_stockpile (nation_id, inf_kit, trucks, tanks) "
+        "SELECT n.id, "
+        "  COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) * 180.0 + 400.0, "
+        "  COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) * 18.0 + 40.0, "
+        "  COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) * 6.0 "
+        "    + CASE WHEN n.tag IN ('GER', 'SOV') THEN 80.0 WHEN n.tag IN ('FRA', 'ENG') THEN 40.0 ELSE 10.0 END "
+        "FROM nations n;"
+        "INSERT OR IGNORE INTO equipment_production (nation_id, equip_type, factories_assigned) "
+        "SELECT n.id, 'INF_KIT', "
+        "  CASE WHEN COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) >= 6 "
+        "       THEN CAST(COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) * 0.55 AS INTEGER) "
+        "       ELSE COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) END "
+        "FROM nations n;"
+        "INSERT OR IGNORE INTO equipment_production (nation_id, equip_type, factories_assigned) "
+        "SELECT n.id, 'TRUCK', "
+        "  CASE WHEN COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) >= 6 "
+        "       THEN CAST(COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) * 0.20 AS INTEGER) "
+        "       ELSE 0 END "
+        "FROM nations n;"
+        "INSERT OR IGNORE INTO equipment_production (nation_id, equip_type, factories_assigned) "
+        "SELECT n.id, 'TANK', "
+        "  CASE WHEN COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) >= 10 "
+        "       THEN CAST(COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) * 0.20 AS INTEGER) "
+        "       ELSE 0 END "
+        "FROM nations n;"
+        /* Ensure older saves that had default template values get realistic soft/hard stats */
+        "UPDATE unit_templates SET soft_attack=18.4, soft_defense=25.2, hard_attack=3.8, hard_defense=6.4, max_hp=108.0, req_inf_kit=800, req_truck=0, req_tank=0 "
+        "WHERE name='Infantry Division' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;"
+        "UPDATE unit_templates SET soft_attack=22.6, soft_defense=28.2, hard_attack=5.9, hard_defense=9.5, max_hp=120.0, req_inf_kit=700, req_truck=60, req_tank=0 "
+        "WHERE name='Motorized Infantry' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;"
+        "UPDATE unit_templates SET soft_attack=29.4, soft_defense=28.5, hard_attack=31.4, hard_defense=30.2, max_hp=129.0, req_inf_kit=400, req_truck=50, req_tank=60 "
+        "WHERE name='Panzer Division' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;"
+        "UPDATE unit_templates SET soft_attack=20.2, soft_defense=27.6, hard_attack=4.2, hard_defense=7.0, max_hp=114.0, req_inf_kit=900, req_truck=0, req_tank=0 "
+        "WHERE name='Mountain Infantry' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;"
+        "UPDATE unit_templates SET soft_attack=11.2, soft_defense=15.6, hard_attack=2.4, hard_defense=4.2, max_hp=84.0, req_inf_kit=400, req_truck=0, req_tank=0 "
+        "WHERE name='Garrison Brigade' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;";
     if (exec_simple(db, sql_seed_extra) != 0) {
         return -1;
     }
@@ -621,7 +694,9 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
     const char *sql =
         "SELECT u.id, u.nation_id, u.template_id, ut.name, u.province_id, "
         "COALESCE(u.target_province_id, 0), u.move_progress, u.org, ut.max_org, "
-        "u.hp, ut.attack, ut.defense, u.is_encircled "
+        "u.hp, ut.max_hp, ut.attack, ut.defense, ut.soft_attack, ut.soft_defense, "
+        "ut.hard_attack, ut.hard_defense, ut.req_inf_kit, ut.req_truck, ut.req_tank, "
+        "u.is_encircled "
         "FROM units u "
         "JOIN unit_templates ut ON ut.id = u.template_id "
         "ORDER BY u.id;";
@@ -647,9 +722,17 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
             u->org = sqlite3_column_double(stmt, 7);
             u->max_org = sqlite3_column_double(stmt, 8);
             u->hp = sqlite3_column_double(stmt, 9);
-            u->attack = sqlite3_column_double(stmt, 10);
-            u->defense = sqlite3_column_double(stmt, 11);
-            u->is_encircled = sqlite3_column_int(stmt, 12);
+            u->max_hp = sqlite3_column_double(stmt, 10);
+            u->attack = sqlite3_column_double(stmt, 11);
+            u->defense = sqlite3_column_double(stmt, 12);
+            u->soft_attack = sqlite3_column_double(stmt, 13);
+            u->soft_defense = sqlite3_column_double(stmt, 14);
+            u->hard_attack = sqlite3_column_double(stmt, 15);
+            u->hard_defense = sqlite3_column_double(stmt, 16);
+            u->req_inf_kit = sqlite3_column_int(stmt, 17);
+            u->req_truck = sqlite3_column_int(stmt, 18);
+            u->req_tank = sqlite3_column_int(stmt, 19);
+            u->is_encircled = sqlite3_column_int(stmt, 20);
             count++;
         }
     }
@@ -830,7 +913,9 @@ int db_load_unit_templates(HoIDB *db, DbUnitTemplate *out_arr, int max_count, in
         return -1;
     }
     const char *sql =
-        "SELECT id, name, attack, defense, max_org, supply_use, prod_cost "
+        "SELECT id, name, attack, defense, max_org, supply_use, prod_cost, "
+        "soft_attack, soft_defense, hard_attack, hard_defense, max_hp, "
+        "req_inf_kit, req_truck, req_tank "
         "FROM unit_templates ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -851,6 +936,14 @@ int db_load_unit_templates(HoIDB *db, DbUnitTemplate *out_arr, int max_count, in
             ut->max_org = sqlite3_column_double(stmt, 4);
             ut->supply_use = sqlite3_column_double(stmt, 5);
             ut->prod_cost = sqlite3_column_double(stmt, 6);
+            ut->soft_attack = sqlite3_column_double(stmt, 7);
+            ut->soft_defense = sqlite3_column_double(stmt, 8);
+            ut->hard_attack = sqlite3_column_double(stmt, 9);
+            ut->hard_defense = sqlite3_column_double(stmt, 10);
+            ut->max_hp = sqlite3_column_double(stmt, 11);
+            ut->req_inf_kit = sqlite3_column_int(stmt, 12);
+            ut->req_truck = sqlite3_column_int(stmt, 13);
+            ut->req_tank = sqlite3_column_int(stmt, 14);
             count++;
         }
     }
@@ -1134,6 +1227,144 @@ static void fill_war_participant(sqlite3_stmt *stmt, DbWarParticipant *p) {
     p->total_factories = sqlite3_column_int(stmt, 7);
     p->manpower_lost = sqlite3_column_int(stmt, 8);
     p->divisions_lost = sqlite3_column_int(stmt, 9);
+    p->inf_kit_lost = sqlite3_column_int(stmt, 10);
+    p->trucks_lost = sqlite3_column_int(stmt, 11);
+    p->tanks_lost = sqlite3_column_int(stmt, 12);
+}
+
+int db_add_equipment_casualties(HoIDB *db, int nation_id, int inf_kit_lost, int trucks_lost, int tanks_lost) {
+    if (!db || nation_id <= 0 || (inf_kit_lost <= 0 && trucks_lost <= 0 && tanks_lost <= 0)) {
+        return 0;
+    }
+    if (inf_kit_lost < 0) inf_kit_lost = 0;
+    if (trucks_lost < 0) trucks_lost = 0;
+    if (tanks_lost < 0) tanks_lost = 0;
+
+    sqlite3_stmt *stmt = NULL;
+    const char *sql =
+        "INSERT INTO war_casualties (nation_id, inf_kit_lost, trucks_lost, tanks_lost) "
+        "VALUES (?1, ?2, ?3, ?4) "
+        "ON CONFLICT(nation_id) DO UPDATE SET "
+        "    inf_kit_lost = inf_kit_lost + excluded.inf_kit_lost, "
+        "    trucks_lost = trucks_lost + excluded.trucks_lost, "
+        "    tanks_lost = tanks_lost + excluded.tanks_lost;";
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_int(stmt, 2, inf_kit_lost);
+    sqlite3_bind_int(stmt, 3, trucks_lost);
+    sqlite3_bind_int(stmt, 4, tanks_lost);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    return 0;
+}
+
+double db_equip_output_per_factory(const char *equip_type) {
+    if (!equip_type) return 0.0;
+    if (strcmp(equip_type, "INF_KIT") == 0) return 7.0;  /* ~105/day at 15 MIL */
+    if (strcmp(equip_type, "TRUCK") == 0)   return 2.5;  /* ~37.5/day at 15 MIL */
+    if (strcmp(equip_type, "TANK") == 0)    return 0.8;  /* ~12/day at 15 MIL */
+    return 0.0;
+}
+
+int db_get_equipment_stock(HoIDB *db, int nation_id, DbEquipmentStock *out_stock) {
+    if (!db || nation_id <= 0 || !out_stock) return -1;
+    memset(out_stock, 0, sizeof(*out_stock));
+    out_stock->nation_id = nation_id;
+
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn,
+            "SELECT inf_kit, trucks, tanks FROM equipment_stockpile WHERE nation_id = ?1;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        out_stock->inf_kit = sqlite3_column_double(stmt, 0);
+        out_stock->trucks = sqlite3_column_double(stmt, 1);
+        out_stock->tanks = sqlite3_column_double(stmt, 2);
+    }
+    sqlite3_finalize(stmt);
+    return 0;
+}
+
+int db_load_equip_production(HoIDB *db, int nation_id, DbEquipProduction *out_arr, int max_count, int *out_count) {
+    if (!db || nation_id <= 0 || !out_arr || !out_count) return -1;
+    const char *sql =
+        "SELECT id, nation_id, equip_type, factories_assigned "
+        "FROM equipment_production "
+        "WHERE nation_id = ?1 "
+        "ORDER BY CASE equip_type WHEN 'INF_KIT' THEN 0 WHEN 'TRUCK' THEN 1 ELSE 2 END;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbEquipProduction *ep = &out_arr[count];
+            memset(ep, 0, sizeof(*ep));
+            ep->id = sqlite3_column_int(stmt, 0);
+            ep->nation_id = sqlite3_column_int(stmt, 1);
+            copy_str(ep->equip_type, sizeof(ep->equip_type), sqlite3_column_text(stmt, 2));
+            ep->factories_assigned = sqlite3_column_int(stmt, 3);
+            ep->daily_output = (double)ep->factories_assigned * db_equip_output_per_factory(ep->equip_type);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl) {
+    if (!db || !tpl || tpl->id <= 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    const char *sql =
+        "UPDATE unit_templates "
+        "SET attack=?1, defense=?2, max_org=?3, supply_use=?4, prod_cost=?5, "
+        "    soft_attack=?6, soft_defense=?7, hard_attack=?8, hard_defense=?9, "
+        "    max_hp=?10, req_inf_kit=?11, req_truck=?12, req_tank=?13 "
+        "WHERE id=?14;";
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_double(stmt, 1, tpl->attack);
+    sqlite3_bind_double(stmt, 2, tpl->defense);
+    sqlite3_bind_double(stmt, 3, tpl->max_org);
+    sqlite3_bind_double(stmt, 4, tpl->supply_use);
+    sqlite3_bind_double(stmt, 5, tpl->prod_cost);
+    sqlite3_bind_double(stmt, 6, tpl->soft_attack);
+    sqlite3_bind_double(stmt, 7, tpl->soft_defense);
+    sqlite3_bind_double(stmt, 8, tpl->hard_attack);
+    sqlite3_bind_double(stmt, 9, tpl->hard_defense);
+    sqlite3_bind_double(stmt, 10, tpl->max_hp);
+    sqlite3_bind_int(stmt, 11, tpl->req_inf_kit);
+    sqlite3_bind_int(stmt, 12, tpl->req_truck);
+    sqlite3_bind_int(stmt, 13, tpl->req_tank);
+    sqlite3_bind_int(stmt, 14, tpl->id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    return 0;
 }
 
 int db_load_war_summary(HoIDB *db,
@@ -1156,7 +1387,7 @@ int db_load_war_summary(HoIDB *db,
     const char *sql_enemies =
         "SELECT w.nation_id, w.tag, w.name, w.color_hex, w.divisions, "
         "       w.factories_civ, w.factories_mil, w.total_factories, "
-        "       w.manpower_lost, w.divisions_lost "
+        "       w.manpower_lost, w.divisions_lost, w.inf_kit_lost, w.trucks_lost, w.tanks_lost "
         "FROM v_war_summary w "
         "JOIN diplomacy d ON d.nation_a_id = MIN(?1, w.nation_id) "
         "                AND d.nation_b_id = MAX(?1, w.nation_id) "
@@ -1192,7 +1423,7 @@ int db_load_war_summary(HoIDB *db,
     const char *sql_allies =
         "SELECT w.nation_id, w.tag, w.name, w.color_hex, w.divisions, "
         "       w.factories_civ, w.factories_mil, w.total_factories, "
-        "       w.manpower_lost, w.divisions_lost "
+        "       w.manpower_lost, w.divisions_lost, w.inf_kit_lost, w.trucks_lost, w.tanks_lost "
         "FROM v_war_summary w "
         "WHERE (w.nation_id = ?1 OR EXISTS ("
         "    SELECT 1 FROM diplomacy d "

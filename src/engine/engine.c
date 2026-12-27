@@ -566,6 +566,178 @@ int engine_remove_production_line(HoIDB *db,
     return 0;
 }
 
+void engine_recalc_template_stats(DbUnitTemplate *tpl) {
+    if (!tpl) return;
+    double inf = (double)tpl->req_inf_kit / 100.0;
+    double trk = (double)tpl->req_truck / 10.0;
+    double tnk = (double)tpl->req_tank / 10.0;
+
+    tpl->soft_attack  = 4.0 + inf * 1.8 + trk * 1.0 + tnk * 2.2;
+    tpl->soft_defense = 6.0 + inf * 2.4 + trk * 0.9 + tnk * 1.4;
+    tpl->hard_attack  = 1.0 + inf * 0.35 + trk * 0.4 + tnk * 4.5;
+    tpl->hard_defense = 2.0 + inf * 0.55 + trk * 0.6 + tnk * 3.8;
+    tpl->max_hp       = 60.0 + inf * 6.0 + trk * 3.0 + tnk * 5.0;
+
+    double org = 42.0 + inf * 2.0 + trk * 1.2 - tnk * 1.8;
+    if (org < 30.0) org = 30.0;
+    if (org > 75.0) org = 75.0;
+    tpl->max_org = org;
+
+    tpl->supply_use = 0.4 + inf * 0.08 + trk * 0.14 + tnk * 0.25;
+    tpl->attack     = tpl->soft_attack * 0.65 + tpl->hard_attack * 0.35;
+    tpl->defense    = tpl->soft_defense * 0.65 + tpl->hard_defense * 0.35;
+    tpl->prod_cost  = inf * 6.0 + trk * 8.0 + tnk * 18.0;
+}
+
+static double unit_hardness(int req_inf_kit, int req_tank) {
+    if (req_tank <= 0) return 0.0;
+    double h = (double)req_tank * 1.2 / ((double)req_tank * 1.2 + (double)req_inf_kit * 0.08 + 1.0);
+    if (h < 0.0) h = 0.0;
+    if (h > 0.85) h = 0.85;
+    return h;
+}
+
+static void record_unit_losses(HoIDB *db, const DbUnit *u, double hp_lost, int div_lost) {
+    if (hp_lost <= 0.0 && div_lost <= 0) return;
+    int mp_lost = (int)(hp_lost * 100.0 + 0.5);
+    int inf_lost = mp_lost; /* 1 infantry kit per fallen soldier */
+    double max_hp = u->max_hp > 1.0 ? u->max_hp : 100.0;
+    double frac = hp_lost / max_hp;
+    int trk_lost = u->req_truck > 0 ? (int)(frac * (double)u->req_truck + 0.5) : 0;
+    int tnk_lost = u->req_tank > 0 ? (int)(frac * (double)u->req_tank + 0.5) : 0;
+
+    if (mp_lost > 0 || div_lost > 0) {
+        db_add_casualties(db, u->nation_id, mp_lost, div_lost);
+    }
+    if (inf_lost > 0 || trk_lost > 0 || tnk_lost > 0) {
+        db_add_equipment_casualties(db, u->nation_id, inf_lost, trk_lost, tnk_lost);
+    }
+}
+
+int engine_adjust_equip_production(HoIDB *db,
+                                   int nation_id,
+                                   const char *equip_type,
+                                   int delta,
+                                   char *out_msg,
+                                   size_t msg_sz) {
+    if (!db || nation_id <= 0 || !equip_type || delta == 0) return -1;
+    if (strcmp(equip_type, "INF_KIT") != 0 &&
+        strcmp(equip_type, "TRUCK") != 0 &&
+        strcmp(equip_type, "TANK") != 0) {
+        return -1;
+    }
+
+    DbNationEconomy econ = {0};
+    if (db_get_nation_economy(db, nation_id, &econ) != 0) return -1;
+
+    sqlite3 *conn = db_raw_handle(db);
+    int cur = 0;
+    sqlite3_stmt *s_get = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT factories_assigned FROM equipment_production WHERE nation_id = ?1 AND equip_type = ?2;",
+            -1, &s_get, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(s_get, 1, nation_id);
+    sqlite3_bind_text(s_get, 2, equip_type, -1, SQLITE_STATIC);
+    if (sqlite3_step(s_get) == SQLITE_ROW) {
+        cur = sqlite3_column_int(s_get, 0);
+    }
+    sqlite3_finalize(s_get);
+
+    int next = cur + delta;
+    if (next < 0) next = 0;
+    int free_mil = econ.factories_mil - econ.assigned_mil_factories;
+    if (next - cur > free_mil) {
+        next = cur + (free_mil > 0 ? free_mil : 0);
+    }
+    if (next == cur) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     delta > 0 ? et("No free MIL factories", "Нет свободных военных заводов")
+                               : et("Already 0 MIL assigned", "Уже назначено 0 ВЗ"));
+        }
+        return -1;
+    }
+
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *s_upd = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "INSERT INTO equipment_production (nation_id, equip_type, factories_assigned) "
+            "VALUES (?1, ?2, ?3) "
+            "ON CONFLICT(nation_id, equip_type) DO UPDATE SET factories_assigned = excluded.factories_assigned;",
+            -1, &s_upd, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(s_upd, 1, nation_id);
+    sqlite3_bind_text(s_upd, 2, equip_type, -1, SQLITE_STATIC);
+    sqlite3_bind_int(s_upd, 3, next);
+    int ok = sqlite3_step(s_upd) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(s_upd);
+
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        double rate = (double)next * db_equip_output_per_factory(equip_type);
+        snprintf(out_msg, msg_sz,
+                 et("Assigned %d MIL (%.1f/day)", "Назначено %d ВЗ (%.1f/день)"),
+                 next, rate);
+    }
+    return 0;
+}
+
+int engine_adjust_template_equip(HoIDB *db,
+                                 int template_id,
+                                 const char *equip_type,
+                                 int delta,
+                                 char *out_msg,
+                                 size_t msg_sz) {
+    if (!db || template_id <= 0 || !equip_type || delta == 0) return -1;
+
+    DbUnitTemplate tpls[16];
+    int tcount = 0;
+    if (db_load_unit_templates(db, tpls, 16, &tcount) != 0) return -1;
+    int idx = -1;
+    for (int i = 0; i < tcount; i++) {
+        if (tpls[i].id == template_id) { idx = i; break; }
+    }
+    if (idx < 0) return -1;
+
+    DbUnitTemplate t = tpls[idx];
+    if (strcmp(equip_type, "INF_KIT") == 0) {
+        int next = t.req_inf_kit + delta * 100;
+        if (next < 200) next = 200;
+        if (next > 2000) next = 2000;
+        t.req_inf_kit = next;
+    } else if (strcmp(equip_type, "TRUCK") == 0) {
+        int next = t.req_truck + delta * 10;
+        if (next < 0) next = 0;
+        if (next > 200) next = 200;
+        t.req_truck = next;
+    } else if (strcmp(equip_type, "TANK") == 0) {
+        int next = t.req_tank + delta * 10;
+        if (next < 0) next = 0;
+        if (next > 200) next = 200;
+        t.req_tank = next;
+    } else {
+        return -1;
+    }
+
+    engine_recalc_template_stats(&t);
+    if (db_begin(db) != 0) return -1;
+    if (db_update_unit_template(db, &t) != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, "%s", et("Template updated", "Шаблон обновлён"));
+    }
+    return 0;
+}
+
 int engine_recruit_division(HoIDB *db,
                             int nation_id,
                             int template_id,
@@ -718,6 +890,10 @@ static int step_economy_and_production(HoIDB *db,
                                        int nation_count,
                                        const DbProvince *provs,
                                        int prov_count) {
+    (void)nations;
+    (void)nation_count;
+    (void)provs;
+    (void)prov_count;
     sqlite3 *conn = db_raw_handle(db);
     char *err = NULL;
 
@@ -749,89 +925,26 @@ static int step_economy_and_production(HoIDB *db,
         return -1;
     }
 
-    /* Advance production lines (~17 days per Infantry div with 10 MIL) */
-    const char *sql_prod_adv =
-        "UPDATE production_lines "
-        "SET progress = progress + factories_assigned * 0.35 "
-        "WHERE factories_assigned > 0 "
-        "  AND EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = production_lines.nation_id);";
-    if (sqlite3_exec(conn, sql_prod_adv, NULL, NULL, &err) != SQLITE_OK) {
+    /* Stage 2: Military factories produce equipment directly into stockpile */
+    const char *sql_equip =
+        "UPDATE equipment_stockpile "
+        "SET inf_kit = inf_kit + COALESCE(("
+        "      SELECT ep.factories_assigned * 7.0 FROM equipment_production ep "
+        "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'INF_KIT'"
+        "    ), 0.0), "
+        "    trucks = trucks + COALESCE(("
+        "      SELECT ep.factories_assigned * 2.5 FROM equipment_production ep "
+        "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'TRUCK'"
+        "    ), 0.0), "
+        "    tanks = tanks + COALESCE(("
+        "      SELECT ep.factories_assigned * 0.8 FROM equipment_production ep "
+        "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'TANK'"
+        "    ), 0.0) "
+        "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = equipment_stockpile.nation_id);";
+    if (sqlite3_exec(conn, sql_equip, NULL, NULL, &err) != SQLITE_OK) {
         sqlite3_free(err);
         return -1;
     }
-
-    /* Deploy completed divisions */
-    const char *sql_ready =
-        "SELECT pl.id, pl.nation_id, pl.template_id, ut.prod_cost, ut.max_org "
-        "FROM production_lines pl "
-        "JOIN unit_templates ut ON ut.id = pl.template_id "
-        "WHERE pl.progress >= ut.prod_cost;";
-    sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(conn, sql_ready, -1, &stmt, NULL) != SQLITE_OK) {
-        return -1;
-    }
-
-    while (sqlite3_step(stmt) == SQLITE_ROW) {
-        int pl_id = sqlite3_column_int(stmt, 0);
-        int nid = sqlite3_column_int(stmt, 1);
-        int tid = sqlite3_column_int(stmt, 2);
-        double cost = sqlite3_column_double(stmt, 3);
-        double max_org = sqlite3_column_double(stmt, 4);
-
-        int ni = find_nation_idx(nations, nation_count, nid);
-        if (ni < 0 || nations[ni].manpower < 10000) {
-            continue;
-        }
-
-        int deploy_prov = 0;
-        int cap_idx = find_province_idx(provs, prov_count, nations[ni].capital_province_id);
-        if (cap_idx >= 0 && provs[cap_idx].controller_id == nid) {
-            deploy_prov = provs[cap_idx].id;
-        } else {
-            for (int p = 0; p < prov_count; p++) {
-                if (provs[p].controller_id == nid) {
-                    deploy_prov = provs[p].id;
-                    break;
-                }
-            }
-        }
-        if (deploy_prov == 0) {
-            continue;
-        }
-
-        sqlite3_stmt *s_ins = NULL;
-        if (sqlite3_prepare_v2(conn,
-                "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) "
-                "VALUES (?1, ?2, ?3, NULL, 0.0, ?4, 100.0, 0);",
-                -1, &s_ins, NULL) == SQLITE_OK) {
-            sqlite3_bind_int(s_ins, 1, nid);
-            sqlite3_bind_int(s_ins, 2, tid);
-            sqlite3_bind_int(s_ins, 3, deploy_prov);
-            sqlite3_bind_double(s_ins, 4, max_org);
-            sqlite3_step(s_ins);
-            sqlite3_finalize(s_ins);
-        }
-
-        sqlite3_stmt *s_upd = NULL;
-        if (sqlite3_prepare_v2(conn,
-                "UPDATE production_lines SET progress = progress - ?1 WHERE id = ?2;",
-                -1, &s_upd, NULL) == SQLITE_OK) {
-            sqlite3_bind_double(s_upd, 1, cost);
-            sqlite3_bind_int(s_upd, 2, pl_id);
-            sqlite3_step(s_upd);
-            sqlite3_finalize(s_upd);
-        }
-
-        sqlite3_stmt *s_mp = NULL;
-        if (sqlite3_prepare_v2(conn,
-                "UPDATE nations SET manpower = manpower - 10000 WHERE id = ?1;",
-                -1, &s_mp, NULL) == SQLITE_OK) {
-            sqlite3_bind_int(s_mp, 1, nid);
-            sqlite3_step(s_mp);
-            sqlite3_finalize(s_mp);
-        }
-    }
-    sqlite3_finalize(stmt);
     return 0;
 }
 
@@ -943,46 +1056,24 @@ int engine_step_day(HoIDB *db) {
         return -1;
     }
 
-    /* AI allocates spare military factories automatically */
+    /* AI allocates spare military factories to INF_KIT automatically */
     sqlite3 *conn = db_raw_handle(db);
     for (int ni = 0; ni < nation_count; ni++) {
         if (nations[ni].is_player) continue;
         DbNationEconomy econ = {0};
         if (db_get_nation_economy(db, nations[ni].id, &econ) != 0) continue;
-        if (econ.factories_mil > econ.assigned_mil_factories) {
+        if (econ.factories_mil > econ.assigned_mil_factories && econ.provinces_controlled > 0) {
             int spare = econ.factories_mil - econ.assigned_mil_factories;
-            sqlite3_stmt *s_chk = NULL;
-            int line_id = 0;
+            sqlite3_stmt *s_add = NULL;
             if (sqlite3_prepare_v2(conn,
-                    "SELECT id FROM production_lines WHERE nation_id = ?1 ORDER BY id LIMIT 1;",
-                    -1, &s_chk, NULL) == SQLITE_OK) {
-                sqlite3_bind_int(s_chk, 1, nations[ni].id);
-                if (sqlite3_step(s_chk) == SQLITE_ROW) {
-                    line_id = sqlite3_column_int(s_chk, 0);
-                }
-                sqlite3_finalize(s_chk);
-            }
-            if (line_id > 0) {
-                sqlite3_stmt *s_add = NULL;
-                if (sqlite3_prepare_v2(conn,
-                        "UPDATE production_lines SET factories_assigned = factories_assigned + ?1 WHERE id = ?2;",
-                        -1, &s_add, NULL) == SQLITE_OK) {
-                    sqlite3_bind_int(s_add, 1, spare);
-                    sqlite3_bind_int(s_add, 2, line_id);
-                    sqlite3_step(s_add);
-                    sqlite3_finalize(s_add);
-                }
-            } else if (econ.provinces_controlled > 0) {
-                sqlite3_stmt *s_new = NULL;
-                if (sqlite3_prepare_v2(conn,
-                        "INSERT INTO production_lines (nation_id, template_id, factories_assigned, progress) "
-                        "VALUES (?1, 1, ?2, 0.0);",
-                        -1, &s_new, NULL) == SQLITE_OK) {
-                    sqlite3_bind_int(s_new, 1, nations[ni].id);
-                    sqlite3_bind_int(s_new, 2, spare);
-                    sqlite3_step(s_new);
-                    sqlite3_finalize(s_new);
-                }
+                    "INSERT INTO equipment_production (nation_id, equip_type, factories_assigned) "
+                    "VALUES (?1, 'INF_KIT', ?2) "
+                    "ON CONFLICT(nation_id, equip_type) DO UPDATE SET factories_assigned = factories_assigned + excluded.factories_assigned;",
+                    -1, &s_add, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(s_add, 1, nations[ni].id);
+                sqlite3_bind_int(s_add, 2, spare);
+                sqlite3_step(s_add);
+                sqlite3_finalize(s_add);
             }
         }
     }
@@ -998,6 +1089,7 @@ int engine_step_day(HoIDB *db) {
 
     /* Attrition & recovery */
     for (int i = 0; i < unit_count; i++) {
+        double max_hp = units[i].max_hp > 1.0 ? units[i].max_hp : 100.0;
         if (units[i].is_encircled) {
             double prev_hp = units[i].hp;
             units[i].hp -= 3.5;
@@ -1006,13 +1098,13 @@ int engine_step_day(HoIDB *db) {
             if (units[i].org < 5.0) units[i].org = 5.0;
             double lost_hp = prev_hp - units[i].hp;
             if (lost_hp > 0.0) {
-                db_add_casualties(db, units[i].nation_id, (int)(lost_hp * 100.0 + 0.5), 0);
+                record_unit_losses(db, &units[i], lost_hp, 0);
             }
         } else if (units[i].target_province_id == 0) {
             units[i].org += 3.5;
             units[i].hp += 1.5;
             if (units[i].org > units[i].max_org) units[i].org = units[i].max_org;
-            if (units[i].hp > 100.0) units[i].hp = 100.0;
+            if (units[i].hp > max_hp) units[i].hp = max_hp;
         }
     }
 
@@ -1059,12 +1151,20 @@ int engine_step_day(HoIDB *db) {
         if (units[i].is_encircled) speed *= 0.50;
 
         if (def_count > 0) {
-            /* Daily combat exchange against lead defender */
+            /* Daily combat exchange using soft/hard attack & defense */
             int d_idx = def_indices[0];
-            double atk_str = units[i].attack * (units[i].hp / 100.0)
+            double atk_max_hp = units[i].max_hp > 1.0 ? units[i].max_hp : 100.0;
+            double def_max_hp = units[d_idx].max_hp > 1.0 ? units[d_idx].max_hp : 100.0;
+            double atk_hard = unit_hardness(units[i].req_inf_kit, units[i].req_tank);
+            double def_hard = unit_hardness(units[d_idx].req_inf_kit, units[d_idx].req_tank);
+
+            double eff_atk = units[i].soft_attack * (1.0 - def_hard) + units[i].hard_attack * def_hard;
+            double eff_def = units[d_idx].soft_defense * (1.0 - atk_hard) + units[d_idx].hard_defense * atk_hard;
+
+            double atk_str = eff_atk * (units[i].hp / atk_max_hp)
                              * (units[i].is_encircled ? 0.50 : 1.0)
                              * (has_river ? 0.75 : 1.0);
-            double def_str = units[d_idx].defense * (units[d_idx].hp / 100.0)
+            double def_str = eff_def * (units[d_idx].hp / def_max_hp)
                              * (units[d_idx].is_encircled ? 0.50 : 1.0)
                              * terrain_defense_bonus(provs[tp_idx].terrain);
 
@@ -1084,10 +1184,10 @@ int engine_step_day(HoIDB *db) {
             double def_hp_lost = prev_def_hp - (units[d_idx].hp > 0.0 ? units[d_idx].hp : 0.0);
             double atk_hp_lost = prev_atk_hp - (units[i].hp > 0.0 ? units[i].hp : 0.0);
             if (def_hp_lost > 0.0) {
-                db_add_casualties(db, units[d_idx].nation_id, (int)(def_hp_lost * 100.0 + 0.5), 0);
+                record_unit_losses(db, &units[d_idx], def_hp_lost, 0);
             }
             if (atk_hp_lost > 0.0) {
-                db_add_casualties(db, units[i].nation_id, (int)(atk_hp_lost * 100.0 + 0.5), 0);
+                record_unit_losses(db, &units[i], atk_hp_lost, 0);
             }
 
             if (units[d_idx].org <= 0.0 || units[d_idx].hp <= 0.0) {
@@ -1101,7 +1201,7 @@ int engine_step_day(HoIDB *db) {
                     if (units[d_idx].hp < 15.0) units[d_idx].hp = 15.0;
                 } else {
                     double rem_hp = units[d_idx].hp > 0.0 ? units[d_idx].hp : 0.0;
-                    db_add_casualties(db, units[d_idx].nation_id, (int)(rem_hp * 100.0 + 0.5), 1);
+                    record_unit_losses(db, &units[d_idx], rem_hp, 1);
                     destroyed[d_idx] = true;
                 }
             }

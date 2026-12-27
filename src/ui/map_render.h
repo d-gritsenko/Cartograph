@@ -55,6 +55,9 @@ typedef struct {
     int supplied_count;
     DbNation player_nation;
     DbNationEconomy player_econ;
+    DbEquipmentStock player_equip;
+    DbEquipProduction equip_prod[8];
+    int equip_prod_count;
     int game_day;
     char game_date[32];
 } WorldSnapshot;

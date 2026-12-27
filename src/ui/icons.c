@@ -136,5 +136,44 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             DrawCircleV(b1, t * 0.7f, hilt);
             break;
         }
+        case ICON_INF_KIT: {
+            /* Stylized rifle & ammo crate */
+            Color steel = (Color){200, 210, 222, 255};
+            Color wood = (Color){168, 128, 86, 255};
+            DrawLineEx((Vector2){x + size * 0.16f, y + size * 0.76f},
+                       (Vector2){x + size * 0.50f, y + size * 0.44f}, size * 0.14f, wood);
+            DrawLineEx((Vector2){x + size * 0.44f, y + size * 0.50f},
+                       (Vector2){x + size * 0.86f, y + size * 0.18f}, size * 0.10f, steel);
+            DrawRectangle((int)(x + size * 0.56f), (int)(y + size * 0.56f),
+                          (int)(size * 0.30f), (int)(size * 0.24f), wood);
+            break;
+        }
+        case ICON_TRUCK: {
+            /* Military cargo truck silhouette */
+            Color body = (Color){142, 178, 132, 255};
+            Color cab = (Color){118, 152, 110, 255};
+            Color wheel = (Color){28, 32, 38, 255};
+            DrawRectangle((int)(x + size * 0.10f), (int)(y + size * 0.34f),
+                          (int)(size * 0.50f), (int)(size * 0.36f), body);
+            DrawRectangle((int)(x + size * 0.60f), (int)(y + size * 0.44f),
+                          (int)(size * 0.28f), (int)(size * 0.26f), cab);
+            DrawCircle((int)(x + size * 0.28f), (int)(y + size * 0.74f), size * 0.13f, wheel);
+            DrawCircle((int)(x + size * 0.72f), (int)(y + size * 0.74f), size * 0.13f, wheel);
+            break;
+        }
+        case ICON_TANK: {
+            /* Armored tank silhouette */
+            Color hull = (Color){214, 158, 92, 255};
+            Color dark = (Color){52, 46, 38, 255};
+            DrawRectangle((int)(x + size * 0.12f), (int)(y + size * 0.54f),
+                          (int)(size * 0.74f), (int)(size * 0.24f), dark);
+            DrawRectangle((int)(x + size * 0.18f), (int)(y + size * 0.44f),
+                          (int)(size * 0.60f), (int)(size * 0.16f), hull);
+            DrawRectangle((int)(x + size * 0.30f), (int)(y + size * 0.28f),
+                          (int)(size * 0.34f), (int)(size * 0.18f), hull);
+            DrawLineEx((Vector2){x + size * 0.62f, y + size * 0.36f},
+                       (Vector2){x + size * 0.92f, y + size * 0.36f}, size * 0.10f, hull);
+            break;
+        }
     }
 }

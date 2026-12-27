@@ -41,6 +41,22 @@ int engine_remove_production_line(HoIDB *db,
                                   char *out_msg,
                                   size_t msg_sz);
 
+void engine_recalc_template_stats(DbUnitTemplate *tpl);
+
+int engine_adjust_equip_production(HoIDB *db,
+                                   int nation_id,
+                                   const char *equip_type,
+                                   int delta,
+                                   char *out_msg,
+                                   size_t msg_sz);
+
+int engine_adjust_template_equip(HoIDB *db,
+                                 int template_id,
+                                 const char *equip_type,
+                                 int delta,
+                                 char *out_msg,
+                                 size_t msg_sz);
+
 int engine_recruit_division(HoIDB *db,
                             int nation_id,
                             int template_id,

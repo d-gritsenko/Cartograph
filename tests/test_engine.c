@@ -52,6 +52,29 @@ int main(void) {
     assert(lcount == 3);
     assert(engine_remove_production_line(db, ger.id, lines[2].id, msg, sizeof(msg)) == 0);
 
+    /* Stage 2: Equipment production & unified template stats */
+    DbEquipmentStock eq_before = {0}, eq_after = {0};
+    assert(db_get_equipment_stock(db, ger.id, &eq_before) == 0);
+    DbEquipProduction ep[8];
+    int ep_cnt = 0;
+    assert(db_load_equip_production(db, ger.id, ep, 8, &ep_cnt) == 0);
+    assert(ep_cnt == 3);
+    assert(engine_adjust_equip_production(db, ger.id, "INF_KIT", 1, msg, sizeof(msg)) == 0);
+
+    DbUnitTemplate tpls[16];
+    int tcount = 0;
+    assert(db_load_unit_templates(db, tpls, 16, &tcount) == 0);
+    assert(tcount == 5);
+    /* Infantry (id=1) hard attack/defense must be much lower than Panzer (id=3) */
+    assert(tpls[0].hard_attack < tpls[2].hard_attack * 0.3);
+    assert(tpls[0].hard_defense < tpls[2].hard_defense * 0.4);
+    double old_hard = tpls[0].hard_attack;
+    assert(engine_adjust_template_equip(db, tpls[0].id, "TANK", 1, msg, sizeof(msg)) == 0);
+    assert(db_load_unit_templates(db, tpls, 16, &tcount) == 0);
+    assert(tpls[0].hard_attack > old_hard);
+    /* Restore Infantry template back to pure infantry before combat test */
+    assert(engine_adjust_template_equip(db, tpls[0].id, "TANK", -1, msg, sizeof(msg)) == 0);
+
     /* Deploy a new Infantry division in Brandenburg (17) -> costs 25 PP and 10K MP */
     assert(engine_recruit_division(db, ger.id, 1, 17, msg, sizeof(msg)) == 0);
     int prev_units = unit_count;
@@ -63,6 +86,10 @@ int main(void) {
     for (int d = 0; d < 10; d++) {
         assert(engine_step_day(db) == 0);
     }
+    assert(db_get_equipment_stock(db, ger.id, &eq_after) == 0);
+    assert(eq_after.inf_kit > eq_before.inf_kit);
+    assert(eq_after.trucks > eq_before.trucks);
+    assert(eq_after.tanks > eq_before.tanks);
 
     int day = 0;
     char date_str[32] = {0};
@@ -91,18 +118,19 @@ int main(void) {
     assert(strcmp(date_str, "21.09.39") == 0);
     assert(engine_build_factory(db, ger.id, 17, true, msg, sizeof(msg)) == 0);
 
-    /* War summary & casualties check: GER is at war (with ITA allied), SWE is neutral */
+    /* War summary & equipment casualties check */
     DbWarParticipant side_a[16], side_b[16];
     int ca = 0, cb = 0;
     bool at_war = false;
     assert(db_load_war_summary(db, ger.id, side_a, 16, &ca, side_b, 16, &cb, &at_war) == 0);
     assert(at_war == true);
     assert(ca == 2); /* GER + allied ITA */
-    assert(cb >= 2); /* FRA, ENG (and POL if not capitulated yet) */
+    assert(cb >= 2);
     assert(side_a[0].nation_id == ger.id);
     assert(side_a[0].divisions > 0);
     assert(side_a[0].total_factories > 0);
     assert(side_a[0].manpower_lost > 0);
+    assert(side_a[0].inf_kit_lost == side_a[0].manpower_lost);
 
     int swe_ca = 0, swe_cb = 0;
     bool swe_war = true;

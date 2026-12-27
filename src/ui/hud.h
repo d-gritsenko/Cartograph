@@ -46,6 +46,8 @@ typedef struct {
 
     int diplo_scroll;
     int army_scroll;
+    int army_subtab;          /* 0 = Divisions, 1 = Templates editor */
+    int selected_template_id;
 
     char status_msg[96];
     float status_timer;

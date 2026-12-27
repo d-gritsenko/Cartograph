@@ -50,7 +50,15 @@ CREATE TABLE IF NOT EXISTS unit_templates (
     defense REAL NOT NULL,
     max_org REAL NOT NULL,
     supply_use REAL NOT NULL,
-    prod_cost REAL NOT NULL
+    prod_cost REAL NOT NULL,
+    soft_attack REAL NOT NULL DEFAULT 18.0,
+    soft_defense REAL NOT NULL DEFAULT 25.0,
+    hard_attack REAL NOT NULL DEFAULT 4.0,
+    hard_defense REAL NOT NULL DEFAULT 6.0,
+    max_hp REAL NOT NULL DEFAULT 100.0,
+    req_inf_kit INTEGER NOT NULL DEFAULT 800,
+    req_truck INTEGER NOT NULL DEFAULT 0,
+    req_tank INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS units (
@@ -110,7 +118,25 @@ CREATE TABLE IF NOT EXISTS nation_threat (
 CREATE TABLE IF NOT EXISTS war_casualties (
     nation_id INTEGER PRIMARY KEY REFERENCES nations(id) ON DELETE CASCADE,
     manpower_lost INTEGER NOT NULL DEFAULT 0,
-    divisions_lost INTEGER NOT NULL DEFAULT 0
+    divisions_lost INTEGER NOT NULL DEFAULT 0,
+    inf_kit_lost INTEGER NOT NULL DEFAULT 0,
+    trucks_lost INTEGER NOT NULL DEFAULT 0,
+    tanks_lost INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS equipment_stockpile (
+    nation_id INTEGER PRIMARY KEY REFERENCES nations(id) ON DELETE CASCADE,
+    inf_kit REAL NOT NULL DEFAULT 0.0,
+    trucks REAL NOT NULL DEFAULT 0.0,
+    tanks REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS equipment_production (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    equip_type TEXT NOT NULL CHECK (equip_type IN ('INF_KIT', 'TRUCK', 'TANK')),
+    factories_assigned INTEGER NOT NULL DEFAULT 0,
+    UNIQUE (nation_id, equip_type)
 );
 
 CREATE INDEX IF NOT EXISTS idx_provinces_owner_id ON provinces(owner_id);
@@ -136,9 +162,9 @@ SELECT
     COALESCE(SUM(p.oil), 0) AS oil,
     COALESCE(SUM(p.rubber), 0) AS rubber,
     COALESCE((
-        SELECT SUM(pl.factories_assigned)
-        FROM production_lines pl
-        WHERE pl.nation_id = n.id
+        SELECT SUM(ep.factories_assigned)
+        FROM equipment_production ep
+        WHERE ep.nation_id = n.id
     ), 0) AS assigned_mil_factories,
     COALESCE(SUM(p.steel + p.rubber), 0) AS raw_materials,
     COALESCE(SUM(p.oil), 0) AS fuel,
@@ -184,7 +210,10 @@ SELECT
     COALESCE(e.factories_mil, 0) AS factories_mil,
     COALESCE(e.factories_civ, 0) + COALESCE(e.factories_mil, 0) AS total_factories,
     COALESCE(wc.manpower_lost, 0) AS manpower_lost,
-    COALESCE(wc.divisions_lost, 0) AS divisions_lost
+    COALESCE(wc.divisions_lost, 0) AS divisions_lost,
+    COALESCE(wc.inf_kit_lost, 0) AS inf_kit_lost,
+    COALESCE(wc.trucks_lost, 0) AS trucks_lost,
+    COALESCE(wc.tanks_lost, 0) AS tanks_lost
 FROM nations n
 LEFT JOIN v_nation_economy e ON e.nation_id = n.id
 LEFT JOIN war_casualties wc ON wc.nation_id = n.id;

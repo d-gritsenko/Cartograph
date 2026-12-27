@@ -68,6 +68,9 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         db_get_global_escalation(db, &world->global_escalation) != 0 ||
         db_get_player_nation(db, &world->player_nation) != 0 ||
         db_get_nation_economy(db, world->player_nation.id, &world->player_econ) != 0 ||
+        db_get_equipment_stock(db, world->player_nation.id, &world->player_equip) != 0 ||
+        db_load_equip_production(db, world->player_nation.id,
+                                 world->equip_prod, 8, &world->equip_prod_count) != 0 ||
         db_get_supplied_provinces(db, world->player_nation.id,
                                   world->supplied_ids, MAP_MAX_PROVINCES,
                                   &world->supplied_count) != 0) {

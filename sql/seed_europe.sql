@@ -264,11 +264,11 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (46, 47, 1);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (47, 46, 1);
 
-INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost) VALUES (1, 'Infantry Division', 18.0, 26.0, 60.0, 1.0, 60.0);
-INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost) VALUES (2, 'Motorized Infantry', 24.0, 22.0, 55.0, 1.5, 95.0);
-INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost) VALUES (3, 'Panzer Division', 38.0, 24.0, 45.0, 2.5, 160.0);
-INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost) VALUES (4, 'Mountain Infantry', 20.0, 28.0, 65.0, 1.1, 75.0);
-INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost) VALUES (5, 'Garrison Brigade', 10.0, 20.0, 50.0, 0.6, 35.0);
+INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (1, 'Infantry Division', 13.3, 18.6, 58.0, 1.04, 48.0, 18.4, 25.2, 3.8, 6.4, 108.0, 800, 0, 0);
+INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (2, 'Motorized Infantry', 16.8, 21.7, 63.2, 1.80, 90.0, 22.6, 28.2, 5.9, 9.5, 120.0, 700, 60, 0);
+INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (3, 'Panzer Division', 30.1, 29.1, 45.2, 2.92, 172.0, 29.4, 28.5, 31.4, 30.2, 129.0, 400, 50, 60);
+INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (4, 'Mountain Infantry', 14.6, 20.4, 60.0, 1.12, 54.0, 20.2, 27.6, 4.2, 7.0, 114.0, 900, 0, 0);
+INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (5, 'Garrison Brigade', 8.1, 11.6, 50.0, 0.72, 24.0, 11.2, 15.6, 2.4, 4.2, 84.0, 400, 0, 0);
 
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (1, 1, 17, NULL, 0.0, 60.0, 100.0, 0);
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (1, 3, 17, NULL, 0.0, 45.0, 100.0, 0);
