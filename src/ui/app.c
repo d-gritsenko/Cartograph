@@ -30,8 +30,9 @@ static float speed_interval_seconds(int speed) {
 static void reset_camera_to_world(Camera2D *cam, Rectangle world_bounds) {
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
+    float hud_clear = (float)ui_s(82);
     float avail_w = (float)sw - 40.0f;
-    float avail_h = (float)sh - HUD_CLEARANCE - 40.0f;
+    float avail_h = (float)sh - hud_clear - 40.0f;
     if (avail_w < 200.0f) avail_w = 200.0f;
     if (avail_h < 200.0f) avail_h = 200.0f;
 
@@ -49,7 +50,7 @@ static void reset_camera_to_world(Camera2D *cam, Rectangle world_bounds) {
     };
     cam->offset = (Vector2){
         (float)sw * 0.5f,
-        HUD_CLEARANCE + ((float)sh - HUD_CLEARANCE) * 0.5f
+        hud_clear + ((float)sh - hud_clear) * 0.5f
     };
 }
 
@@ -217,12 +218,18 @@ static int open_campaign(HoIDB **out_db,
 }
 
 int app_run(const char *db_path) {
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT);
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_MAXIMIZED | FLAG_MSAA_4X_HINT);
     InitWindow(WINDOW_INIT_W, WINDOW_INIT_H, "Cartograph - Europe 1939 (SQLite3 + Raylib)");
     SetWindowMinSize(1024, 640);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
     i18n_init();
+    engine_set_lang(i18n_get_lang() == LANG_RU);
+    {
+        float init_sx = (float)GetScreenWidth() / 1440.0f;
+        float init_sy = (float)GetScreenHeight() / 900.0f;
+        i18n_set_ui_scale(init_sx < init_sy ? init_sx : init_sy);
+    }
 
     MenuState menu;
     menu_init(&menu);
@@ -238,6 +245,7 @@ int app_run(const char *db_path) {
     int selected_province_id = 0;
     int hovered_province_id = 0;
     float tick_accum = 0.0f;
+    float enter_cooldown = 0.0f;
     bool playing = false;
     bool should_quit = false;
 
@@ -251,6 +259,17 @@ int app_run(const char *db_path) {
     }
 
     while (!WindowShouldClose() && !should_quit) {
+        /* Recompute adaptive UI scale cleanly on window resize / fullscreen toggle */
+        int cur_w = GetScreenWidth();
+        int cur_h = GetScreenHeight();
+        float sx = (float)cur_w / 1440.0f;
+        float sy = (float)cur_h / 900.0f;
+        i18n_set_ui_scale(sx < sy ? sx : sy);
+
+        if (IsKeyPressed(KEY_F11)) {
+            ToggleBorderlessWindowed();
+        }
+
         if (!playing) {
             char save_path[256] = {0};
             int new_nation_id = 0;
@@ -260,6 +279,7 @@ int app_run(const char *db_path) {
             MenuAction act = menu_update_and_draw(&menu, save_path, sizeof(save_path),
                                                   &new_nation_id, new_nation_tag, sizeof(new_nation_tag));
             EndDrawing();
+            engine_set_lang(i18n_get_lang() == LANG_RU);
 
             if (act == MENU_ACTION_QUIT) {
                 should_quit = true;
@@ -267,6 +287,7 @@ int app_run(const char *db_path) {
                 if (open_campaign(&db, save_path, 0, &world, &geo, &hud, &camera, &selected_province_id) == 0) {
                     playing = true;
                     tick_accum = 0.0f;
+                    enter_cooldown = 0.25f;
                     memset(&pan, 0, sizeof(pan));
                 }
             } else if (act == MENU_ACTION_NEW_GAME) {
@@ -276,6 +297,7 @@ int app_run(const char *db_path) {
                     db_checkpoint(db);
                     playing = true;
                     tick_accum = 0.0f;
+                    enter_cooldown = 0.25f;
                     memset(&pan, 0, sizeof(pan));
                 }
             }
@@ -283,11 +305,14 @@ int app_run(const char *db_path) {
         }
 
         float dt = GetFrameTime();
+        if (enter_cooldown > 0.0f) {
+            enter_cooldown -= dt;
+        }
         Vector2 mouse = GetMousePosition();
         bool ui_mouse = hud_wants_mouse(&hud, mouse, GetScreenWidth(), GetScreenHeight(),
                                         selected_province_id);
 
-        if (!hud.modal_active) {
+        if (!hud.modal_active && enter_cooldown <= 0.0f) {
             if (IsKeyPressed(KEY_SPACE)) {
                 hud.paused = !hud.paused;
             }
@@ -358,6 +383,8 @@ int app_run(const char *db_path) {
                          hovered_province_id, selected_province_id,
                          hud.selected_unit_ids, hud.selected_unit_count);
         EndMode2D();
+
+        map_render_labels(&world, &camera, hud.selected_unit_ids, hud.selected_unit_count);
 
         if (hud_update_and_draw(&hud, db, &world, hovered_province_id,
                                 &selected_province_id, &camera)) {

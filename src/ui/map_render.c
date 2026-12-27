@@ -520,10 +520,43 @@ void map_render_world(const MapGeometry *geo,
                             unit->move_progress, is_attack, inv_zoom);
     }
 
-    /* 6. Capitals, labels, and division badges */
+    (void)selected_unit_ids;
+    (void)selected_unit_count;
+}
+
+void map_render_labels(const WorldSnapshot *world,
+                       const Camera2D *camera,
+                       const int *selected_unit_ids,
+                       int selected_unit_count) {
+    if (!world || !camera) {
+        return;
+    }
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+
+    /* Discrete zoom-adaptive font sizes keep exact cached pixel atlases crisp */
+    int prov_fs = 11;
+    int cap_fs = 11;
+    int badge_fs = 11;
+    if (camera->zoom >= 2.25f) {
+        prov_fs = 13;
+        cap_fs = 13;
+        badge_fs = 12;
+    } else if (camera->zoom >= 1.35f) {
+        prov_fs = 12;
+        cap_fs = 12;
+        badge_fs = 11;
+    }
+
     for (int i = 0; i < world->province_count; i++) {
         const DbProvince *p = &world->provinces[i];
-        Vector2 c = {(float)p->center_x, (float)p->center_y};
+        Vector2 sc = GetWorldToScreen2D((Vector2){(float)p->center_x, (float)p->center_y}, *camera);
+
+        if (sc.x < -160.0f || sc.x > (float)sw + 160.0f ||
+            sc.y < -120.0f || sc.y > (float)sh + 120.0f) {
+            continue;
+        }
 
         bool is_capital = false;
         const DbNation *cap_nation = NULL;
@@ -557,41 +590,20 @@ void map_render_world(const MapGeometry *geo,
             }
         }
 
-        if (is_capital) {
-            float r = 3.8f * inv_zoom;
-            if (r > 5.0f) r = 5.0f;
-            if (r < 2.6f) r = 2.6f;
-            draw_capital_star((Vector2){c.x, c.y - 14.0f}, r,
-                              (Color){229, 192, 123, 255}, (Color){18, 21, 26, 255});
-        }
-
-        if (camera->zoom >= 0.70f) {
-            const char *pname = i18n_province_name(p->name);
-            int font_sz = 11;
-            int tw = ui_measure_text(pname, font_sz);
-            int tx = (int)(c.x - (float)tw * 0.5f);
-            int ty = (int)(c.y + 10.0f);
-            ui_draw_text(pname, tx + 1, ty + 1, font_sz, (Color){12, 14, 18, 220});
-            ui_draw_text(pname, tx, ty, font_sz, (Color){222, 228, 238, 225});
-
-            if (is_capital && cap_nation && camera->zoom >= 0.85f) {
-                const char *ntag = i18n_nation_short(cap_nation->tag);
-                int tag_w = ui_measure_text(ntag, 10);
-                ui_draw_text(ntag, (int)(c.x - (float)tag_w * 0.5f), (int)(c.y - 30.0f),
-                             10, (Color){229, 192, 123, 240});
-            }
-        }
+        float bh = (float)ui_s(badge_fs + 6);
+        float badge_top = sc.y - bh * 0.5f;
+        float badge_bot = sc.y + bh * 0.5f;
 
         if (unit_total > 0) {
             const DbNation *un = world_find_nation(world, unit_nation_id);
             Color badge_col = un ? map_parse_hex_color(un->color_hex) : (Color){80, 86, 94, 255};
             char buf[24];
             snprintf(buf, sizeof(buf), "%s %d", lead_code, unit_total);
-            int nw = ui_measure_text(buf, 10);
-            float bw = (float)nw + 14.0f;
-            if (bw < 38.0f) bw = 38.0f;
-            float bh = 16.0f;
-            Rectangle box = {c.x - bw * 0.5f, c.y - bh * 0.5f, bw, bh};
+            int nw = ui_measure_text(buf, badge_fs);
+            float bw = (float)nw + (float)ui_s(14);
+            float min_bw = (float)ui_s(40);
+            if (bw < min_bw) bw = min_bw;
+            Rectangle box = {sc.x - bw * 0.5f, badge_top, bw, bh};
 
             if (has_selected_unit) {
                 Rectangle glow = {box.x - 2.0f, box.y - 2.0f, box.width + 4.0f, box.height + 4.0f};
@@ -599,15 +611,45 @@ void map_render_world(const MapGeometry *geo,
             }
 
             DrawRectangleRec(box, (Color){20, 24, 30, 242});
-            DrawRectangle((int)box.x, (int)box.y, 4, (int)bh, badge_col);
+            DrawRectangle((int)box.x, (int)box.y, ui_s(4), (int)bh, badge_col);
 
             Color outline = encircled_total > 0 ? (Color){215, 78, 78, 255}
                           : (moving_total > 0 ? (Color){132, 196, 138, 255}
                                               : (Color){135, 146, 160, 220});
             DrawRectangleLinesEx(box, 1.0f, outline);
 
-            ui_draw_text(buf, (int)(box.x + 5.0f + (bw - 5.0f - (float)nw) * 0.5f), (int)(box.y + 3.0f),
-                         10, (Color){229, 233, 240, 255});
+            int pad_l = ui_s(4);
+            int tx = (int)(box.x + (float)pad_l + (bw - (float)pad_l - (float)nw) * 0.5f);
+            int ty = (int)(box.y + (bh - (float)ui_s(badge_fs)) * 0.5f);
+            ui_draw_text(buf, tx, ty, badge_fs, (Color){229, 233, 240, 255});
+        }
+
+        if (is_capital) {
+            float star_r = (float)ui_s(4);
+            if (star_r < 3.0f) star_r = 3.0f;
+            float star_y = (unit_total > 0) ? (badge_top - star_r - (float)ui_s(3))
+                                            : (sc.y - (float)ui_s(8));
+            draw_capital_star((Vector2){sc.x, star_y}, star_r,
+                              (Color){229, 192, 123, 255}, (Color){18, 21, 26, 255});
+
+            if (cap_nation && camera->zoom >= 0.80f) {
+                const char *ntag = i18n_nation_short(cap_nation->tag);
+                int tag_w = ui_measure_text(ntag, cap_fs);
+                int tx = (int)(sc.x - (float)tag_w * 0.5f);
+                int ty = (int)(star_y - star_r - (float)ui_s(cap_fs) - (float)ui_s(3));
+                ui_draw_text(ntag, tx + 1, ty + 1, cap_fs, (Color){12, 14, 18, 225});
+                ui_draw_text(ntag, tx, ty, cap_fs, (Color){229, 192, 123, 245});
+            }
+        }
+
+        if (camera->zoom >= 0.70f) {
+            const char *pname = i18n_province_name(p->name);
+            int tw = ui_measure_text(pname, prov_fs);
+            int tx = (int)(sc.x - (float)tw * 0.5f);
+            int ty = (unit_total > 0) ? (int)(badge_bot + (float)ui_s(3))
+                                      : (int)(sc.y + (float)ui_s(4));
+            ui_draw_text(pname, tx + 1, ty + 1, prov_fs, (Color){12, 14, 18, 225});
+            ui_draw_text(pname, tx, ty, prov_fs, (Color){222, 228, 238, 230});
         }
     }
 }

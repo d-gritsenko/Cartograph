@@ -4,6 +4,16 @@
 #include <stdio.h>
 #include <string.h>
 
+static int g_engine_ru = 0;
+
+void engine_set_lang(int is_ru) {
+    g_engine_ru = is_ru ? 1 : 0;
+}
+
+static const char *et(const char *en, const char *ru) {
+    return g_engine_ru ? ru : en;
+}
+
 static double terrain_move_factor(const char *terrain) {
     if (strcmp(terrain, "MOUNTAIN") == 0) return 0.55;
     if (strcmp(terrain, "MARSH") == 0)    return 0.65;
@@ -72,7 +82,7 @@ int engine_issue_move_order(HoIDB *db,
                             char *out_msg,
                             size_t msg_sz) {
     if (!db || !unit_ids || unit_count <= 0 || target_province_id <= 0) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "No division selected");
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("No division selected", "Дивизия не выбрана"));
         return -1;
     }
 
@@ -83,7 +93,7 @@ int engine_issue_move_order(HoIDB *db,
     }
     int t_idx = find_province_idx(provs, prov_count, target_province_id);
     if (t_idx < 0) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Invalid target province");
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Invalid target province", "Неверная целевая провинция"));
         return -1;
     }
     int target_ctrl = provs[t_idx].controller_id;
@@ -95,7 +105,9 @@ int engine_issue_move_order(HoIDB *db,
         strcmp(rel, "WAR") != 0 &&
         strcmp(rel, "ALLIANCE") != 0) {
         if (out_msg && msg_sz > 0) {
-            snprintf(out_msg, msg_sz, "Cannot enter %s: not at war", provs[t_idx].name);
+            snprintf(out_msg, msg_sz,
+                     et("Cannot enter %s: not at war", "Нельзя войти: нет войны"),
+                     provs[t_idx].name);
         }
         return -1;
     }
@@ -165,18 +177,29 @@ int engine_issue_move_order(HoIDB *db,
 
     if (ordered > 0) {
         if (out_msg && msg_sz > 0) {
-            snprintf(out_msg, msg_sz, "%s %s (%d div)",
-                     strcmp(rel, "WAR") == 0 ? "Attacking" : "Moving to",
-                     provs[t_idx].name, ordered);
+            if (g_engine_ru) {
+                snprintf(out_msg, msg_sz, "%s (%d див.)",
+                         strcmp(rel, "WAR") == 0 ? "Приказ на атаку" : "Приказ на движение", ordered);
+            } else {
+                snprintf(out_msg, msg_sz, "%s %s (%d div)",
+                         strcmp(rel, "WAR") == 0 ? "Attacking" : "Moving to",
+                         provs[t_idx].name, ordered);
+            }
         }
         return 0;
     }
     if (cancelled > 0) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Movement halted (%d div)", cancelled);
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, et("Movement halted (%d div)", "Движение отменено (%d див.)"), cancelled);
+        }
         return 0;
     }
     if (out_msg && msg_sz > 0) {
-        snprintf(out_msg, msg_sz, "%s is not adjacent", provs[t_idx].name);
+        if (g_engine_ru) {
+            snprintf(out_msg, msg_sz, "Провинция не является соседней");
+        } else {
+            snprintf(out_msg, msg_sz, "%s is not adjacent", provs[t_idx].name);
+        }
     }
     return -1;
 }
@@ -239,7 +262,11 @@ static int spend_political_power(HoIDB *db, int nation_id, double cost, char *ou
     sqlite3_finalize(s_chk);
 
     if (pp < cost) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Need %.0f PP (have %.0f)", cost, pp);
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz,
+                     et("Need %.0f PP (have %.0f)", "Нужно %.0f ПВ (есть %.0f)"),
+                     cost, pp);
+        }
         return -1;
     }
 
@@ -273,7 +300,9 @@ int engine_set_diplomacy(HoIDB *db,
 
     DbNationEconomy target_econ = {0};
     if (db_get_nation_economy(db, target_id, &target_econ) == 0 && target_econ.provinces_controlled == 0) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s has capitulated", nations[ti].tag);
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, et("%s has capitulated", "Страна (%s) уже капитулировала"), nations[ti].tag);
+        }
         return -1;
     }
 
@@ -287,7 +316,7 @@ int engine_set_diplomacy(HoIDB *db,
 
     if (strcmp(action, "WAR") == 0) {
         if (strcmp(cur_rel, "WAR") == 0) {
-            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Already at war with %s", nations[ti].tag);
+            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("Already at war with %s", "Уже война с %s"), nations[ti].tag);
             return -1;
         }
         pp_cost = 20.0;
@@ -295,11 +324,11 @@ int engine_set_diplomacy(HoIDB *db,
         set_opinion = -100;
     } else if (strcmp(action, "ALLIANCE") == 0) {
         if (strcmp(cur_rel, "WAR") == 0) {
-            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "At war with %s", nations[ti].tag);
+            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("At war with %s", "Вы воюете с %s"), nations[ti].tag);
             return -1;
         }
         if (strcmp(cur_rel, "ALLIANCE") == 0) {
-            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Already allied with %s", nations[ti].tag);
+            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("Already allied with %s", "Уже союз с %s"), nations[ti].tag);
             return -1;
         }
         pp_cost = 30.0;
@@ -307,7 +336,7 @@ int engine_set_diplomacy(HoIDB *db,
         set_opinion = 75;
     } else if (strcmp(action, "PEACE") == 0) {
         if (strcmp(cur_rel, "WAR") != 0) {
-            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Not at war with %s", nations[ti].tag);
+            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("Not at war with %s", "Нет войны с %s"), nations[ti].tag);
             return -1;
         }
         pp_cost = 40.0;
@@ -412,7 +441,15 @@ int engine_set_diplomacy(HoIDB *db,
     }
 
     if (out_msg && msg_sz > 0) {
-        snprintf(out_msg, msg_sz, "%s -> %s: %s", nations[ai].tag, nations[ti].tag, action);
+        if (g_engine_ru) {
+            const char *act_ru = strcmp(action, "WAR") == 0 ? "объявлена война"
+                               : strcmp(action, "ALLIANCE") == 0 ? "заключён союз"
+                               : strcmp(action, "PEACE") == 0 ? "подписан мир"
+                               : "улучшены отношения";
+            snprintf(out_msg, msg_sz, "%s: %s", nations[ti].tag, act_ru);
+        } else {
+            snprintf(out_msg, msg_sz, "%s -> %s: %s", nations[ai].tag, nations[ti].tag, action);
+        }
     }
     return 0;
 }
@@ -429,7 +466,11 @@ int engine_adjust_production(HoIDB *db,
     if (db_get_nation_economy(db, nation_id, &econ) != 0) return -1;
 
     if (delta > 0 && econ.assigned_mil_factories >= econ.factories_mil) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "All %d MIL factories assigned", econ.factories_mil);
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz,
+                     et("All %d MIL factories assigned", "Все военные заводы заняты (%d)"),
+                     econ.factories_mil);
+        }
         return -1;
     }
 
@@ -454,7 +495,9 @@ int engine_adjust_production(HoIDB *db,
         return -1;
     }
     if (out_msg && msg_sz > 0) {
-        snprintf(out_msg, msg_sz, delta > 0 ? "Assigned +1 MIL factory" : "Removed 1 MIL factory");
+        snprintf(out_msg, msg_sz, "%s",
+                 delta > 0 ? et("Assigned +1 MIL factory", "Назначен +1 военный завод")
+                           : et("Removed 1 MIL factory", "Снят 1 военный завод"));
     }
     return 0;
 }
@@ -490,7 +533,9 @@ int engine_add_production_line(HoIDB *db,
         return -1;
     }
     if (out_msg && msg_sz > 0) {
-        snprintf(out_msg, msg_sz, assign ? "Added production line (+1 MIL)" : "Added production line (0 MIL free)");
+        snprintf(out_msg, msg_sz, "%s",
+                 assign ? et("Added production line (+1 MIL)", "Линия добавлена (+1 ВЗ)")
+                        : et("Added production line (0 MIL free)", "Линия добавлена (нет свободных ВЗ)"));
     }
     return 0;
 }
@@ -517,7 +562,7 @@ int engine_remove_production_line(HoIDB *db,
         db_rollback(db);
         return -1;
     }
-    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Removed production line");
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Removed production line", "Линия производства удалена"));
     return 0;
 }
 
@@ -545,7 +590,7 @@ int engine_recruit_division(HoIDB *db,
     int ni = find_nation_idx(nations, ncount, nation_id);
     if (ni < 0) return -1;
     if (nations[ni].manpower < 10000) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Need 10K manpower to deploy");
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Need 10K manpower to deploy", "Нужно 10K резерва для найма"));
         return -1;
     }
 
@@ -566,7 +611,7 @@ int engine_recruit_division(HoIDB *db,
         }
     }
     if (deploy_pid == 0) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "No controlled province for deployment");
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("No controlled province for deployment", "Нет контролируемой провинции"));
         return -1;
     }
 
@@ -609,8 +654,12 @@ int engine_recruit_division(HoIDB *db,
 
     int dp_idx = find_province_idx(provs, pcount, deploy_pid);
     if (out_msg && msg_sz > 0) {
-        snprintf(out_msg, msg_sz, "Deployed %s in %s",
-                 tpl->name, dp_idx >= 0 ? provs[dp_idx].name : "capital");
+        if (g_engine_ru) {
+            snprintf(out_msg, msg_sz, "Развёрнута новая дивизия");
+        } else {
+            snprintf(out_msg, msg_sz, "Deployed %s in %s",
+                     tpl->name, dp_idx >= 0 ? provs[dp_idx].name : "capital");
+        }
     }
     return 0;
 }
@@ -628,7 +677,7 @@ int engine_build_factory(HoIDB *db,
     if (db_load_provinces(db, provs, 128, &pcount) != 0) return -1;
     int pi = find_province_idx(provs, pcount, province_id);
     if (pi < 0 || provs[pi].controller_id != nation_id) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "Must control province to build");
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Must control province to build", "Нужно контролировать провинцию"));
         return -1;
     }
 
@@ -655,7 +704,11 @@ int engine_build_factory(HoIDB *db,
         return -1;
     }
     if (out_msg && msg_sz > 0) {
-        snprintf(out_msg, msg_sz, "Built +1 %s factory in %s", is_mil ? "MIL" : "CIV", provs[pi].name);
+        if (g_engine_ru) {
+            snprintf(out_msg, msg_sz, "Построен +1 %s завод", is_mil ? "военный" : "гражданский");
+        } else {
+            snprintf(out_msg, msg_sz, "Built +1 %s factory in %s", is_mil ? "MIL" : "CIV", provs[pi].name);
+        }
     }
     return 0;
 }

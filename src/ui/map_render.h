@@ -72,6 +72,11 @@ void map_render_world(const MapGeometry *geo,
                       const int *selected_unit_ids,
                       int selected_unit_count);
 
+void map_render_labels(const WorldSnapshot *world,
+                       const Camera2D *camera,
+                       const int *selected_unit_ids,
+                       int selected_unit_count);
+
 Color map_parse_hex_color(const char *hex);
 const DbNation *world_find_nation(const WorldSnapshot *world, int nation_id);
 const DbProvince *world_find_province(const WorldSnapshot *world, int province_id);

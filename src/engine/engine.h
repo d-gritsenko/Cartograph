@@ -5,6 +5,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+void engine_set_lang(int is_ru);
+
 int engine_issue_move_order(HoIDB *db,
                             int nation_id,
                             const int *unit_ids,

@@ -6,14 +6,25 @@
 
 #define LANG_CFG_PATH "saves/.lang"
 
-static UiLang g_lang = LANG_EN;
-static Font g_font = {0};
-static bool g_custom_font = false;
+#define FONT_CACHE_MAX 24
+
+typedef struct {
+    int pixel_size;
+    Font font;
+    bool loaded;
+} FontCacheSlot;
+
+static UiLang g_lang = LANG_RU;
+static float g_ui_scale = 1.0f;
+static char g_font_path[256] = {0};
+static int g_codepoints[512];
+static int g_cp_count = 0;
+static FontCacheSlot g_font_cache[FONT_CACHE_MAX];
 
 static void load_lang_pref(void) {
     FILE *fp = fopen(LANG_CFG_PATH, "rb");
     if (!fp) {
-        g_lang = LANG_RU; /* Default to Russian for new launches */
+        g_lang = LANG_RU;
         return;
     }
     char buf[16] = {0};
@@ -39,47 +50,55 @@ static void save_lang_pref(void) {
 
 void i18n_init(void) {
     load_lang_pref();
+    memset(g_font_cache, 0, sizeof(g_font_cache));
+    g_font_path[0] = '\0';
+    g_cp_count = 0;
 
     const char *candidates[] = {
-        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
         NULL
     };
 
-    /* ASCII + Cyrillic + common punctuation */
-    int codepoints[512];
-    int n = 0;
-    for (int cp = 0x0020; cp <= 0x007E; cp++) codepoints[n++] = cp;
-    for (int cp = 0x0400; cp <= 0x04FF; cp++) codepoints[n++] = cp;
-    const int extra[] = {0x00AB, 0x00BB, 0x2013, 0x2014, 0x2022, 0x2192, 0x2190, 0x00B0};
-    for (size_t i = 0; i < sizeof(extra) / sizeof(extra[0]); i++) {
-        codepoints[n++] = extra[i];
-    }
-
     for (int i = 0; candidates[i] != NULL; i++) {
         if (FileExists(candidates[i])) {
-            Font f = LoadFontEx(candidates[i], 28, codepoints, n);
-            if (f.texture.id > 0 && f.glyphCount > 0) {
-                SetTextureFilter(f.texture, TEXTURE_FILTER_BILINEAR);
-                g_font = f;
-                g_custom_font = true;
-                return;
-            }
+            snprintf(g_font_path, sizeof(g_font_path), "%s", candidates[i]);
+            break;
         }
     }
 
-    g_font = GetFontDefault();
-    g_custom_font = false;
+    for (int cp = 0x0020; cp <= 0x007E; cp++) g_codepoints[g_cp_count++] = cp;
+    for (int cp = 0x0400; cp <= 0x04FF; cp++) g_codepoints[g_cp_count++] = cp;
+    const int extra[] = {0x00AB, 0x00BB, 0x2013, 0x2014, 0x2022, 0x2192, 0x2190, 0x00B0};
+    for (size_t i = 0; i < sizeof(extra) / sizeof(extra[0]); i++) {
+        g_codepoints[g_cp_count++] = extra[i];
+    }
 }
 
 void i18n_shutdown(void) {
-    if (g_custom_font) {
-        UnloadFont(g_font);
-        g_custom_font = false;
+    for (int s = 0; s < FONT_CACHE_MAX; s++) {
+        if (g_font_cache[s].loaded) {
+            UnloadFont(g_font_cache[s].font);
+            g_font_cache[s].loaded = false;
+        }
     }
-    memset(&g_font, 0, sizeof(g_font));
+    memset(g_font_cache, 0, sizeof(g_font_cache));
+}
+
+void i18n_set_ui_scale(float scale) {
+    if (scale < 0.85f) scale = 0.85f;
+    if (scale > 1.75f) scale = 1.75f;
+    g_ui_scale = scale;
+}
+
+float ui_scale(void) {
+    return g_ui_scale;
+}
+
+int ui_s(int px) {
+    return (int)((float)px * g_ui_scale + (px >= 0 ? 0.5f : -0.5f));
 }
 
 UiLang i18n_get_lang(void) {
@@ -95,26 +114,92 @@ const char *i18n_t(const char *en, const char *ru) {
     return (g_lang == LANG_RU) ? ru : en;
 }
 
+static Font *get_cached_font(int pixel_sz) {
+    if (g_font_path[0] == '\0') {
+        return NULL;
+    }
+    if (pixel_sz < 10) pixel_sz = 10;
+    if (pixel_sz > 64) pixel_sz = 64;
+
+    int free_idx = -1;
+    int best_idx = -1;
+    int best_diff = 9999;
+
+    for (int s = 0; s < FONT_CACHE_MAX; s++) {
+        if (g_font_cache[s].loaded) {
+            if (g_font_cache[s].pixel_size == pixel_sz) {
+                return &g_font_cache[s].font;
+            }
+            int diff = g_font_cache[s].pixel_size - pixel_sz;
+            if (diff < 0) diff = -diff;
+            if (diff < best_diff) {
+                best_diff = diff;
+                best_idx = s;
+            }
+        } else if (free_idx < 0) {
+            free_idx = s;
+        }
+    }
+
+    if (free_idx >= 0) {
+        Font f = LoadFontEx(g_font_path, pixel_sz, g_codepoints, g_cp_count);
+        if (f.texture.id > 0 && f.glyphCount > 0) {
+            SetTextureFilter(f.texture, TEXTURE_FILTER_POINT);
+            g_font_cache[free_idx].pixel_size = pixel_sz;
+            g_font_cache[free_idx].font = f;
+            g_font_cache[free_idx].loaded = true;
+            return &g_font_cache[free_idx].font;
+        }
+    }
+
+    return best_idx >= 0 ? &g_font_cache[best_idx].font : NULL;
+}
+
 Font ui_font(void) {
-    return g_font.texture.id > 0 ? g_font : GetFontDefault();
+    Font *f = get_cached_font(ui_s(13));
+    return f ? *f : GetFontDefault();
+}
+
+void ui_draw_text_world(const char *text, int x, int y, int font_sz, Color col) {
+    if (!text || text[0] == '\0') return;
+    int px = font_sz < 11 ? 11 : font_sz;
+    Font *f = get_cached_font(px);
+    if (f) {
+        DrawTextEx(*f, text, (Vector2){(float)x, (float)y}, (float)px, 0.0f, col);
+    } else {
+        DrawText(text, x, y, px, col);
+    }
+}
+
+int ui_measure_text_world(const char *text, int font_sz) {
+    if (!text || text[0] == '\0') return 0;
+    int px = font_sz < 11 ? 11 : font_sz;
+    Font *f = get_cached_font(px);
+    if (f) {
+        return (int)(MeasureTextEx(*f, text, (float)px, 0.0f).x + 0.5f);
+    }
+    return MeasureText(text, px);
 }
 
 void ui_draw_text(const char *text, int x, int y, int font_sz, Color col) {
-    if (!text || text[0] == '\0') {
-        return;
+    if (!text || text[0] == '\0') return;
+    int px = ui_s(font_sz < 11 ? 11 : font_sz);
+    Font *f = get_cached_font(px);
+    if (f) {
+        DrawTextEx(*f, text, (Vector2){(float)x, (float)y}, (float)px, 0.0f, col);
+    } else {
+        DrawText(text, x, y, px, col);
     }
-    Font f = ui_font();
-    float spacing = g_custom_font ? 0.4f : 1.0f;
-    DrawTextEx(f, text, (Vector2){(float)x, (float)y}, (float)font_sz, spacing, col);
 }
 
 int ui_measure_text(const char *text, int font_sz) {
-    if (!text || text[0] == '\0') {
-        return 0;
+    if (!text || text[0] == '\0') return 0;
+    int px = ui_s(font_sz < 11 ? 11 : font_sz);
+    Font *f = get_cached_font(px);
+    if (f) {
+        return (int)(MeasureTextEx(*f, text, (float)px, 0.0f).x + 0.5f);
     }
-    Font f = ui_font();
-    float spacing = g_custom_font ? 0.4f : 1.0f;
-    return (int)(MeasureTextEx(f, text, (float)font_sz, spacing).x + 0.5f);
+    return MeasureText(text, px);
 }
 
 typedef struct {
@@ -141,6 +226,58 @@ static const RuEntry NATION_RU[] = {
     {"ENG", "Великобритания"},
     {"ITA", "Королевство Италия"},
     {"POL", "Польская Республика"},
+    {"SPA", "Испания"},
+    {"POR", "Португалия"},
+    {"IRE", "Ирландия"},
+    {"BEL", "Бельгия"},
+    {"HOL", "Нидерланды"},
+    {"SWI", "Швейцария"},
+    {"DEN", "Дания"},
+    {"NOR", "Норвегия"},
+    {"SWE", "Швеция"},
+    {"FIN", "Финляндия"},
+    {"BAL", "Прибалтика"},
+    {"HUN", "Венгрия"},
+    {"ROM", "Румыния"},
+    {"YUG", "Югославия"},
+    {"BUL", "Болгария"},
+    {"GRE", "Греция"},
+    {"TUR", "Турция"},
+};
+
+static const RuEntry NATION_FULLNAME_RU[] = {
+    {"German Reich", "Германский Рейх"},
+    {"Soviet Union", "Советский Союз"},
+    {"French Republic", "Французская Республика"},
+    {"United Kingdom", "Великобритания"},
+    {"Kingdom of Italy", "Королевство Италия"},
+    {"Second Polish Rep.", "Польская Республика"},
+    {"Spanish State", "Испания"},
+    {"Portugal", "Португалия"},
+    {"Ireland", "Ирландия"},
+    {"Belgium", "Бельгия"},
+    {"Netherlands", "Нидерланды"},
+    {"Switzerland", "Швейцария"},
+    {"Denmark", "Дания"},
+    {"Norway", "Норвегия"},
+    {"Sweden", "Швеция"},
+    {"Finland", "Финляндия"},
+    {"Baltic States", "Прибалтика"},
+    {"Kingdom of Hungary", "Венгрия"},
+    {"Kingdom of Romania", "Румыния"},
+    {"Yugoslavia", "Югославия"},
+    {"Bulgaria", "Болгария"},
+    {"Greece", "Греция"},
+    {"Turkey", "Турция"},
+};
+
+static const RuEntry NATION_SHORT_RU[] = {
+    {"GER", "Германия"},
+    {"SOV", "СССР"},
+    {"FRA", "Франция"},
+    {"ENG", "Британия"},
+    {"ITA", "Италия"},
+    {"POL", "Польша"},
     {"SPA", "Испания"},
     {"POR", "Португалия"},
     {"IRE", "Ирландия"},
@@ -249,30 +386,18 @@ static const RuEntry EVENT_TYPE_RU[] = {
     {"CAPITULATION", "КАПИТУЛЯЦИЯ"},
 };
 
-static const RuEntry NATION_SHORT_RU[] = {
-    {"GER", "Германия"},
-    {"SOV", "СССР"},
-    {"FRA", "Франция"},
-    {"ENG", "Британия"},
-    {"ITA", "Италия"},
-    {"POL", "Польша"},
-    {"SPA", "Испания"},
-    {"POR", "Португалия"},
-    {"IRE", "Ирландия"},
-    {"BEL", "Бельгия"},
-    {"HOL", "Нидерланды"},
-    {"SWI", "Швейцария"},
-    {"DEN", "Дания"},
-    {"NOR", "Норвегия"},
-    {"SWE", "Швеция"},
-    {"FIN", "Финляндия"},
-    {"BAL", "Прибалтика"},
-    {"HUN", "Венгрия"},
-    {"ROM", "Румыния"},
-    {"YUG", "Югославия"},
-    {"BUL", "Болгария"},
-    {"GRE", "Греция"},
-    {"TUR", "Турция"},
+static const RuEntry REGION_RU[] = {
+    {"WEST_EUROPE", "Западная Европа"},
+    {"SCANDINAVIA", "Скандинавия"},
+    {"BALKANS", "Балканы"},
+    {"EAST_EUROPE", "Восточная Европа"},
+};
+
+static const RuEntry REGION_EN[] = {
+    {"WEST_EUROPE", "Western Europe"},
+    {"SCANDINAVIA", "Scandinavia"},
+    {"BALKANS", "Balkans"},
+    {"EAST_EUROPE", "Eastern Europe"},
 };
 
 const char *i18n_nation_name(const char *tag, const char *fallback) {
@@ -281,15 +406,6 @@ const char *i18n_nation_name(const char *tag, const char *fallback) {
 
 const char *i18n_nation_short(const char *tag) {
     return lookup_ru(NATION_SHORT_RU, sizeof(NATION_SHORT_RU) / sizeof(NATION_SHORT_RU[0]), tag, tag);
-}
-
-const char *i18n_unit_code(const char *tpl_name) {
-    if (!tpl_name) return i18n_t("INF", "ПЕХ");
-    if (strstr(tpl_name, "Panzer"))    return i18n_t("ARM", "ТНК");
-    if (strstr(tpl_name, "Motorized")) return i18n_t("MOT", "МОТ");
-    if (strstr(tpl_name, "Mountain"))  return i18n_t("MTN", "ГОР");
-    if (strstr(tpl_name, "Garrison"))  return i18n_t("GAR", "ГАР");
-    return i18n_t("INF", "ПЕХ");
 }
 
 const char *i18n_province_name(const char *name) {
@@ -312,20 +428,6 @@ const char *i18n_template_name(const char *name) {
     return lookup_ru(TEMPLATE_RU, sizeof(TEMPLATE_RU) / sizeof(TEMPLATE_RU[0]), name, name);
 }
 
-static const RuEntry REGION_RU[] = {
-    {"WEST_EUROPE", "Западная Европа"},
-    {"SCANDINAVIA", "Скандинавия"},
-    {"BALKANS", "Балканы"},
-    {"EAST_EUROPE", "Восточная Европа"},
-};
-
-static const RuEntry REGION_EN[] = {
-    {"WEST_EUROPE", "Western Europe"},
-    {"SCANDINAVIA", "Scandinavia"},
-    {"BALKANS", "Balkans"},
-    {"EAST_EUROPE", "Eastern Europe"},
-};
-
 const char *i18n_event_type(const char *type) {
     return lookup_ru(EVENT_TYPE_RU, sizeof(EVENT_TYPE_RU) / sizeof(EVENT_TYPE_RU[0]), type, type);
 }
@@ -340,4 +442,116 @@ const char *i18n_region_name(const char *code) {
         }
     }
     return code;
+}
+
+const char *i18n_unit_code(const char *tpl_name) {
+    if (!tpl_name) return i18n_t("INF", "ПЕХ");
+    if (strstr(tpl_name, "Panzer"))    return i18n_t("ARM", "ТНК");
+    if (strstr(tpl_name, "Motorized")) return i18n_t("MOT", "МОТ");
+    if (strstr(tpl_name, "Mountain"))  return i18n_t("MTN", "ГОР");
+    if (strstr(tpl_name, "Garrison"))  return i18n_t("GAR", "ГАР");
+    return i18n_t("INF", "ПЕХ");
+}
+
+static const char *lookup_nation_fullname_ru(const char *eng_name) {
+    return lookup_ru(NATION_FULLNAME_RU, sizeof(NATION_FULLNAME_RU) / sizeof(NATION_FULLNAME_RU[0]),
+                     eng_name, eng_name);
+}
+
+void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
+    if (!out || out_sz <= 0) return;
+    if (!raw) {
+        out[0] = '\0';
+        return;
+    }
+    if (g_lang != LANG_RU) {
+        snprintf(out, (size_t)out_sz, "%s", raw);
+        return;
+    }
+
+    if (strstr(raw, "Germany invades Poland") != NULL) {
+        snprintf(out, (size_t)out_sz,
+                 "01.09.39: Германия вторглась в Польшу. Британия и Франция объявили войну Германии.");
+        return;
+    }
+
+    /* "<TAG1> captured <PROV> from <TAG2>" */
+    const char *cap = strstr(raw, " captured ");
+    const char *frm = cap ? strstr(cap + 10, " from ") : NULL;
+    if (cap && frm) {
+        char t1[16] = {0}, prov[80] = {0}, t2[16] = {0};
+        size_t l1 = (size_t)(cap - raw);
+        size_t lp = (size_t)(frm - (cap + 10));
+        if (l1 < sizeof(t1) && lp < sizeof(prov)) {
+            memcpy(t1, raw, l1);
+            memcpy(prov, cap + 10, lp);
+            snprintf(t2, sizeof(t2), "%s", frm + 6);
+            snprintf(out, (size_t)out_sz, "%s захватила %s у %s",
+                     i18n_nation_short(t1), i18n_province_name(prov), i18n_nation_short(t2));
+            return;
+        }
+    }
+
+    /* "<Name> (<TAG>) has capitulated!" */
+    const char *hc = strstr(raw, " has capitulated!");
+    if (hc) {
+        const char *lp = strrchr(raw, '(');
+        const char *rp = strrchr(raw, ')');
+        if (lp && rp && rp > lp && (size_t)(rp - lp - 1) < 12) {
+            char tag[16] = {0};
+            memcpy(tag, lp + 1, (size_t)(rp - lp - 1));
+            snprintf(out, (size_t)out_sz, "%s капитулировала!", i18n_nation_name(tag, tag));
+            return;
+        }
+    }
+
+    /* "<N1> declared war on <N2>!" */
+    const char *dw = strstr(raw, " declared war on ");
+    if (dw) {
+        char n1[80] = {0}, n2[80] = {0};
+        size_t l1 = (size_t)(dw - raw);
+        if (l1 < sizeof(n1)) {
+            memcpy(n1, raw, l1);
+            snprintf(n2, sizeof(n2), "%s", dw + 17);
+            size_t l2 = strlen(n2);
+            if (l2 > 0 && n2[l2 - 1] == '!') n2[l2 - 1] = '\0';
+            snprintf(out, (size_t)out_sz, "%s объявила войну: %s!",
+                     lookup_nation_fullname_ru(n1), lookup_nation_fullname_ru(n2));
+            return;
+        }
+    }
+
+    /* "<N1> formed an alliance with <N2>." */
+    const char *fa = strstr(raw, " formed an alliance with ");
+    if (fa) {
+        char n1[80] = {0}, n2[80] = {0};
+        size_t l1 = (size_t)(fa - raw);
+        if (l1 < sizeof(n1)) {
+            memcpy(n1, raw, l1);
+            snprintf(n2, sizeof(n2), "%s", fa + 25);
+            size_t l2 = strlen(n2);
+            if (l2 > 0 && n2[l2 - 1] == '.') n2[l2 - 1] = '\0';
+            snprintf(out, (size_t)out_sz, "%s заключила союз: %s.",
+                     lookup_nation_fullname_ru(n1), lookup_nation_fullname_ru(n2));
+            return;
+        }
+    }
+
+    /* "<N1> signed peace with <N2>." */
+    const char *sp = strstr(raw, " signed peace with ");
+    if (sp) {
+        char n1[80] = {0}, n2[80] = {0};
+        size_t l1 = (size_t)(sp - raw);
+        if (l1 < sizeof(n1)) {
+            memcpy(n1, raw, l1);
+            snprintf(n2, sizeof(n2), "%s", sp + 19);
+            size_t l2 = strlen(n2);
+            if (l2 > 0 && n2[l2 - 1] == '.') n2[l2 - 1] = '\0';
+            snprintf(out, (size_t)out_sz, "%s подписала мир: %s.",
+                     lookup_nation_fullname_ru(n1), lookup_nation_fullname_ru(n2));
+            return;
+        }
+    }
+
+    snprintf(out, (size_t)out_sz, "%s", raw);
 }
