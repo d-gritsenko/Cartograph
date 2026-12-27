@@ -744,6 +744,33 @@ int engine_recruit_division(HoIDB *db,
                             int province_id,
                             char *out_msg,
                             size_t msg_sz) {
+    return engine_queue_training(db, nation_id, template_id, province_id, out_msg, msg_sz);
+}
+
+static int resolve_deploy_province(const DbNation *n, const DbProvince *provs, int pcount,
+                                   int preferred_pid, int fallback_pid) {
+    if (preferred_pid > 0) {
+        int i = find_province_idx(provs, pcount, preferred_pid);
+        if (i >= 0 && provs[i].controller_id == n->id) return provs[i].id;
+    }
+    if (fallback_pid > 0) {
+        int i = find_province_idx(provs, pcount, fallback_pid);
+        if (i >= 0 && provs[i].controller_id == n->id) return provs[i].id;
+    }
+    int cap_i = find_province_idx(provs, pcount, n->capital_province_id);
+    if (cap_i >= 0 && provs[cap_i].controller_id == n->id) return provs[cap_i].id;
+    for (int i = 0; i < pcount; i++) {
+        if (provs[i].controller_id == n->id) return provs[i].id;
+    }
+    return 0;
+}
+
+int engine_queue_training(HoIDB *db,
+                          int nation_id,
+                          int template_id,
+                          int deploy_province_id,
+                          char *out_msg,
+                          size_t msg_sz) {
     if (!db || nation_id <= 0 || template_id <= 0) return -1;
 
     DbNation nations[32];
@@ -752,17 +779,22 @@ int engine_recruit_division(HoIDB *db,
     int pcount = 0;
     DbUnitTemplate tpls[16];
     int tcount = 0;
+    DbEquipmentStock stock = {0};
 
     if (db_load_nations(db, nations, 32, &ncount) != 0 ||
         db_load_provinces(db, provs, 128, &pcount) != 0 ||
-        db_load_unit_templates(db, tpls, 16, &tcount) != 0) {
+        db_load_unit_templates(db, tpls, 16, &tcount) != 0 ||
+        db_get_equipment_stock(db, nation_id, &stock) != 0) {
         return -1;
     }
 
     int ni = find_nation_idx(nations, ncount, nation_id);
     if (ni < 0) return -1;
     if (nations[ni].manpower < 10000) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Need 10K manpower to deploy", "Нужно 10K резерва для найма"));
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Need 10K manpower to train division", "Нужно 10K резерва для обучения"));
+        }
         return -1;
     }
 
@@ -772,66 +804,282 @@ int engine_recruit_division(HoIDB *db,
     }
     if (!tpl) return -1;
 
-    int deploy_pid = 0;
-    int sel_idx = find_province_idx(provs, pcount, province_id);
-    if (sel_idx >= 0 && provs[sel_idx].controller_id == nation_id) {
-        deploy_pid = provs[sel_idx].id;
-    } else {
-        int cap_idx = find_province_idx(provs, pcount, nations[ni].capital_province_id);
-        if (cap_idx >= 0 && provs[cap_idx].controller_id == nation_id) {
-            deploy_pid = provs[cap_idx].id;
-        }
-    }
+    int deploy_pid = resolve_deploy_province(&nations[ni], provs, pcount, deploy_province_id, 0);
     if (deploy_pid == 0) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("No controlled province for deployment", "Нет контролируемой провинции"));
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("No controlled province for deployment", "Нет контролируемой провинции"));
+        }
         return -1;
     }
+
+    /* Pull as much equipment as available; missing gear waits in queue */
+    int avail_inf = (int)stock.inf_kit;
+    int avail_trk = (int)stock.trucks;
+    int avail_tnk = (int)stock.tanks;
+    if (avail_inf < 0) avail_inf = 0;
+    if (avail_trk < 0) avail_trk = 0;
+    if (avail_tnk < 0) avail_tnk = 0;
+
+    int take_inf = avail_inf < tpl->req_inf_kit ? avail_inf : tpl->req_inf_kit;
+    int take_trk = avail_trk < tpl->req_truck ? avail_trk : tpl->req_truck;
+    int take_tnk = avail_tnk < tpl->req_tank ? avail_tnk : tpl->req_tank;
+
+    bool fully_equipped = (take_inf >= tpl->req_inf_kit &&
+                           take_trk >= tpl->req_truck &&
+                           take_tnk >= tpl->req_tank);
+
+    int day = 1;
+    db_get_game_day(db, &day);
 
     if (db_begin(db) != 0) return -1;
-    if (spend_political_power(db, nation_id, 25.0, out_msg, msg_sz) != 0) {
-        db_rollback(db);
-        return -1;
-    }
-
     sqlite3 *conn = db_raw_handle(db);
-    sqlite3_stmt *s_ins = NULL;
-    sqlite3_stmt *s_mp = NULL;
+
+    sqlite3_stmt *s_ins = NULL, *s_mp = NULL, *s_eq = NULL;
     if (sqlite3_prepare_v2(conn,
-            "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) "
-            "VALUES (?1, ?2, ?3, NULL, 0.0, ?4, 100.0, 0);",
+            "INSERT INTO training_queue "
+            "(nation_id, template_id, deploy_province_id, alloc_inf_kit, alloc_truck, alloc_tank, "
+            " req_inf_kit, req_truck, req_tank, training_progress, created_day) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0.0, ?10);",
             -1, &s_ins, NULL) != SQLITE_OK ||
         sqlite3_prepare_v2(conn,
             "UPDATE nations SET manpower = manpower - 10000 WHERE id = ?1;",
-            -1, &s_mp, NULL) != SQLITE_OK) {
+            -1, &s_mp, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(conn,
+            "UPDATE equipment_stockpile "
+            "SET inf_kit = MAX(0.0, inf_kit - ?1), "
+            "    trucks  = MAX(0.0, trucks  - ?2), "
+            "    tanks   = MAX(0.0, tanks   - ?3) "
+            "WHERE nation_id = ?4;",
+            -1, &s_eq, NULL) != SQLITE_OK) {
         sqlite3_finalize(s_ins);
         sqlite3_finalize(s_mp);
+        sqlite3_finalize(s_eq);
         db_rollback(db);
         return -1;
     }
+
     sqlite3_bind_int(s_ins, 1, nation_id);
     sqlite3_bind_int(s_ins, 2, template_id);
     sqlite3_bind_int(s_ins, 3, deploy_pid);
-    sqlite3_bind_double(s_ins, 4, tpl->max_org);
+    sqlite3_bind_int(s_ins, 4, take_inf);
+    sqlite3_bind_int(s_ins, 5, take_trk);
+    sqlite3_bind_int(s_ins, 6, take_tnk);
+    sqlite3_bind_int(s_ins, 7, tpl->req_inf_kit);
+    sqlite3_bind_int(s_ins, 8, tpl->req_truck);
+    sqlite3_bind_int(s_ins, 9, tpl->req_tank);
+    sqlite3_bind_int(s_ins, 10, day);
 
     sqlite3_bind_int(s_mp, 1, nation_id);
 
-    int ok = (sqlite3_step(s_ins) == SQLITE_DONE && sqlite3_step(s_mp) == SQLITE_DONE) ? 0 : -1;
+    sqlite3_bind_double(s_eq, 1, (double)take_inf);
+    sqlite3_bind_double(s_eq, 2, (double)take_trk);
+    sqlite3_bind_double(s_eq, 3, (double)take_tnk);
+    sqlite3_bind_int(s_eq, 4, nation_id);
+
+    int ok = (sqlite3_step(s_ins) == SQLITE_DONE &&
+              sqlite3_step(s_mp) == SQLITE_DONE &&
+              sqlite3_step(s_eq) == SQLITE_DONE) ? 0 : -1;
     sqlite3_finalize(s_ins);
     sqlite3_finalize(s_mp);
+    sqlite3_finalize(s_eq);
+
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, "%s",
+                 fully_equipped
+                     ? et("Training started (deploy at >= 20%)", "Обучение начато (выпуск с 20%)")
+                     : et("Queued: waiting for equipment", "В очереди: ожидание снаряжения"));
+    }
+    return 0;
+}
+
+int engine_deploy_training(HoIDB *db,
+                           int nation_id,
+                           int queue_id,
+                           int preferred_province_id,
+                           int *out_province_id,
+                           int *out_unit_id,
+                           char *out_msg,
+                           size_t msg_sz) {
+    if (!db || nation_id <= 0 || queue_id <= 0) return -1;
+    if (out_province_id) *out_province_id = 0;
+    if (out_unit_id) *out_unit_id = 0;
+
+    DbTrainingItem q[64];
+    int qcount = 0;
+    if (db_load_training_queue(db, nation_id, q, 64, &qcount) != 0) return -1;
+
+    int qi = -1;
+    for (int i = 0; i < qcount; i++) {
+        if (q[i].id == queue_id) { qi = i; break; }
+    }
+    if (qi < 0) return -1;
+    const DbTrainingItem *it = &q[qi];
+
+    bool fully_equipped = (it->alloc_inf_kit >= it->req_inf_kit &&
+                           it->alloc_truck >= it->req_truck &&
+                           it->alloc_tank >= it->req_tank);
+    if (!fully_equipped) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Cannot deploy: waiting for equipment", "Нельзя развернуть: не хватает снаряжения"));
+        }
+        return -1;
+    }
+    if (it->training_progress < 20.0) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz,
+                     et("Need 20%% basic training (now %.0f%%)", "Нужно 20%% КМБ (сейчас %.0f%%)"),
+                     it->training_progress);
+        }
+        return -1;
+    }
+
+    DbNation nations[32];
+    int ncount = 0;
+    DbProvince provs[128];
+    int pcount = 0;
+    DbUnitTemplate tpls[16];
+    int tcount = 0;
+    if (db_load_nations(db, nations, 32, &ncount) != 0 ||
+        db_load_provinces(db, provs, 128, &pcount) != 0 ||
+        db_load_unit_templates(db, tpls, 16, &tcount) != 0) {
+        return -1;
+    }
+
+    int ni = find_nation_idx(nations, ncount, nation_id);
+    if (ni < 0) return -1;
+
+    const DbUnitTemplate *tpl = NULL;
+    for (int i = 0; i < tcount; i++) {
+        if (tpls[i].id == it->template_id) { tpl = &tpls[i]; break; }
+    }
+    if (!tpl) return -1;
+
+    int deploy_pid = resolve_deploy_province(&nations[ni], provs, pcount,
+                                             preferred_province_id, it->deploy_province_id);
+    if (deploy_pid == 0) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("No controlled province for deployment", "Нет контролируемой провинции"));
+        }
+        return -1;
+    }
+
+    double tr = it->training_progress / 100.0;
+    if (tr > 1.0) tr = 1.0;
+    double start_org = tpl->max_org * (0.35 + 0.65 * tr);
+    double start_hp  = tpl->max_hp  * (0.60 + 0.40 * tr);
+
+    if (db_begin(db) != 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+
+    sqlite3_stmt *s_ins = NULL, *s_del = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) "
+            "VALUES (?1, ?2, ?3, NULL, 0.0, ?4, ?5, 0);",
+            -1, &s_ins, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(conn,
+            "DELETE FROM training_queue WHERE id = ?1 AND nation_id = ?2;",
+            -1, &s_del, NULL) != SQLITE_OK) {
+        sqlite3_finalize(s_ins);
+        sqlite3_finalize(s_del);
+        db_rollback(db);
+        return -1;
+    }
+
+    sqlite3_bind_int(s_ins, 1, nation_id);
+    sqlite3_bind_int(s_ins, 2, it->template_id);
+    sqlite3_bind_int(s_ins, 3, deploy_pid);
+    sqlite3_bind_double(s_ins, 4, start_org);
+    sqlite3_bind_double(s_ins, 5, start_hp);
+
+    sqlite3_bind_int(s_del, 1, queue_id);
+    sqlite3_bind_int(s_del, 2, nation_id);
+
+    int ok = (sqlite3_step(s_ins) == SQLITE_DONE) ? 0 : -1;
+    int new_uid = (int)sqlite3_last_insert_rowid(conn);
+    if (ok == 0 && sqlite3_step(s_del) != SQLITE_DONE) ok = -1;
+    sqlite3_finalize(s_ins);
+    sqlite3_finalize(s_del);
 
     if (ok != 0 || db_update_supply(db, NULL) != 0 || db_commit(db) != 0) {
         db_rollback(db);
         return -1;
     }
 
+    if (out_province_id) *out_province_id = deploy_pid;
+    if (out_unit_id) *out_unit_id = new_uid;
+
     int dp_idx = find_province_idx(provs, pcount, deploy_pid);
     if (out_msg && msg_sz > 0) {
-        if (g_engine_ru) {
-            snprintf(out_msg, msg_sz, "Развёрнута новая дивизия");
-        } else {
-            snprintf(out_msg, msg_sz, "Deployed %s in %s",
-                     tpl->name, dp_idx >= 0 ? provs[dp_idx].name : "capital");
-        }
+        snprintf(out_msg, msg_sz,
+                 et("Deployed division #%d to %s", "Дивизия #%d развёрнута в %s"),
+                 new_uid, dp_idx >= 0 ? provs[dp_idx].name : "capital");
+    }
+    return 0;
+}
+
+int engine_cancel_training(HoIDB *db,
+                           int nation_id,
+                           int queue_id,
+                           char *out_msg,
+                           size_t msg_sz) {
+    if (!db || nation_id <= 0 || queue_id <= 0) return -1;
+
+    DbTrainingItem q[64];
+    int qcount = 0;
+    if (db_load_training_queue(db, nation_id, q, 64, &qcount) != 0) return -1;
+    int qi = -1;
+    for (int i = 0; i < qcount; i++) {
+        if (q[i].id == queue_id) { qi = i; break; }
+    }
+    if (qi < 0) return -1;
+    const DbTrainingItem *it = &q[qi];
+
+    if (db_begin(db) != 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+
+    sqlite3_stmt *s_del = NULL, *s_mp = NULL, *s_eq = NULL;
+    if (sqlite3_prepare_v2(conn, "DELETE FROM training_queue WHERE id = ?1 AND nation_id = ?2;", -1, &s_del, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(conn, "UPDATE nations SET manpower = manpower + 10000 WHERE id = ?1;", -1, &s_mp, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(conn,
+            "UPDATE equipment_stockpile SET inf_kit = inf_kit + ?1, trucks = trucks + ?2, tanks = tanks + ?3 WHERE nation_id = ?4;",
+            -1, &s_eq, NULL) != SQLITE_OK) {
+        sqlite3_finalize(s_del);
+        sqlite3_finalize(s_mp);
+        sqlite3_finalize(s_eq);
+        db_rollback(db);
+        return -1;
+    }
+
+    sqlite3_bind_int(s_del, 1, queue_id);
+    sqlite3_bind_int(s_del, 2, nation_id);
+    sqlite3_bind_int(s_mp, 1, nation_id);
+    sqlite3_bind_double(s_eq, 1, (double)it->alloc_inf_kit);
+    sqlite3_bind_double(s_eq, 2, (double)it->alloc_truck);
+    sqlite3_bind_double(s_eq, 3, (double)it->alloc_tank);
+    sqlite3_bind_int(s_eq, 4, nation_id);
+
+    int ok = (sqlite3_step(s_del) == SQLITE_DONE &&
+              sqlite3_step(s_mp) == SQLITE_DONE &&
+              sqlite3_step(s_eq) == SQLITE_DONE) ? 0 : -1;
+    sqlite3_finalize(s_del);
+    sqlite3_finalize(s_mp);
+    sqlite3_finalize(s_eq);
+
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, "%s",
+                 et("Training canceled (manpower & gear refunded)", "Обучение отменено (ресурсы возвращены)"));
     }
     return 0;
 }
@@ -945,6 +1193,85 @@ static int step_economy_and_production(HoIDB *db,
         sqlite3_free(err);
         return -1;
     }
+
+    /* Stage 3: Fill waiting training queue items from stockpile and advance training */
+    sqlite3_stmt *s_q = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT id, nation_id, alloc_inf_kit, alloc_truck, alloc_tank, "
+            "       req_inf_kit, req_truck, req_tank, training_progress "
+            "FROM training_queue ORDER BY nation_id, id;",
+            -1, &s_q, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    while (sqlite3_step(s_q) == SQLITE_ROW) {
+        int qid = sqlite3_column_int(s_q, 0);
+        int nid = sqlite3_column_int(s_q, 1);
+        int a_inf = sqlite3_column_int(s_q, 2);
+        int a_trk = sqlite3_column_int(s_q, 3);
+        int a_tnk = sqlite3_column_int(s_q, 4);
+        int r_inf = sqlite3_column_int(s_q, 5);
+        int r_trk = sqlite3_column_int(s_q, 6);
+        int r_tnk = sqlite3_column_int(s_q, 7);
+        double prog = sqlite3_column_double(s_q, 8);
+
+        int need_inf = r_inf - a_inf; if (need_inf < 0) need_inf = 0;
+        int need_trk = r_trk - a_trk; if (need_trk < 0) need_trk = 0;
+        int need_tnk = r_tnk - a_tnk; if (need_tnk < 0) need_tnk = 0;
+
+        if (need_inf > 0 || need_trk > 0 || need_tnk > 0) {
+            DbEquipmentStock st = {0};
+            db_get_equipment_stock(db, nid, &st);
+            int give_inf = ((int)st.inf_kit < need_inf) ? (int)st.inf_kit : need_inf;
+            int give_trk = ((int)st.trucks  < need_trk) ? (int)st.trucks  : need_trk;
+            int give_tnk = ((int)st.tanks   < need_tnk) ? (int)st.tanks   : need_tnk;
+            if (give_inf < 0) give_inf = 0;
+            if (give_trk < 0) give_trk = 0;
+            if (give_tnk < 0) give_tnk = 0;
+
+            if (give_inf > 0 || give_trk > 0 || give_tnk > 0) {
+                sqlite3_stmt *s_eq = NULL;
+                if (sqlite3_prepare_v2(conn,
+                        "UPDATE equipment_stockpile "
+                        "SET inf_kit = MAX(0.0, inf_kit - ?1), "
+                        "    trucks  = MAX(0.0, trucks  - ?2), "
+                        "    tanks   = MAX(0.0, tanks   - ?3) "
+                        "WHERE nation_id = ?4;",
+                        -1, &s_eq, NULL) == SQLITE_OK) {
+                    sqlite3_bind_double(s_eq, 1, (double)give_inf);
+                    sqlite3_bind_double(s_eq, 2, (double)give_trk);
+                    sqlite3_bind_double(s_eq, 3, (double)give_tnk);
+                    sqlite3_bind_int(s_eq, 4, nid);
+                    sqlite3_step(s_eq);
+                    sqlite3_finalize(s_eq);
+                }
+                a_inf += give_inf;
+                a_trk += give_trk;
+                a_tnk += give_tnk;
+            }
+        }
+
+        bool full = (a_inf >= r_inf && a_trk >= r_trk && a_tnk >= r_tnk);
+        if (full && prog < 100.0) {
+            prog += 5.0; /* 4 days to 20% basic training, 20 days to 100% */
+            if (prog > 100.0) prog = 100.0;
+        }
+
+        sqlite3_stmt *s_upq = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "UPDATE training_queue "
+                "SET alloc_inf_kit=?1, alloc_truck=?2, alloc_tank=?3, training_progress=?4 "
+                "WHERE id=?5;",
+                -1, &s_upq, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_upq, 1, a_inf);
+            sqlite3_bind_int(s_upq, 2, a_trk);
+            sqlite3_bind_int(s_upq, 3, a_tnk);
+            sqlite3_bind_double(s_upq, 4, prog);
+            sqlite3_bind_int(s_upq, 5, qid);
+            sqlite3_step(s_upq);
+            sqlite3_finalize(s_upq);
+        }
+    }
+    sqlite3_finalize(s_q);
     return 0;
 }
 

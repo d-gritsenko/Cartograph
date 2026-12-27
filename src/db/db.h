@@ -87,6 +87,22 @@ typedef struct {
 
 typedef struct {
     int id;
+    int nation_id;
+    int template_id;
+    char template_name[48];
+    int deploy_province_id;
+    int alloc_inf_kit;
+    int alloc_truck;
+    int alloc_tank;
+    int req_inf_kit;
+    int req_truck;
+    int req_tank;
+    double training_progress;
+    int created_day;
+} DbTrainingItem;
+
+typedef struct {
+    int id;
     char name[64];
     int owner_id;
     int controller_id;
@@ -262,6 +278,7 @@ int db_load_war_summary(HoIDB *db,
 double db_equip_output_per_factory(const char *equip_type);
 int db_get_equipment_stock(HoIDB *db, int nation_id, DbEquipmentStock *out_stock);
 int db_load_equip_production(HoIDB *db, int nation_id, DbEquipProduction *out_arr, int max_count, int *out_count);
+int db_load_training_queue(HoIDB *db, int nation_id, DbTrainingItem *out_arr, int max_count, int *out_count);
 int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl);
 
 #endif

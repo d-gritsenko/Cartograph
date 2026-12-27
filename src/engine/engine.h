@@ -64,6 +64,28 @@ int engine_recruit_division(HoIDB *db,
                             char *out_msg,
                             size_t msg_sz);
 
+int engine_queue_training(HoIDB *db,
+                          int nation_id,
+                          int template_id,
+                          int deploy_province_id,
+                          char *out_msg,
+                          size_t msg_sz);
+
+int engine_deploy_training(HoIDB *db,
+                           int nation_id,
+                           int queue_id,
+                           int preferred_province_id,
+                           int *out_province_id,
+                           int *out_unit_id,
+                           char *out_msg,
+                           size_t msg_sz);
+
+int engine_cancel_training(HoIDB *db,
+                           int nation_id,
+                           int queue_id,
+                           char *out_msg,
+                           size_t msg_sz);
+
 int engine_build_factory(HoIDB *db,
                          int nation_id,
                          int province_id,

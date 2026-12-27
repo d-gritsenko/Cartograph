@@ -71,6 +71,8 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         db_get_equipment_stock(db, world->player_nation.id, &world->player_equip) != 0 ||
         db_load_equip_production(db, world->player_nation.id,
                                  world->equip_prod, 8, &world->equip_prod_count) != 0 ||
+        db_load_training_queue(db, world->player_nation.id,
+                               world->training_queue, 64, &world->training_count) != 0 ||
         db_get_supplied_provinces(db, world->player_nation.id,
                                   world->supplied_ids, MAP_MAX_PROVINCES,
                                   &world->supplied_count) != 0) {
@@ -256,6 +258,18 @@ int app_run(const char *db_path) {
     bool playing = false;
     bool should_quit = false;
 
+    int mon = GetCurrentMonitor();
+    int mon_w = GetMonitorWidth(mon);
+    int mon_h = GetMonitorHeight(mon);
+    int restore_w = WINDOW_INIT_W;
+    int restore_h = WINDOW_INIT_H;
+    if (mon_w > 0 && restore_w > mon_w - 80) restore_w = mon_w - 80;
+    if (mon_h > 0 && restore_h > mon_h - 80) restore_h = mon_h - 80;
+    if (restore_w < 1024) restore_w = 1024;
+    if (restore_h < 640) restore_h = 640;
+    bool restore_maximized = false;
+    float f11_cooldown = 0.0f;
+
     /* If an explicit DB path was passed on CLI, open that campaign directly */
     if (db_path && db_path[0] != '\0') {
         if (open_campaign(&db, db_path, 0, &world, &geo, &hud, &camera, &selected_province_id) != 0) {
@@ -266,6 +280,9 @@ int app_run(const char *db_path) {
     }
 
     while (!WindowShouldClose() && !should_quit) {
+        if (f11_cooldown > 0.0f) {
+            f11_cooldown -= GetFrameTime();
+        }
         /* Recompute adaptive UI scale cleanly on window resize / fullscreen toggle */
         int cur_w = GetScreenWidth();
         int cur_h = GetScreenHeight();
@@ -273,8 +290,38 @@ int app_run(const char *db_path) {
         float sy = (float)cur_h / 900.0f;
         i18n_set_ui_scale(sx < sy ? sx : sy);
 
-        if (IsKeyPressed(KEY_F11)) {
-            ToggleBorderlessWindowed();
+        if (IsKeyPressed(KEY_F11) && f11_cooldown <= 0.0f) {
+            f11_cooldown = 0.25f;
+            if (!IsWindowFullscreen()) {
+                restore_maximized = IsWindowState(FLAG_WINDOW_MAXIMIZED);
+                if (!restore_maximized && cur_w >= 1024 && cur_h >= 640) {
+                    restore_w = cur_w;
+                    restore_h = cur_h;
+                }
+                int cm = GetCurrentMonitor();
+                int cw = GetMonitorWidth(cm);
+                int ch = GetMonitorHeight(cm);
+                if (restore_maximized) {
+                    RestoreWindow();
+                }
+                if (cw > 0 && ch > 0) {
+                    SetWindowSize(cw, ch);
+                }
+                ToggleFullscreen();
+            } else {
+                ToggleFullscreen();
+                SetWindowSize(restore_w, restore_h);
+                if (restore_maximized) {
+                    MaximizeWindow();
+                } else {
+                    int cm = GetCurrentMonitor();
+                    int cw = GetMonitorWidth(cm);
+                    int ch = GetMonitorHeight(cm);
+                    if (cw > restore_w && ch > restore_h) {
+                        SetWindowPosition((cw - restore_w) / 2, (ch - restore_h) / 2);
+                    }
+                }
+            }
         }
 
         if (!playing) {
@@ -412,6 +459,11 @@ int app_run(const char *db_path) {
                          i18n_t("Save failed", "Ошибка сохранения"));
             }
             hud.status_timer = 2.5f;
+        }
+
+        if (hud.quit_requested) {
+            hud.quit_requested = false;
+            should_quit = true;
         }
 
         if (hud.return_to_menu) {

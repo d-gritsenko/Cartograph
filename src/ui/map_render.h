@@ -58,6 +58,8 @@ typedef struct {
     DbEquipmentStock player_equip;
     DbEquipProduction equip_prod[8];
     int equip_prod_count;
+    DbTrainingItem training_queue[64];
+    int training_count;
     int game_day;
     char game_date[32];
 } WorldSnapshot;

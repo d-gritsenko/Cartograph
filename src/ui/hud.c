@@ -251,10 +251,12 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
                    i18n_t("Military Factories (Assigned / Total)",
                           "Военные заводы (занято / всего)"), 72);
 
-    /* Right side: Date + Speed */
-    int right_x = screen_w - ui_s(296);
+    /* Right side: Date + Speed (+ subtle close [X] button when in true fullscreen) */
+    bool is_fs = IsWindowFullscreen();
+    int fs_pad = is_fs ? ui_s(34) : 0;
+    int right_x = screen_w - ui_s(296) - fs_pad;
     if (right_x < px + ui_s(6)) right_x = px + ui_s(6);
-    if (right_x + ui_s(284) <= screen_w) {
+    if (right_x + ui_s(284) + fs_pad <= screen_w) {
         ui_draw_text(world->game_date, right_x, ui_s(9), 15, hud->paused ? COL_ACCENT : COL_GREEN);
         ui_draw_text(hud->paused ? i18n_t("PAUSED", "ПАУЗА") : i18n_t("RUNNING", "ИДЁТ"),
                      right_x, ui_s(29), 11, hud->paused ? COL_ACCENT : COL_GREEN);
@@ -272,6 +274,24 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
                 hud->paused = false;
             }
             bx += (float)ui_s(27);
+        }
+    }
+    if (is_fs) {
+        Rectangle close_r = {(float)(screen_w - ui_s(34)), (float)ui_s(13), (float)ui_s(26), (float)ui_s(26)};
+        Vector2 m = GetMousePosition();
+        bool chov = !g_modal_block && CheckCollisionPointRec(m, close_r);
+        DrawRectangleRec(close_r, chov ? (Color){168, 48, 48, 255} : COL_BG_BTN);
+        DrawRectangleLinesEx(close_r, 1.0f, chov ? COL_ACCENT : COL_RED);
+        int cw = ui_measure_text("x", 13);
+        ui_draw_text("x", (int)(close_r.x + (close_r.width - (float)cw) * 0.5f),
+                     (int)(close_r.y + (close_r.height - (float)ui_s(13)) * 0.5f), 13, COL_TEXT);
+        if (chov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                     i18n_t("Save & Quit (F11 to exit fullscreen)",
+                            "Сохранить и выйти (F11 — выход из полноэкранного)"));
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                hud->quit_requested = true;
+            }
         }
     }
 
@@ -952,19 +972,31 @@ static bool draw_side_drawer(HudState *hud,
                             "Склад питает дивизии и редактор шаблонов."),
                      x, y + ui_s(6), 11, COL_TEXT_DIM);
     } else if (hud->active_drawer == HUD_DRAWER_ARMY) {
-        /* Sub-tabs: Divisions | Templates editor */
-        float sub_w = ((float)w - (float)ui_s(6)) * 0.5f;
+        /* 3 Sub-tabs: Divisions | Training Queue | Templates */
+        float sub_gap = (float)ui_s(6);
+        float sub_w = ((float)w - sub_gap * 2.0f) / 3.0f;
+        char tr_lbl[48];
+        if (world->training_count > 0) {
+            snprintf(tr_lbl, sizeof(tr_lbl), "%s (%d)",
+                     i18n_t("Training", "Обучение"), world->training_count);
+        } else {
+            snprintf(tr_lbl, sizeof(tr_lbl), "%s", i18n_t("Training", "Обучение"));
+        }
         if (ui_button((Rectangle){(float)x, (float)y, sub_w, (float)ui_s(22)},
                       i18n_t("Divisions", "Дивизии"), hud->army_subtab == 0)) {
             hud->army_subtab = 0;
         }
-        if (ui_button((Rectangle){(float)x + sub_w + (float)ui_s(6), (float)y, sub_w, (float)ui_s(22)},
-                      i18n_t("Templates", "Шаблоны"), hud->army_subtab == 1)) {
+        if (ui_button((Rectangle){(float)x + sub_w + sub_gap, (float)y, sub_w, (float)ui_s(22)},
+                      tr_lbl, hud->army_subtab == 1)) {
             hud->army_subtab = 1;
+        }
+        if (ui_button((Rectangle){(float)x + (sub_w + sub_gap) * 2.0f, (float)y, sub_w, (float)ui_s(22)},
+                      i18n_t("Templates", "Шаблоны"), hud->army_subtab == 2)) {
+            hud->army_subtab = 2;
         }
         y += ui_s(30);
 
-        if (hud->army_subtab == 1 && world->template_count > 0) {
+        if (hud->army_subtab == 2 && world->template_count > 0) {
             /* Template selector strip */
             int sel_idx = 0;
             for (int t = 0; t < world->template_count; t++) {
@@ -1078,31 +1110,155 @@ static bool draw_side_drawer(HudState *hud,
                 }
                 y += rh + ui_s(6);
             }
-        } else {
-            ui_draw_text(i18n_t("Quick Deploy (10K MP + 25 PP, Stage 3 -> training queue):",
-                                "Найм (10K резерва + 25 ПВ, этап 3 -> обучение):"), x, y, 10, COL_TEXT_DIM);
-            y += ui_s(17);
-            for (int t = 0; t < world->template_count; t++) {
+        } else if (hud->army_subtab == 1) {
+            /* Training Queue: 0 PP, manpower + equipment stockpile, deploy at >= 20% */
+            ui_draw_text(i18n_t("Queue Division (10K MP + Gear, 0 PP):",
+                                "Поставить в обучение (10K чел. + техника, 0 ПВ):"),
+                         x, y, 11, COL_TEXT_DIM);
+            y += ui_s(18);
+
+            float pgap = (float)ui_s(4);
+            int pcnt = world->template_count < 5 ? world->template_count : 5;
+            float pw_btn = ((float)w - pgap * (float)(pcnt - 1)) / (float)pcnt;
+            for (int t = 0; t < pcnt; t++) {
                 const DbUnitTemplate *ut = &world->templates[t];
-                char tline[128];
-                snprintf(tline, sizeof(tline), "%s  П:%.0f Т:%.0f HP:%.0f",
-                         i18n_template_name(ut->name), ut->soft_attack, ut->hard_attack, ut->max_hp);
-                ui_draw_text(tline, x, y + ui_s(2), 11, COL_TEXT);
-                if (ui_button((Rectangle){(float)(x + w - ui_s(82)), (float)y, (float)ui_s(82), (float)ui_s(17)},
-                              i18n_t("Deploy", "Развернуть"), false)) {
-                    engine_recruit_division(db, world->player_nation.id, ut->id, *selected_province_id,
-                                            hud->status_msg, sizeof(hud->status_msg));
+                char lbl[24];
+                snprintf(lbl, sizeof(lbl), "+%s", short_tpl_tag(ut->name));
+                Rectangle br = {(float)x + (float)t * (pw_btn + pgap), (float)y, pw_btn, (float)ui_s(22)};
+                if (!g_modal_block && CheckCollisionPointRec(mouse, br)) {
+                    snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                             i18n_t("%s | Need: 10K MP, %d kits, %d trk, %d tnk",
+                                    "%s | Нужно: 10K чел., %d п.с., %d гр., %d тнк."),
+                             i18n_template_name(ut->name),
+                             ut->req_inf_kit, ut->req_truck, ut->req_tank);
+                }
+                if (ui_button(br, lbl, false)) {
+                    engine_queue_training(db, world->player_nation.id, ut->id, *selected_province_id,
+                                          hud->status_msg, sizeof(hud->status_msg));
                     hud->status_timer = 3.0f;
                     dirty = true;
                 }
-                y += ui_s(20);
             }
+            y += ui_s(28);
 
-            DrawLine(x, y + ui_s(2), x + w, y + ui_s(2), COL_BORDER);
+            /* Compact stockpile strip */
+            char stk_line[160];
+            snprintf(stk_line, sizeof(stk_line),
+                     i18n_t("Stock: %.0f kits  •  %.0f trucks  •  %.0f tanks",
+                            "Склад: %.0f п.с.  •  %.0f гр.  •  %.0f тнк."),
+                     world->player_equip.inf_kit, world->player_equip.trucks, world->player_equip.tanks);
+            ui_draw_text(stk_line, x, y, 11, COL_ACCENT);
+            y += ui_s(18);
+            DrawLine(x, y, x + w, y, COL_BORDER);
             y += ui_s(8);
-            ui_draw_text(i18n_t("Player Divisions (click to focus):",
-                                "Дивизии игрока (клик — переход):"), x, y, 11, COL_TEXT_DIM);
-            y += ui_s(16);
+
+            if (world->training_count == 0) {
+                ui_draw_text(i18n_t("Queue is empty. Click +INF / +ARM above to train.",
+                                    "Очередь пуста. Нажмите +ПЕХ / +ТНК выше."),
+                             x, y + ui_s(10), 11, COL_TEXT_DIM);
+            } else {
+                int card_h = ui_s(78);
+                int step_c = card_h + ui_s(8);
+                int vis = (max_y - y) / (step_c > 1 ? step_c : 1);
+                if (vis < 1) vis = 1;
+                if (wheel != 0.0f) hud->training_scroll -= (int)wheel;
+                int max_sc = world->training_count > vis ? world->training_count - vis : 0;
+                if (hud->training_scroll < 0) hud->training_scroll = 0;
+                if (hud->training_scroll > max_sc) hud->training_scroll = max_sc;
+
+                for (int i = hud->training_scroll; i < world->training_count && y + card_h <= max_y; i++) {
+                    const DbTrainingItem *it = &world->training_queue[i];
+                    bool eq_ok = (it->alloc_inf_kit >= it->req_inf_kit &&
+                                  it->alloc_truck >= it->req_truck &&
+                                  it->alloc_tank >= it->req_tank);
+                    bool can_deploy = eq_ok && (it->training_progress >= 20.0);
+
+                    Color st_col = !eq_ok ? COL_ORANGE
+                                 : (it->training_progress >= 100.0 ? COL_GREEN
+                                 : (can_deploy ? COL_ACCENT : COL_BLUE));
+
+                    Rectangle card = {(float)x, (float)y, (float)w, (float)card_h};
+                    DrawRectangleRec(card, COL_BG_CARD);
+                    DrawRectangleLinesEx(card, 1.0f, can_deploy ? st_col : COL_BORDER);
+                    DrawRectangle(x, y, ui_s(4), card_h, st_col);
+
+                    ui_draw_text(i18n_template_name(it->template_name),
+                                 x + ui_s(10), y + ui_s(6), 12, COL_TEXT);
+
+                    char st_txt[48];
+                    if (!eq_ok) {
+                        snprintf(st_txt, sizeof(st_txt), "%s", i18n_t("WAITING GEAR", "ЖДЁТ ТЕХНИКУ"));
+                    } else if (it->training_progress >= 100.0) {
+                        snprintf(st_txt, sizeof(st_txt), "%s", i18n_t("READY 100%", "ГОТОВА 100%"));
+                    } else if (can_deploy) {
+                        snprintf(st_txt, sizeof(st_txt), i18n_t("TRAIN %.0f%% (OK)", "КМБ %.0f%%"),
+                                 it->training_progress);
+                    } else {
+                        snprintf(st_txt, sizeof(st_txt), i18n_t("TRAINING %.0f%%", "ОБУЧЕНИЕ %.0f%%"),
+                                 it->training_progress);
+                    }
+                    int stw = ui_measure_text(st_txt, 10);
+                    ui_draw_text(st_txt, x + w - stw - ui_s(10), y + ui_s(7), 10, st_col);
+
+                    /* Equipment fill line */
+                    char eq_ln[128];
+                    snprintf(eq_ln, sizeof(eq_ln),
+                             i18n_t("K:%d/%d  Tr:%d/%d  Tk:%d/%d",
+                                    "П.с.:%d/%d  Гр.:%d/%d  Тнк.:%d/%d"),
+                             it->alloc_inf_kit, it->req_inf_kit,
+                             it->alloc_truck, it->req_truck,
+                             it->alloc_tank, it->req_tank);
+                    ui_draw_text(eq_ln, x + ui_s(10), y + ui_s(26), 10,
+                                 eq_ok ? COL_TEXT_DIM : COL_ORANGE);
+
+                    /* Training progress bar with 20% KMB marker */
+                    int bx = x + ui_s(10);
+                    int bw = w - ui_s(146);
+                    int by = y + ui_s(50);
+                    Rectangle pbar = {(float)bx, (float)by, (float)bw, (float)ui_s(12)};
+                    draw_progress_bar(pbar, it->training_progress, 100.0, st_col);
+                    int mark_x = bx + (int)((float)bw * 0.20f);
+                    DrawLine(mark_x, by - 2, mark_x, by + ui_s(14), COL_ACCENT);
+
+                    /* Deploy & Cancel buttons */
+                    Rectangle dep_r = {(float)(x + w - ui_s(128)), (float)(y + ui_s(45)),
+                                       (float)ui_s(90), (float)ui_s(22)};
+                    if (ui_button(dep_r, i18n_t("Deploy", "Развернуть"), can_deploy)) {
+                        int out_pid = 0, out_uid = 0;
+                        if (engine_deploy_training(db, world->player_nation.id, it->id,
+                                                   *selected_province_id, &out_pid, &out_uid,
+                                                   hud->status_msg, sizeof(hud->status_msg)) == 0) {
+                            if (out_pid > 0) *selected_province_id = out_pid;
+                            if (out_uid > 0) {
+                                hud->selected_unit_ids[0] = out_uid;
+                                hud->selected_unit_count = 1;
+                            }
+                            if (out_pid > 0 && camera) {
+                                const DbProvince *dp = world_find_province(world, out_pid);
+                                if (dp) {
+                                    camera->target = (Vector2){(float)dp->center_x, (float)dp->center_y};
+                                }
+                            }
+                            dirty = true;
+                        }
+                        hud->status_timer = 3.5f;
+                    }
+                    Rectangle can_r = {(float)(x + w - ui_s(34)), (float)(y + ui_s(45)),
+                                       (float)ui_s(24), (float)ui_s(22)};
+                    if (ui_button(can_r, "X", false)) {
+                        engine_cancel_training(db, world->player_nation.id, it->id,
+                                               hud->status_msg, sizeof(hud->status_msg));
+                        hud->status_timer = 2.5f;
+                        dirty = true;
+                    }
+
+                    y += step_c;
+                }
+            }
+        } else {
+            ui_draw_text(i18n_t("Player Divisions (click to focus on map):",
+                                "Дивизии игрока (клик — переход на карте):"), x, y, 11, COL_TEXT_DIM);
+            y += ui_s(18);
 
             int my_indices[256];
             int my_count = 0;

@@ -1331,6 +1331,55 @@ int db_load_equip_production(HoIDB *db, int nation_id, DbEquipProduction *out_ar
     return 0;
 }
 
+int db_load_training_queue(HoIDB *db, int nation_id, DbTrainingItem *out_arr, int max_count, int *out_count) {
+    if (!db || nation_id <= 0 || !out_arr || !out_count) return -1;
+    const char *sql =
+        "SELECT tq.id, tq.nation_id, tq.template_id, ut.name, COALESCE(tq.deploy_province_id, 0), "
+        "       tq.alloc_inf_kit, tq.alloc_truck, tq.alloc_tank, "
+        "       tq.req_inf_kit, tq.req_truck, tq.req_tank, "
+        "       tq.training_progress, tq.created_day "
+        "FROM training_queue tq "
+        "JOIN unit_templates ut ON ut.id = tq.template_id "
+        "WHERE tq.nation_id = ?1 "
+        "ORDER BY tq.id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbTrainingItem *it = &out_arr[count];
+            memset(it, 0, sizeof(*it));
+            it->id = sqlite3_column_int(stmt, 0);
+            it->nation_id = sqlite3_column_int(stmt, 1);
+            it->template_id = sqlite3_column_int(stmt, 2);
+            copy_str(it->template_name, sizeof(it->template_name), sqlite3_column_text(stmt, 3));
+            it->deploy_province_id = sqlite3_column_int(stmt, 4);
+            it->alloc_inf_kit = sqlite3_column_int(stmt, 5);
+            it->alloc_truck = sqlite3_column_int(stmt, 6);
+            it->alloc_tank = sqlite3_column_int(stmt, 7);
+            it->req_inf_kit = sqlite3_column_int(stmt, 8);
+            it->req_truck = sqlite3_column_int(stmt, 9);
+            it->req_tank = sqlite3_column_int(stmt, 10);
+            it->training_progress = sqlite3_column_double(stmt, 11);
+            it->created_day = sqlite3_column_int(stmt, 12);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
 int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl) {
     if (!db || !tpl || tpl->id <= 0) return -1;
     sqlite3_stmt *stmt = NULL;

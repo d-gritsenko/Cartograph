@@ -46,7 +46,8 @@ typedef struct {
 
     int diplo_scroll;
     int army_scroll;
-    int army_subtab;          /* 0 = Divisions, 1 = Templates editor */
+    int army_subtab;          /* 0 = Divisions, 1 = Training Queue, 2 = Templates */
+    int training_scroll;
     int selected_template_id;
 
     char status_msg[96];
@@ -61,6 +62,7 @@ typedef struct {
 
     bool return_to_menu;
     bool save_requested;
+    bool quit_requested;
 
     /* Read-only data loaded for player drawers */
     DbDiplomacy diplomacy[32];
