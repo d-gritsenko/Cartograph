@@ -283,6 +283,26 @@ JOIN diplomacy d ON d.nation_a_id = MIN(n1.id, n2.id) AND d.nation_b_id = MAX(n1
 WHERE p1.controller_id <> p2.controller_id
   AND d.relation_type = 'WAR';
 
+DROP VIEW IF EXISTS v_capitulation_candidates;
+CREATE VIEW v_capitulation_candidates AS
+SELECT
+    n.id AS nation_id,
+    n.name AS name,
+    n.tag AS tag
+FROM nations n
+JOIN provinces p ON p.owner_id = n.id
+WHERE NOT EXISTS (
+    SELECT 1 FROM provinces cap
+    WHERE cap.id = n.capital_province_id
+      AND cap.controller_id = n.id
+)
+GROUP BY n.id, n.name, n.tag
+HAVING SUM(CASE WHEN p.controller_id = n.id THEN 1 ELSE 0 END) = 0
+    OR (
+        COUNT(*) >= 3
+        AND SUM(CASE WHEN p.controller_id = n.id THEN 1 ELSE 0 END) * 3 <= COUNT(*)
+    );
+
 DROP TRIGGER IF EXISTS trg_province_controller_change;
 CREATE TRIGGER trg_province_controller_change
 AFTER UPDATE OF controller_id ON provinces
@@ -298,7 +318,6 @@ BEGIN
         (SELECT tag FROM nations WHERE id = OLD.controller_id)
     );
 
-    -- Morale & stability shock from capturing / losing capitals (+10 / -15) or city/factory provinces (+1 / -1.5)
     UPDATE nations
     SET morale = MIN(100.0, morale + CASE
             WHEN NEW.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id) THEN 10.0
@@ -325,156 +344,45 @@ BEGIN
         END)
     WHERE id = OLD.controller_id;
 
-    -- Capitulation fires when a nation loses its capital AND either holds no core
-    -- provinces or has <= 1/3 of its owned provinces left (for nations with 3+ cores).
     INSERT INTO event_log (game_day, event_type, description)
     SELECT
         COALESCE((SELECT current_day FROM game_state WHERE id = 1), 1),
         'CAPITULATION',
-        old_n.name || ' (' || old_n.tag || ') has capitulated!'
-    FROM nations old_n
-    WHERE old_n.id = OLD.controller_id
-      AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id) > 0
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces cap
-          WHERE cap.id = old_n.capital_province_id
-            AND cap.controller_id = old_n.id
-      )
-      AND (
-          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id AND p.controller_id = old_n.id) = 0
-          OR (
-              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id) >= 3
-              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id AND p.controller_id = old_n.id) * 3
-                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = old_n.id)
-          )
-      );
+        c.name || ' (' || c.tag || ') has capitulated!'
+    FROM v_capitulation_candidates c
+    WHERE c.nation_id = OLD.controller_id;
 
-    -- Disband all remaining divisions of the capitulated nation
     DELETE FROM units
     WHERE nation_id = OLD.controller_id
-      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces cap
-          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
-            AND cap.controller_id = OLD.controller_id
-      )
-      AND (
-          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
-          OR (
-              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
-              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
-                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
-          )
-      );
+      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 
-    -- Clear production lines and training queue of the capitulated nation
     DELETE FROM production_lines
     WHERE nation_id = OLD.controller_id
-      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces cap
-          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
-            AND cap.controller_id = OLD.controller_id
-      )
-      AND (
-          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
-          OR (
-              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
-              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
-                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
-          )
-      );
+      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 
     DELETE FROM training_queue
     WHERE nation_id = OLD.controller_id
-      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces cap
-          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
-            AND cap.controller_id = OLD.controller_id
-      )
-      AND (
-          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
-          OR (
-              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
-              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
-                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
-          )
-      );
+      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 
     DELETE FROM construction_queue
     WHERE nation_id = OLD.controller_id
-      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces cap
-          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
-            AND cap.controller_id = OLD.controller_id
-      )
-      AND (
-          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
-          OR (
-              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
-              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
-                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
-          )
-      );
+      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 
-    -- End active wars involving the capitulated nation
     UPDATE diplomacy
     SET relation_type = 'NEUTRAL', opinion = 0
     WHERE (nation_a_id = OLD.controller_id OR nation_b_id = OLD.controller_id)
       AND relation_type = 'WAR'
-      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces cap
-          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
-            AND cap.controller_id = OLD.controller_id
-      )
-      AND (
-          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
-          OR (
-              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
-              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
-                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
-          )
-      );
+      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 
-    -- Liberate any foreign provinces occupied by the capitulated nation back to their owner
     UPDATE provinces
     SET controller_id = owner_id
     WHERE controller_id = OLD.controller_id
       AND owner_id <> OLD.controller_id
-      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces cap
-          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
-            AND cap.controller_id = OLD.controller_id
-      )
-      AND (
-          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
-          OR (
-              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
-              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
-                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
-          )
-      );
+      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 
-    -- Annex all provinces owned by the capitulated nation to their controller (or victor if still held)
     UPDATE provinces
     SET owner_id = CASE WHEN controller_id = OLD.controller_id THEN NEW.controller_id ELSE controller_id END,
         controller_id = CASE WHEN controller_id = OLD.controller_id THEN NEW.controller_id ELSE controller_id END
     WHERE owner_id = OLD.controller_id
-      AND NOT EXISTS (
-          SELECT 1 FROM provinces cap
-          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
-            AND cap.controller_id = OLD.controller_id
-      )
-      AND (
-          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
-          OR (
-              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
-              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
-                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
-          )
-      );
+      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 END;
