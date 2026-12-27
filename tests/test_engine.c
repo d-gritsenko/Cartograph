@@ -69,9 +69,16 @@ int main(void) {
     assert(tpls[0].hard_attack < tpls[2].hard_attack * 0.3);
     assert(tpls[0].hard_defense < tpls[2].hard_defense * 0.4);
     double old_hard = tpls[0].hard_attack;
+    double old_speed = tpls[0].speed;
     assert(engine_adjust_template_equip(db, tpls[0].id, "TANK", 1, msg, sizeof(msg)) == 0);
     assert(db_load_unit_templates(db, tpls, 16, &tcount) == 0);
     assert(tpls[0].hard_attack > old_hard);
+    assert(tpls[0].speed > old_speed);
+    double tank_speed = tpls[0].speed;
+    assert(engine_adjust_template_equip(db, tpls[0].id, "TRUCK", 1, msg, sizeof(msg)) == 0);
+    assert(db_load_unit_templates(db, tpls, 16, &tcount) == 0);
+    assert(tpls[0].speed > tank_speed);
+    assert(engine_adjust_template_equip(db, tpls[0].id, "TRUCK", -1, msg, sizeof(msg)) == 0);
     
     assert(engine_adjust_template_equip(db, tpls[0].id, "TANK", -1, msg, sizeof(msg)) == 0);
 
@@ -379,6 +386,31 @@ int main(void) {
     assert(pol_inf + pol_trk + pol_tnk == 6);
     assert(pol_inf > 0 && pol_trk > 0 && pol_tnk > 0);
     db_close(ai_db);
+
+    HoIDB *spd_db = NULL;
+    assert(db_open(&spd_db, ":memory:") == 0);
+    assert(db_init_world(spd_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation spd_ger = {0};
+    assert(db_get_nation_by_tag(spd_db, "GER", &spd_ger) == 0);
+    assert(sqlite3_exec(db_raw_handle(spd_db),
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 16, 20, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 3, 16, 20, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_adjust_template_equip(spd_db, 3, "TANK", 1, msg, sizeof(msg)) == 0);
+    assert(engine_step_day(spd_db) == 0);
+    DbUnit spd_units[16];
+    int spd_cnt = 0;
+    assert(db_load_units(spd_db, spd_units, 16, &spd_cnt) == 0);
+    assert(spd_cnt == 2);
+    double inf_prog = -1.0, tank_prog = -1.0;
+    for (int i = 0; i < spd_cnt; i++) {
+        if (spd_units[i].template_id == 1) inf_prog = spd_units[i].move_progress;
+        if (spd_units[i].template_id == 3) tank_prog = spd_units[i].move_progress;
+    }
+    assert(inf_prog > 0.0 && tank_prog > inf_prog);
+    db_close(spd_db);
 
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",

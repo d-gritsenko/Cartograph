@@ -31,11 +31,20 @@ static double terrain_defense_bonus(const char *terrain) {
     return 1.0;
 }
 
-static double template_speed_mult(const char *tpl_name) {
-    if (strstr(tpl_name, "Panzer"))    return 1.40;
-    if (strstr(tpl_name, "Motorized")) return 1.30;
-    if (strstr(tpl_name, "Garrison"))  return 0.80;
-    return 1.0;
+static double template_speed_mult_from_req(int req_inf_kit, int req_truck, int req_tank) {
+    double inf = req_inf_kit > 0 ? (double)req_inf_kit : 100.0;
+    double truck = req_truck > 0 ? (double)req_truck : 0.0;
+    double tank = req_tank > 0 ? (double)req_tank : 0.0;
+    double mult = 1.0;
+    if (truck == 0.0 && tank == 0.0 && req_inf_kit > 1000) {
+        double pen = (double)(req_inf_kit - 1000) / 5000.0;
+        if (pen > 0.20) pen = 0.20;
+        mult -= pen;
+    }
+    mult += (truck / inf) * 0.45 + (tank / inf) * 0.55;
+    if (mult < 0.80) mult = 0.80;
+    if (mult > 1.45) mult = 1.45;
+    return mult;
 }
 
 static int find_province_idx(const DbProvince *provs, int n, int id) {
@@ -644,6 +653,7 @@ void engine_recalc_template_stats(DbUnitTemplate *tpl) {
     tpl->attack     = tpl->soft_attack * 0.65 + tpl->hard_attack * 0.35;
     tpl->defense    = tpl->soft_defense * 0.65 + tpl->hard_defense * 0.35;
     tpl->prod_cost  = inf * 6.0 + trk * 8.0 + tnk * 18.0;
+    tpl->speed      = template_speed_mult_from_req(tpl->req_inf_kit, tpl->req_truck, tpl->req_tank);
 }
 
 static double unit_hardness(int req_inf_kit, int req_tank) {
@@ -2184,8 +2194,10 @@ int engine_step_day(HoIDB *db) {
             }
         }
 
-        double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain)
-                            * template_speed_mult(units[i].template_name);
+        double unit_speed = units[i].speed > 0.0
+                                ? units[i].speed
+                                : template_speed_mult_from_req(units[i].req_inf_kit, units[i].req_truck, units[i].req_tank);
+        double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed;
         if (has_river) speed *= 0.75;
         if (units[i].is_encircled) speed *= 0.50;
 

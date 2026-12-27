@@ -300,6 +300,7 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     ensure_column_exists(db, "unit_templates", "req_inf_kit", "INTEGER NOT NULL DEFAULT 800");
     ensure_column_exists(db, "unit_templates", "req_truck", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "unit_templates", "req_tank", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "unit_templates", "speed", "REAL NOT NULL DEFAULT 1.0");
 
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, "SELECT COUNT(*) FROM nations;", -1, &stmt, NULL) != SQLITE_OK) {
@@ -895,7 +896,7 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
         "COALESCE(u.target_province_id, 0), u.move_progress, u.org, ut.max_org, "
         "u.hp, ut.max_hp, u.equip_ratio, ut.attack, ut.defense, ut.soft_attack, ut.soft_defense, "
         "ut.hard_attack, ut.hard_defense, ut.req_inf_kit, ut.req_truck, ut.req_tank, "
-        "u.is_encircled "
+        "ut.speed, u.is_encircled "
         "FROM units u "
         "JOIN unit_templates ut ON ut.id = u.template_id "
         "ORDER BY u.id;";
@@ -934,7 +935,8 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
             u->req_inf_kit = sqlite3_column_int(stmt, 18);
             u->req_truck = sqlite3_column_int(stmt, 19);
             u->req_tank = sqlite3_column_int(stmt, 20);
-            u->is_encircled = sqlite3_column_int(stmt, 21);
+            u->speed = sqlite3_column_double(stmt, 21);
+            u->is_encircled = sqlite3_column_int(stmt, 22);
             count++;
         }
     }
@@ -1118,7 +1120,7 @@ int db_load_unit_templates(HoIDB *db, DbUnitTemplate *out_arr, int max_count, in
     const char *sql =
         "SELECT id, name, attack, defense, max_org, supply_use, prod_cost, "
         "soft_attack, soft_defense, hard_attack, hard_defense, max_hp, "
-        "req_inf_kit, req_truck, req_tank "
+        "req_inf_kit, req_truck, req_tank, speed "
         "FROM unit_templates ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -1147,6 +1149,7 @@ int db_load_unit_templates(HoIDB *db, DbUnitTemplate *out_arr, int max_count, in
             ut->req_inf_kit = sqlite3_column_int(stmt, 12);
             ut->req_truck = sqlite3_column_int(stmt, 13);
             ut->req_tank = sqlite3_column_int(stmt, 14);
+            ut->speed = sqlite3_column_double(stmt, 15);
             count++;
         }
     }
@@ -1776,8 +1779,8 @@ int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl) {
         "UPDATE unit_templates "
         "SET attack=?1, defense=?2, max_org=?3, supply_use=?4, prod_cost=?5, "
         "    soft_attack=?6, soft_defense=?7, hard_attack=?8, hard_defense=?9, "
-        "    max_hp=?10, req_inf_kit=?11, req_truck=?12, req_tank=?13 "
-        "WHERE id=?14;";
+        "    max_hp=?10, req_inf_kit=?11, req_truck=?12, req_tank=?13, speed=?14 "
+        "WHERE id=?15;";
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
         set_err(db, NULL);
         return -1;
@@ -1795,7 +1798,8 @@ int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl) {
     sqlite3_bind_int(stmt, 11, tpl->req_inf_kit);
     sqlite3_bind_int(stmt, 12, tpl->req_truck);
     sqlite3_bind_int(stmt, 13, tpl->req_tank);
-    sqlite3_bind_int(stmt, 14, tpl->id);
+    sqlite3_bind_double(stmt, 14, tpl->speed);
+    sqlite3_bind_int(stmt, 15, tpl->id);
     int rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     if (rc != SQLITE_DONE) {

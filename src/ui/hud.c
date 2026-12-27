@@ -1190,7 +1190,7 @@ static bool draw_side_drawer(HudState *hud,
             ui_draw_text(i18n_template_name(ut->name), x, y, 14, COL_ACCENT);
             y += ui_s(22);
 
-            int sc_h = ui_s(154);
+            int sc_h = ui_s(177);
             Rectangle scard = {(float)x, (float)y, (float)w, (float)sc_h};
             DrawRectangleRec(scard, COL_BG_CARD);
             DrawRectangleLinesEx(scard, 1.0f, COL_BORDER);
@@ -1208,21 +1208,23 @@ static bool draw_side_drawer(HudState *hud,
                 double val;
                 double max_v;
                 Color col;
+                const char *fmt;
             } stats[] = {
-                {"Soft Attack",  "Противопех. атака",   ut->soft_attack,  50.0,  COL_ORANGE},
-                {"Soft Defense", "Противопех. защита",  ut->soft_defense, 50.0,  COL_GREEN},
-                {"Hard Attack",  "Противотанк. атака",  ut->hard_attack,  50.0,  COL_RED},
-                {"Hard Defense", "Противотанк. защита", ut->hard_defense, 50.0,  COL_BLUE},
-                {"Strength (HP)","Прочность",           ut->max_hp,      200.0,  COL_ACCENT},
-                {"Organization", "Организация",         ut->max_org,      80.0,  COL_TEXT}
+                {"Soft Attack",  "Противопех. атака",   ut->soft_attack,  50.0,  COL_ORANGE, "%.1f"},
+                {"Soft Defense", "Противопех. защита",  ut->soft_defense, 50.0,  COL_GREEN,  "%.1f"},
+                {"Hard Attack",  "Противотанк. атака",  ut->hard_attack,  50.0,  COL_RED,    "%.1f"},
+                {"Hard Defense", "Противотанк. защита", ut->hard_defense, 50.0,  COL_BLUE,   "%.1f"},
+                {"Strength (HP)","Прочность",           ut->max_hp,      200.0,  COL_ACCENT, "%.1f"},
+                {"Organization", "Организация",         ut->max_org,      80.0,  COL_TEXT,   "%.1f"},
+                {"Speed",        "Скорость",            ut->speed,         1.45, COL_BLUE,   "%.2f"}
             };
-            for (int s = 0; s < 6; s++) {
+            for (int s = 0; s < 7; s++) {
                 ui_draw_text(i18n_t(stats[s].en, stats[s].ru), sx, sy, 11, COL_TEXT_DIM);
                 draw_progress_bar((Rectangle){(float)bar_x, (float)(sy + ui_s(2)),
                                               (float)bar_w, (float)ui_s(9)},
                                   stats[s].val, stats[s].max_v, stats[s].col);
                 char vb[16];
-                snprintf(vb, sizeof(vb), "%.1f", stats[s].val);
+                snprintf(vb, sizeof(vb), stats[s].fmt, stats[s].val);
                 ui_draw_text(vb, val_x, sy, 11, stats[s].col);
                 sy += ui_s(23);
             }

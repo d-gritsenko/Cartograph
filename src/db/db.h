@@ -174,6 +174,7 @@ typedef struct {
     int req_inf_kit;
     int req_truck;
     int req_tank;
+    double speed;
     int is_encircled;
 } DbUnit;
 
@@ -230,6 +231,7 @@ typedef struct {
     int req_inf_kit;
     int req_truck;
     int req_tank;
+    double speed;
 } DbUnitTemplate;
 
 typedef struct {
