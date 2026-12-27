@@ -223,6 +223,16 @@ bool world_is_province_supplied(const WorldSnapshot *world, int province_id) {
     return false;
 }
 
+const DbProvinceSupply *world_find_supply(const WorldSnapshot *world, int province_id) {
+    if (!world) return NULL;
+    for (int i = 0; i < world->supply_count; i++) {
+        if (world->supply[i].province_id == province_id) {
+            return &world->supply[i];
+        }
+    }
+    return NULL;
+}
+
 static bool world_is_friendly_nation(const WorldSnapshot *world, int nation_id) {
     if (nation_id <= 0 || world->player_nation.id <= 0) return false;
     if (nation_id == world->player_nation.id) return true;
@@ -463,9 +473,19 @@ void map_render_world(const MapGeometry *geo,
 
         if (mode == MAP_MODE_SUPPLY) {
             if (prov->controller_id == world->player_nation.id) {
-                fill = world_is_province_supplied(world, prov->id)
-                           ? (Color){46, 98, 82, 255}
-                           : (Color){132, 46, 52, 255};
+                const DbProvinceSupply *ps = world_find_supply(world, prov->id);
+                if (!ps || ps->hops < 0 || ps->ratio <= 0.001) {
+                    fill = (Color){138, 46, 52, 255};   /* Cut off / encircled */
+                } else if (ps->ratio < 0.50) {
+                    fill = (Color){154, 82, 42, 255};   /* Severe overload */
+                } else if (ps->ratio < 0.85) {
+                    fill = (Color){138, 122, 54, 255};  /* Strained */
+                } else {
+                    fill = (Color){46, 102, 82, 255};   /* Well supplied */
+                }
+                if (prov->has_supply_hub || prov->id == world->player_nation.capital_province_id) {
+                    fill = adjust_color(fill, 14);
+                }
             } else {
                 fill = (Color){36, 41, 48, 255};
             }
@@ -513,6 +533,83 @@ void map_render_world(const MapGeometry *geo,
     /* 2. Province borders */
     for (int i = 0; i < geo->geo_count; i++) {
         draw_province_polygon_outline(&geo->geos[i], border_thick, (Color){20, 24, 30, 255});
+    }
+
+    /* 2b. Railroad network & Supply Hub markers in Supply Map Mode */
+    if (mode == MAP_MODE_SUPPLY) {
+        for (int i = 0; i < world->neighbor_count; i++) {
+            const DbNeighbor *nb = &world->neighbors[i];
+            if (nb->province_a_id >= nb->province_b_id || nb->rail_level <= 0) {
+                continue;
+            }
+            const DbProvince *pa = world_find_province(world, nb->province_a_id);
+            const DbProvince *pb = world_find_province(world, nb->province_b_id);
+            if (!pa || !pb) continue;
+
+            bool both_own = (pa->controller_id == world->player_nation.id &&
+                             pb->controller_id == world->player_nation.id);
+            if (!both_own &&
+                world_province_intel(world, pa->id) < 1 &&
+                world_province_intel(world, pb->id) < 1) {
+                continue;
+            }
+
+            Vector2 va = {(float)pa->center_x, (float)pa->center_y};
+            Vector2 vb = {(float)pb->center_x, (float)pb->center_y};
+
+            int lvl = nb->rail_level;
+            float base_t = both_own ? (1.4f + 0.55f * (float)lvl) : 1.15f;
+            float thick = base_t * inv_zoom;
+            if (thick < 1.1f) thick = 1.1f;
+            if (thick > 5.5f) thick = 5.5f;
+
+            Color rcol;
+            if (!both_own) {
+                rcol = (Color){96, 106, 120, 105};
+            } else if (lvl >= 5) {
+                rcol = (Color){242, 212, 112, 245};
+            } else if (lvl >= 3) {
+                rcol = (Color){222, 174, 92, 225};
+            } else {
+                rcol = (Color){154, 174, 198, 200};
+            }
+
+            if (both_own) {
+                DrawLineEx(va, vb, thick + 1.8f * inv_zoom, (Color){16, 20, 26, 210});
+            }
+            DrawLineEx(va, vb, thick, rcol);
+
+            /* Small level pip at midpoint for own rail links */
+            if (both_own && camera->zoom >= 0.85f) {
+                Vector2 mid = {(va.x + vb.x) * 0.5f, (va.y + vb.y) * 0.5f};
+                float mr = 3.2f * inv_zoom;
+                if (mr < 2.2f) mr = 2.2f;
+                DrawCircleV(mid, mr, (Color){20, 24, 30, 235});
+                DrawCircleLinesV(mid, mr, rcol);
+            }
+        }
+
+        /* Crisp Supply Hub anchor diamonds */
+        for (int i = 0; i < world->province_count; i++) {
+            const DbProvince *prov = &world->provinces[i];
+            if (!prov->has_supply_hub && prov->id != world->player_nation.capital_province_id) {
+                continue;
+            }
+            if (prov->controller_id != world->player_nation.id &&
+                world_province_intel(world, prov->id) < 2) {
+                continue;
+            }
+            Vector2 c = {(float)prov->center_x, (float)prov->center_y};
+            float hr = (prov->id == world->player_nation.capital_province_id ? 10.5f : 8.5f) * inv_zoom;
+            if (hr < 6.0f) hr = 6.0f;
+            if (hr > 14.0f) hr = 14.0f;
+            Color hcol = (prov->id == world->player_nation.capital_province_id)
+                             ? (Color){229, 192, 123, 255}
+                             : (Color){82, 186, 162, 245};
+            DrawPoly(c, 4, hr + 1.8f * inv_zoom, 45.0f, (Color){16, 20, 26, 240});
+            DrawPoly(c, 4, hr, 45.0f, hcol);
+            DrawPoly(c, 4, hr * 0.45f, 45.0f, (Color){22, 28, 34, 240});
+        }
     }
 
     /* 3. Adjacency & river links for selected province */

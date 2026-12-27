@@ -77,7 +77,10 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
                                    world->construction_queue, 64, &world->construction_count) != 0 ||
         db_get_supplied_provinces(db, world->player_nation.id,
                                   world->supplied_ids, MAP_MAX_PROVINCES,
-                                  &world->supplied_count) != 0) {
+                                  &world->supplied_count) != 0 ||
+        db_compute_nation_supply(db, world->player_nation.id,
+                                 world->supply, MAP_MAX_PROVINCES,
+                                 &world->supply_count) != 0) {
         return -1;
     }
 

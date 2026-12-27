@@ -11,7 +11,7 @@
 #define HUD_SUB_H      (ui_s(30))
 #define HUD_BAR_TOTAL  (HUD_TOP_H + HUD_SUB_H)
 #define INSP_W         (ui_s(414))
-#define INSP_H         (ui_s(296))
+#define INSP_H         (ui_s(336))
 #define DRAWER_W       (ui_s(446))
 #define ESC_W          (ui_s(420))
 #define ESC_H          (ui_s(400))
@@ -591,66 +591,110 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
     y += ui_s(18);
 
     if (prov->controller_id == world->player_nation.id) {
-        bool sup = world_is_province_supplied(world, prov->id);
-        ui_draw_text(sup ? i18n_t("Supply: Connected to Capital", "Снабжение: связь со столицей")
-                         : i18n_t("Supply: CUT OFF (Encircled)", "Снабжение: ОТРЕЗАНО (КОТЁЛ)"),
-                     x, y, 11, sup ? COL_GREEN : COL_RED);
-        y += ui_s(16);
+        const DbProvinceSupply *ps = world_find_supply(world, prov->id);
+        if (!ps || ps->hops < 0 || ps->ratio <= 0.001) {
+            ui_draw_text(i18n_t("Supply: CUT OFF (Encircled)", "Снабжение: ОТРЕЗАНО (КОТЁЛ)"),
+                         x, y, 11, COL_RED);
+            y += ui_s(16);
+        } else {
+            int spct = (int)(ps->ratio * 100.0 + 0.5);
+            Color scol = ps->ratio >= 0.85 ? COL_GREEN : (ps->ratio >= 0.50 ? COL_ACCENT : COL_ORANGE);
+            char sline[128];
+            snprintf(sline, sizeof(sline),
+                     i18n_t("Supply: %d%% (use %.1f / %.1f)%s",
+                            "Снабжение: %d%% (исп. %.1f / %.1f)%s"),
+                     spct, ps->demand, ps->capacity,
+                     prov->has_supply_hub ? i18n_t("  [HUB]", "  [ЦС]") : "");
+            ui_draw_text(sline, x, y, 11, scol);
+            y += ui_s(15);
+
+            char rline[128];
+            snprintf(rline, sizeof(rline),
+                     i18n_t("Rail path: lvl %d • %d hop(s)%s",
+                            "Путь ЖД: ур. %d • %d хоп.%s"),
+                     ps->path_rail, ps->hops,
+                     prov->id == world->player_nation.capital_province_id
+                         ? i18n_t(" • Capital", " • Столица")
+                         : (prov->has_supply_hub ? i18n_t(" • Supply Hub", " • Центр снабж.") : ""));
+            ui_draw_text(rline, x, y, 10, COL_TEXT_DIM);
+            y += ui_s(15);
+        }
     }
 
-    /* Compact icon row for province's 4 resources + factories */
+    /* Compact icon row for province's 4 resources + factories + infra */
     char vbuf[16];
     int ix = x;
     float isz = (float)ui_s(13);
     draw_hud_icon(ICON_CIV_FACTORY, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", prov->factories_civ);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT); ix += ui_s(30);
+    ui_draw_text(vbuf, ix + ui_s(16), y, 11, COL_TEXT); ix += ui_s(42);
 
     draw_hud_icon(ICON_MIL_FACTORY, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", prov->factories_mil);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT); ix += ui_s(30);
+    ui_draw_text(vbuf, ix + ui_s(16), y, 11, COL_TEXT); ix += ui_s(42);
 
     draw_hud_icon(ICON_RAW_MATERIALS, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", prov->steel + prov->rubber);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(33);
+    ui_draw_text(vbuf, ix + ui_s(16), y, 11, COL_TEXT_DIM); ix += ui_s(46);
 
     draw_hud_icon(ICON_FUEL, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", prov->oil);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(29);
+    ui_draw_text(vbuf, ix + ui_s(16), y, 11, COL_TEXT_DIM); ix += ui_s(40);
 
     draw_hud_icon(ICON_FOOD, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", db_province_food_yield(prov->terrain));
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(28);
+    ui_draw_text(vbuf, ix + ui_s(16), y, 11, COL_TEXT_DIM); ix += ui_s(38);
 
     draw_hud_icon(ICON_BUDGET, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "+%d", db_province_budget_yield(prov->factories_civ, prov->terrain));
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(36);
+    ui_draw_text(vbuf, ix + ui_s(16), y, 11, COL_TEXT_DIM); ix += ui_s(48);
 
     draw_hud_icon(ICON_INFRA, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d/5", prov->infrastructure);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT);
+    ui_draw_text(vbuf, ix + ui_s(16), y, 11, COL_TEXT);
+    y += ui_s(19);
 
     if (prov->controller_id == world->player_nation.id) {
-        if (ui_button((Rectangle){(float)(x + w - ui_s(134)), (float)(y - ui_s(2)), (float)ui_s(42), (float)ui_s(17)}, "+CIV", false)) {
+        float bgap = (float)ui_s(5);
+        float bbw = ((float)w - bgap * 4.0f) / 5.0f;
+        float bbh = (float)ui_s(18);
+        if (ui_button((Rectangle){(float)x, (float)y, bbw, bbh},
+                      i18n_t("+CIV", "+ГЗ"), false)) {
             engine_queue_construction(db, world->player_nation.id, prov->id, "CIV",
                                       hud->status_msg, sizeof(hud->status_msg));
             hud->status_timer = 3.0f;
             dirty = true;
         }
-        if (ui_button((Rectangle){(float)(x + w - ui_s(89)), (float)(y - ui_s(2)), (float)ui_s(42), (float)ui_s(17)}, "+MIL", false)) {
+        if (ui_button((Rectangle){(float)x + (bbw + bgap) * 1.0f, (float)y, bbw, bbh},
+                      i18n_t("+MIL", "+ВЗ"), false)) {
             engine_queue_construction(db, world->player_nation.id, prov->id, "MIL",
                                       hud->status_msg, sizeof(hud->status_msg));
             hud->status_timer = 3.0f;
             dirty = true;
         }
-        if (ui_button((Rectangle){(float)(x + w - ui_s(44)), (float)(y - ui_s(2)), (float)ui_s(44), (float)ui_s(17)}, "+INF", false)) {
+        if (ui_button((Rectangle){(float)x + (bbw + bgap) * 2.0f, (float)y, bbw, bbh},
+                      i18n_t("+INF", "+ИНФ"), false)) {
             engine_queue_construction(db, world->player_nation.id, prov->id, "INFRA",
                                       hud->status_msg, sizeof(hud->status_msg));
             hud->status_timer = 3.0f;
             dirty = true;
         }
+        if (ui_button((Rectangle){(float)x + (bbw + bgap) * 3.0f, (float)y, bbw, bbh},
+                      i18n_t("+RAIL", "+ЖД"), false)) {
+            engine_queue_rail_construction(db, world->player_nation.id, prov->id, 0,
+                                           hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.0f;
+            dirty = true;
+        }
+        if (ui_button((Rectangle){(float)x + (bbw + bgap) * 4.0f, (float)y, bbw, bbh},
+                      i18n_t("+HUB", "+ЦС"), false)) {
+            engine_queue_construction(db, world->player_nation.id, prov->id, "HUB",
+                                      hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.0f;
+            dirty = true;
+        }
+        y += ui_s(22);
     }
-    y += ui_s(20);
 
     DrawLine(x, y, x + w, y, COL_BORDER);
     y += ui_s(7);
@@ -1473,8 +1517,9 @@ static bool draw_side_drawer(HudState *hud,
         bool can_build_here = (sp && sp->controller_id == world->player_nation.id);
         if (can_build_here) {
             char plbl[128];
-            snprintf(plbl, sizeof(plbl), "%s  (%s: %d/5)",
-                     i18n_province_name(sp->name), i18n_t("Inf", "Инф"), sp->infrastructure);
+            snprintf(plbl, sizeof(plbl), "%s  (%s: %d/5%s)",
+                     i18n_province_name(sp->name), i18n_t("Inf", "Инф"), sp->infrastructure,
+                     sp->has_supply_hub ? i18n_t(" • HUB", " • ЦС") : "");
             ui_draw_text(plbl, x, y + ui_s(1), 12, COL_TEXT);
             y += ui_s(22);
 
@@ -1500,6 +1545,23 @@ static bool draw_side_drawer(HudState *hud,
                 hud->status_timer = 2.5f;
                 dirty = true;
             }
+            y += ui_s(27);
+
+            float bw2 = ((float)w - (float)ui_s(6)) / 2.0f;
+            if (ui_button((Rectangle){(float)x, (float)y, bw2, (float)ui_s(22)},
+                          i18n_t("+RAIL (200)", "+ЖД (200)"), false)) {
+                engine_queue_rail_construction(db, world->player_nation.id, sp->id, 0,
+                                               hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            if (ui_button((Rectangle){(float)x + bw2 + (float)ui_s(6), (float)y, bw2, (float)ui_s(22)},
+                          i18n_t("+HUB (400)", "+ЦС (400)"), false)) {
+                engine_queue_construction(db, world->player_nation.id, sp->id, "HUB",
+                                          hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
             y += ui_s(28);
         } else {
             ui_draw_text(i18n_t("Select one of your provinces on the map to build.",
@@ -1511,8 +1573,8 @@ static bool draw_side_drawer(HudState *hud,
         y += ui_s(8);
 
         if (world->construction_count == 0) {
-            ui_draw_text(i18n_t("Queue is empty. Use +CIV / +MIL / +INF above or in inspector.",
-                                "Очередь пуста. Жмите +ГЗ / +ВЗ / +ИНФ выше или в инспекторе."),
+            ui_draw_text(i18n_t("Queue is empty. Build CIV/MIL/INF/RAIL/HUB above or in inspector.",
+                                "Очередь пуста. Стройте ГЗ/ВЗ/ИНФ/ЖД/ЦС выше или в инспекторе."),
                          x, y + ui_s(10), 11, COL_TEXT_DIM);
         } else {
             int card_h = ui_s(58);
@@ -1526,24 +1588,40 @@ static bool draw_side_drawer(HudState *hud,
 
             for (int i = hud->construction_scroll; i < world->construction_count && y + card_h <= max_y; i++) {
                 const DbConstructionItem *it = &world->construction_queue[i];
+                bool is_rail  = (strcmp(it->building_type, "RAIL") == 0);
+                bool is_hub   = (strcmp(it->building_type, "HUB") == 0);
                 bool is_infra = (strcmp(it->building_type, "INFRA") == 0);
                 bool is_mil   = (strcmp(it->building_type, "MIL") == 0);
-                Color bcol = is_infra ? COL_BLUE : (is_mil ? COL_GREEN : COL_ACCENT);
+                Color bcol = is_rail ? (Color){154, 186, 214, 255}
+                           : (is_hub ? (Color){82, 186, 162, 255}
+                           : (is_infra ? COL_BLUE
+                           : (is_mil ? COL_GREEN : COL_ACCENT)));
+                HudIconType bicon = is_rail ? ICON_RAIL
+                                  : (is_hub ? ICON_HUB
+                                  : (is_infra ? ICON_INFRA
+                                  : (is_mil ? ICON_MIL_FACTORY : ICON_CIV_FACTORY)));
 
                 Rectangle card = {(float)x, (float)y, (float)w, (float)card_h};
                 DrawRectangleRec(card, COL_BG_CARD);
                 DrawRectangleLinesEx(card, 1.0f, COL_BORDER);
                 DrawRectangle(x, y, ui_s(4), card_h, bcol);
 
-                draw_hud_icon(is_infra ? ICON_INFRA : (is_mil ? ICON_MIL_FACTORY : ICON_CIV_FACTORY),
-                              (float)(x + ui_s(10)), (float)(y + ui_s(7)), (float)ui_s(16));
+                draw_hud_icon(bicon, (float)(x + ui_s(10)), (float)(y + ui_s(7)), (float)ui_s(16));
 
-                char title_ln[128];
-                snprintf(title_ln, sizeof(title_ln), "%s  —  %s",
-                         i18n_province_name(it->province_name),
-                         is_infra ? i18n_t("Infrastructure", "Инфраструктура")
-                                  : (is_mil ? i18n_t("MIL Factory", "Военный завод")
-                                            : i18n_t("CIV Factory", "Гражд. фабрика")));
+                char title_ln[160];
+                if (is_rail) {
+                    snprintf(title_ln, sizeof(title_ln), "%s ↔ %s  —  %s",
+                             i18n_province_name(it->province_name),
+                             i18n_province_name(it->target_name),
+                             i18n_t("Railway", "Ж/Д"));
+                } else {
+                    snprintf(title_ln, sizeof(title_ln), "%s  —  %s",
+                             i18n_province_name(it->province_name),
+                             is_hub ? i18n_t("Supply Hub", "Центр снабжения")
+                                    : (is_infra ? i18n_t("Infrastructure", "Инфраструктура")
+                                                : (is_mil ? i18n_t("MIL Factory", "Военный завод")
+                                                          : i18n_t("CIV Factory", "Гражд. фабрика"))));
+                }
                 ui_draw_text(title_ln, x + ui_s(32), y + ui_s(8), 12, COL_TEXT);
 
                 char info_ln[64];

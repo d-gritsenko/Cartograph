@@ -1103,7 +1103,8 @@ int engine_queue_construction(HoIDB *db,
     if (!db || nation_id <= 0 || province_id <= 0 || !building_type) return -1;
     if (strcmp(building_type, "CIV") != 0 &&
         strcmp(building_type, "MIL") != 0 &&
-        strcmp(building_type, "INFRA") != 0) {
+        strcmp(building_type, "INFRA") != 0 &&
+        strcmp(building_type, "HUB") != 0) {
         return -1;
     }
 
@@ -1120,7 +1121,29 @@ int engine_queue_construction(HoIDB *db,
     }
 
     bool is_infra = (strcmp(building_type, "INFRA") == 0);
+    bool is_hub   = (strcmp(building_type, "HUB") == 0);
     bool is_mil   = (strcmp(building_type, "MIL") == 0);
+
+    if (is_hub) {
+        int queued_hub = 0;
+        sqlite3_stmt *s_cnt = NULL;
+        if (sqlite3_prepare_v2(db_raw_handle(db),
+                "SELECT COUNT(*) FROM construction_queue "
+                "WHERE province_id = ?1 AND building_type = 'HUB';",
+                -1, &s_cnt, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_cnt, 1, province_id);
+            if (sqlite3_step(s_cnt) == SQLITE_ROW) queued_hub = sqlite3_column_int(s_cnt, 0);
+            sqlite3_finalize(s_cnt);
+        }
+        if (provs[pi].has_supply_hub || queued_hub > 0) {
+            if (out_msg && msg_sz > 0) {
+                snprintf(out_msg, msg_sz, "%s",
+                         et("Supply hub already built or queued",
+                            "Центр снабжения уже есть или в очереди"));
+            }
+            return -1;
+        }
+    }
 
     /* Reject queuing INFRA past level 5 (including already queued INFRA in same province) */
     if (is_infra) {
@@ -1144,13 +1167,13 @@ int engine_queue_construction(HoIDB *db,
         }
     }
 
-    double cost = is_infra ? 300.0 : (is_mil ? 600.0 : 900.0);
+    double cost = is_hub ? 400.0 : (is_infra ? 300.0 : (is_mil ? 600.0 : 900.0));
 
     if (db_begin(db) != 0) return -1;
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db_raw_handle(db),
-            "INSERT INTO construction_queue (nation_id, province_id, building_type, progress, cost) "
-            "VALUES (?1, ?2, ?3, 0.0, ?4);",
+            "INSERT INTO construction_queue (nation_id, province_id, target_province_id, building_type, progress, cost) "
+            "VALUES (?1, ?2, NULL, ?3, 0.0, ?4);",
             -1, &stmt, NULL) != SQLITE_OK) {
         db_rollback(db);
         return -1;
@@ -1169,9 +1192,149 @@ int engine_queue_construction(HoIDB *db,
     if (out_msg && msg_sz > 0) {
         if (g_engine_ru) {
             snprintf(out_msg, msg_sz, "В очереди стройки: %s (0 ПВ)",
-                     is_infra ? "инфраструктура" : (is_mil ? "военный завод" : "гражданская фабрика"));
+                     is_hub ? "центр снабжения" : (is_infra ? "инфраструктура" : (is_mil ? "военный завод" : "гражданская фабрика")));
         } else {
             snprintf(out_msg, msg_sz, "Queued %s in %s (0 PP)", building_type, provs[pi].name);
+        }
+    }
+    return 0;
+}
+
+int engine_queue_rail_construction(HoIDB *db,
+                                   int nation_id,
+                                   int province_a_id,
+                                   int province_b_id,
+                                   char *out_msg,
+                                   size_t msg_sz) {
+    if (!db || nation_id <= 0 || province_a_id <= 0) return -1;
+
+    DbProvince provs[128];
+    int pcount = 0;
+    DbNeighbor nbrs[512];
+    int ncount = 0;
+    if (db_load_provinces(db, provs, 128, &pcount) != 0 ||
+        db_load_neighbors(db, nbrs, 512, &ncount) != 0) {
+        return -1;
+    }
+
+    int pa_idx = find_province_idx(provs, pcount, province_a_id);
+    if (pa_idx < 0 || provs[pa_idx].controller_id != nation_id) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Must control province to build railway", "Нужно контролировать провинцию"));
+        }
+        return -1;
+    }
+
+    /* If province_b_id == 0, auto-pick the weakest adjacent friendly rail link (< 5) */
+    int target_b = province_b_id;
+    int chosen_rail = 99;
+    if (target_b <= 0) {
+        for (int e = 0; e < ncount; e++) {
+            int other = 0;
+            if (nbrs[e].province_a_id == province_a_id) other = nbrs[e].province_b_id;
+            else if (nbrs[e].province_b_id == province_a_id) other = nbrs[e].province_a_id;
+            if (other == 0) continue;
+
+            int ob_idx = find_province_idx(provs, pcount, other);
+            if (ob_idx < 0 || provs[ob_idx].controller_id != nation_id) continue;
+
+            int queued = 0;
+            sqlite3_stmt *sc = NULL;
+            if (sqlite3_prepare_v2(db_raw_handle(db),
+                    "SELECT COUNT(*) FROM construction_queue "
+                    "WHERE building_type = 'RAIL' "
+                    "  AND ((province_id = ?1 AND target_province_id = ?2) "
+                    "    OR (province_id = ?2 AND target_province_id = ?1));",
+                    -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, province_a_id);
+                sqlite3_bind_int(sc, 2, other);
+                if (sqlite3_step(sc) == SQLITE_ROW) queued = sqlite3_column_int(sc, 0);
+                sqlite3_finalize(sc);
+            }
+            if (nbrs[e].rail_level + queued < 5 && nbrs[e].rail_level < chosen_rail) {
+                chosen_rail = nbrs[e].rail_level;
+                target_b = other;
+            }
+        }
+    }
+
+    if (target_b <= 0) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("All adjacent railways are already max (5)",
+                        "Все соседние ж/д уже максимальны (ур. 5)"));
+        }
+        return -1;
+    }
+
+    int pb_idx = find_province_idx(provs, pcount, target_b);
+    if (pb_idx < 0 || provs[pb_idx].controller_id != nation_id) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Must control both provinces for railway",
+                        "Нужно контролировать обе провинции для ж/д"));
+        }
+        return -1;
+    }
+
+    int edge_rail = -1;
+    for (int e = 0; e < ncount; e++) {
+        if ((nbrs[e].province_a_id == province_a_id && nbrs[e].province_b_id == target_b) ||
+            (nbrs[e].province_a_id == target_b && nbrs[e].province_b_id == province_a_id)) {
+            edge_rail = nbrs[e].rail_level;
+            break;
+        }
+    }
+    if (edge_rail < 0) return -1;
+
+    int queued = 0;
+    sqlite3_stmt *sc = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "SELECT COUNT(*) FROM construction_queue "
+            "WHERE building_type = 'RAIL' "
+            "  AND ((province_id = ?1 AND target_province_id = ?2) "
+            "    OR (province_id = ?2 AND target_province_id = ?1));",
+            -1, &sc, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(sc, 1, province_a_id);
+        sqlite3_bind_int(sc, 2, target_b);
+        if (sqlite3_step(sc) == SQLITE_ROW) queued = sqlite3_column_int(sc, 0);
+        sqlite3_finalize(sc);
+    }
+    if (edge_rail + queued >= 5) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Railway is already at max level (5)",
+                        "Железная дорога уже максимальна (ур. 5)"));
+        }
+        return -1;
+    }
+
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "INSERT INTO construction_queue (nation_id, province_id, target_province_id, building_type, progress, cost) "
+            "VALUES (?1, ?2, ?3, 'RAIL', 0.0, 200.0);",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_int(stmt, 2, province_a_id);
+    sqlite3_bind_int(stmt, 3, target_b);
+    int ok = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(stmt);
+
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        if (!g_engine_ru) {
+            snprintf(out_msg, msg_sz, "Queued railway %s <-> %s (lvl %d->%d)",
+                     provs[pa_idx].name, provs[pb_idx].name, edge_rail, edge_rail + 1);
+        } else {
+            snprintf(out_msg, msg_sz, "В очереди ж/д: ур. %d→%d (0 ПВ)", edge_rail, edge_rail + 1);
         }
     }
     return 0;
@@ -1390,7 +1553,7 @@ static int step_economy_and_production(HoIDB *db,
 
         sqlite3_stmt *s_cq = NULL;
         if (sqlite3_prepare_v2(conn,
-                "SELECT id, province_id, building_type, progress, cost "
+                "SELECT id, province_id, COALESCE(target_province_id, 0), building_type, progress, cost "
                 "FROM construction_queue WHERE nation_id = ?1 ORDER BY id;",
                 -1, &s_cq, NULL) != SQLITE_OK) {
             continue;
@@ -1399,13 +1562,19 @@ static int step_economy_and_production(HoIDB *db,
         while (civ_left > 0 && sqlite3_step(s_cq) == SQLITE_ROW) {
             int cqid = sqlite3_column_int(s_cq, 0);
             int pid = sqlite3_column_int(s_cq, 1);
-            const unsigned char *bt = sqlite3_column_text(s_cq, 2);
-            double prog = sqlite3_column_double(s_cq, 3);
-            double cost = sqlite3_column_double(s_cq, 4);
-            bool is_mil = (bt && strcmp((const char *)bt, "MIL") == 0);
+            int tid = sqlite3_column_int(s_cq, 2);
+            const unsigned char *bt = sqlite3_column_text(s_cq, 3);
+            double prog = sqlite3_column_double(s_cq, 4);
+            double cost = sqlite3_column_double(s_cq, 5);
+            bool is_mil   = (bt && strcmp((const char *)bt, "MIL") == 0);
+            bool is_infra = (bt && strcmp((const char *)bt, "INFRA") == 0);
+            bool is_hub   = (bt && strcmp((const char *)bt, "HUB") == 0);
+            bool is_rail  = (bt && strcmp((const char *)bt, "RAIL") == 0);
 
             int pidx = find_province_idx(provs, prov_count, pid);
-            if (pidx < 0 || provs[pidx].controller_id != nid) {
+            int tidx = is_rail ? find_province_idx(provs, prov_count, tid) : pidx;
+            if (pidx < 0 || provs[pidx].controller_id != nid ||
+                (is_rail && (tidx < 0 || provs[tidx].controller_id != nid))) {
                 sqlite3_stmt *s_del = NULL;
                 if (sqlite3_prepare_v2(conn, "DELETE FROM construction_queue WHERE id = ?1;", -1, &s_del, NULL) == SQLITE_OK) {
                     sqlite3_bind_int(s_del, 1, cqid);
@@ -1417,24 +1586,39 @@ static int step_economy_and_production(HoIDB *db,
 
             int use_civ = civ_left >= 10 ? 10 : civ_left;
             civ_left -= use_civ;
-            bool is_infra = (bt && strcmp((const char *)bt, "INFRA") == 0);
             int infra = provs[pidx].infrastructure;
             if (infra < 0) infra = 0;
             if (infra > 5) infra = 5;
-            /* Output = assigned_civ * 1.0 * (1 + infra * 0.1) -> MIL 600 = 40d at infra 5, CIV 900 = 60d */
+            /* Output = assigned_civ * 1.0 * (1 + infra * 0.1) */
             prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1);
 
             if (prog >= cost) {
-                const char *sql_fin = is_infra
-                    ? "UPDATE provinces SET infrastructure = MIN(5, infrastructure + 1) WHERE id = ?1;"
-                    : (is_mil
-                        ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
-                        : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;");
-                sqlite3_stmt *s_fin = NULL;
-                if (sqlite3_prepare_v2(conn, sql_fin, -1, &s_fin, NULL) == SQLITE_OK) {
-                    sqlite3_bind_int(s_fin, 1, pid);
-                    sqlite3_step(s_fin);
-                    sqlite3_finalize(s_fin);
+                if (is_rail) {
+                    sqlite3_stmt *s_fin = NULL;
+                    if (sqlite3_prepare_v2(conn,
+                            "UPDATE province_neighbors SET rail_level = MIN(5, rail_level + 1) "
+                            "WHERE (province_a_id = ?1 AND province_b_id = ?2) "
+                            "   OR (province_a_id = ?2 AND province_b_id = ?1);",
+                            -1, &s_fin, NULL) == SQLITE_OK) {
+                        sqlite3_bind_int(s_fin, 1, pid);
+                        sqlite3_bind_int(s_fin, 2, tid);
+                        sqlite3_step(s_fin);
+                        sqlite3_finalize(s_fin);
+                    }
+                } else {
+                    const char *sql_fin = is_hub
+                        ? "UPDATE provinces SET has_supply_hub = 1 WHERE id = ?1;"
+                        : (is_infra
+                            ? "UPDATE provinces SET infrastructure = MIN(5, infrastructure + 1) WHERE id = ?1;"
+                            : (is_mil
+                                ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
+                                : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;"));
+                    sqlite3_stmt *s_fin = NULL;
+                    if (sqlite3_prepare_v2(conn, sql_fin, -1, &s_fin, NULL) == SQLITE_OK) {
+                        sqlite3_bind_int(s_fin, 1, pid);
+                        sqlite3_step(s_fin);
+                        sqlite3_finalize(s_fin);
+                    }
                 }
                 sqlite3_stmt *s_del = NULL;
                 if (sqlite3_prepare_v2(conn, "DELETE FROM construction_queue WHERE id = ?1;", -1, &s_del, NULL) == SQLITE_OK) {
@@ -1442,9 +1626,16 @@ static int step_economy_and_production(HoIDB *db,
                     sqlite3_step(s_del);
                     sqlite3_finalize(s_del);
                 }
-                char ev[160];
-                snprintf(ev, sizeof(ev), "%s finished +1 %s factory in %s",
-                         nations[ni].tag, is_infra ? "INFRA" : (is_mil ? "MIL" : "CIV"), provs[pidx].name);
+                char ev[180];
+                if (is_rail) {
+                    snprintf(ev, sizeof(ev), "%s upgraded railway %s - %s",
+                             nations[ni].tag, provs[pidx].name, provs[tidx].name);
+                } else {
+                    snprintf(ev, sizeof(ev), "%s finished +1 %s factory in %s",
+                             nations[ni].tag,
+                             is_hub ? "HUB" : (is_infra ? "INFRA" : (is_mil ? "MIL" : "CIV")),
+                             provs[pidx].name);
+                }
                 log_event(db, "BUILD", ev);
             } else {
                 sqlite3_stmt *s_upd = NULL;
@@ -1600,9 +1791,25 @@ int engine_step_day(HoIDB *db) {
     bool destroyed[512];
     memset(destroyed, 0, sizeof(destroyed));
 
-    /* Attrition (lethal in encirclement) & paid manpower/equipment reinforcement */
+    /* Compute per-province railroad/hub supply ratio (0.0 encircled .. 1.0 full) */
+    double prov_sup_ratio[128];
+    for (int p = 0; p < prov_count; p++) prov_sup_ratio[p] = 1.0;
+    for (int ni = 0; ni < nation_count; ni++) {
+        DbProvinceSupply ps[128];
+        int psc = 0;
+        if (db_compute_nation_supply(db, nations[ni].id, ps, 128, &psc) == 0) {
+            for (int k = 0; k < psc; k++) {
+                int pi = find_province_idx(provs, prov_count, ps[k].province_id);
+                if (pi >= 0) prov_sup_ratio[pi] = ps[k].ratio;
+            }
+        }
+    }
+
+    /* Attrition (lethal in encirclement, soft in overloaded rail) & paid reinforcement */
     for (int i = 0; i < unit_count; i++) {
         double max_hp = units[i].max_hp > 1.0 ? units[i].max_hp : 100.0;
+        int up_idx = find_province_idx(provs, prov_count, units[i].province_id);
+        double sup_r = (up_idx >= 0) ? prov_sup_ratio[up_idx] : 1.0;
         if (units[i].is_encircled) {
             double prev_hp = units[i].hp;
             units[i].hp -= 3.5;
@@ -1619,15 +1826,30 @@ int engine_step_day(HoIDB *db) {
                 record_unit_losses(db, &units[i], prev_hp - units[i].hp, 0);
             }
         } else if (units[i].target_province_id == 0) {
-            double org_cap = units[i].max_org * (0.40 + 0.60 * units[i].equip_ratio);
+            double org_cap = units[i].max_org * (0.40 + 0.60 * units[i].equip_ratio)
+                                              * (0.35 + 0.65 * sup_r);
             if (units[i].org < org_cap) {
-                units[i].org += 3.5;
+                units[i].org += 3.5 * (0.30 + 0.70 * sup_r);
                 if (units[i].org > org_cap) units[i].org = org_cap;
+            } else if (sup_r < 0.70 && units[i].org > org_cap) {
+                units[i].org -= 1.0;
+            }
+
+            /* Soft supply attrition when overloaded below 50% supply */
+            if (sup_r > 0.0 && sup_r < 0.50) {
+                double prev_hp = units[i].hp;
+                units[i].hp -= (0.50 - sup_r) * 2.0;
+                units[i].equip_ratio -= 0.008;
+                if (units[i].equip_ratio < 0.15) units[i].equip_ratio = 0.15;
+                if (units[i].hp < 10.0) units[i].hp = 10.0;
+                if (prev_hp - units[i].hp > 0.0) {
+                    record_unit_losses(db, &units[i], prev_hp - units[i].hp, 0);
+                }
             }
 
             bool need_hp = (units[i].hp < max_hp - 0.05);
             bool need_eq = (units[i].equip_ratio < 0.999);
-            if (need_hp || need_eq) {
+            if ((need_hp || need_eq) && sup_r >= 0.50) {
                 int ni = find_nation_idx(nations, nation_count, units[i].nation_id);
                 DbEquipmentStock st = {0};
                 if (ni >= 0 && db_get_equipment_stock(db, units[i].nation_id, &st) == 0) {
@@ -1763,10 +1985,13 @@ int engine_step_day(HoIDB *db) {
                 double d_max_hp = units[di].max_hp > 1.0 ? units[di].max_hp : 100.0;
                 double d_hard = unit_hardness(units[di].req_inf_kit, units[di].req_tank);
                 double d_eq_mult = 0.35 + 0.65 * units[di].equip_ratio;
+                int dp_idx = find_province_idx(provs, prov_count, units[di].province_id);
+                double d_sup_r = (dp_idx >= 0) ? prov_sup_ratio[dp_idx] : 1.0;
+                double d_sup_mult = units[di].is_encircled ? 0.50 : (0.65 + 0.35 * d_sup_r);
                 double eff_def = units[di].soft_defense * (1.0 - atk_hard)
                                + units[di].hard_defense * atk_hard;
                 double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
-                             * (units[di].is_encircled ? 0.50 : 1.0)
+                             * d_sup_mult
                              * terr_bonus;
                 total_def_str += d_str;
                 avg_def_hard += d_hard;
@@ -1778,8 +2003,11 @@ int engine_step_day(HoIDB *db) {
 
             double eff_atk = units[i].soft_attack * (1.0 - avg_def_hard)
                            + units[i].hard_attack * avg_def_hard;
+            int ap_idx = find_province_idx(provs, prov_count, units[i].province_id);
+            double a_sup_r = (ap_idx >= 0) ? prov_sup_ratio[ap_idx] : 1.0;
+            double a_sup_mult = units[i].is_encircled ? 0.50 : (0.65 + 0.35 * a_sup_r);
             double atk_str = eff_atk * (units[i].hp / atk_max_hp) * atk_eq_mult
-                           * (units[i].is_encircled ? 0.50 : 1.0)
+                           * a_sup_mult
                            * (has_river ? 0.75 : 1.0);
 
             double total_org_to_def = (atk_str / (eff_total_def + 8.0)) * 9.5;

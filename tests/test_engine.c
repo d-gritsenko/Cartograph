@@ -215,6 +215,52 @@ int main(void) {
     assert(mil_after == mil_before + 1);
     assert(bav_infra_after == 5);
 
+    /* Supply network construction: RAIL (200 cost, 0 PP) & HUB (400 cost, 0 PP) */
+    DbNeighbor nbrs_b[512];
+    int nb_cnt = 0;
+    assert(db_load_neighbors(db, nbrs_b, 512, &nb_cnt) == 0);
+    int rail_before = -1;
+    for (int i = 0; i < nb_cnt; i++) {
+        if ((nbrs_b[i].province_a_id == 16 && nbrs_b[i].province_b_id == 20) ||
+            (nbrs_b[i].province_a_id == 20 && nbrs_b[i].province_b_id == 16)) {
+            rail_before = nbrs_b[i].rail_level;
+            break;
+        }
+    }
+    assert(rail_before >= 1 && rail_before < 5);
+
+    DbNation ger_r0 = {0}, ger_r1 = {0};
+    assert(db_get_nation_by_tag(db, "GER", &ger_r0) == 0);
+    assert(engine_queue_rail_construction(db, ger.id, 16, 20, msg, sizeof(msg)) == 0);
+    assert(engine_queue_construction(db, ger.id, 20, "HUB", msg, sizeof(msg)) == 0);
+    assert(db_get_nation_by_tag(db, "GER", &ger_r1) == 0);
+    assert(ger_r1.political_power == ger_r0.political_power);
+
+    /* Check duplicate HUB rejected */
+    assert(engine_queue_construction(db, ger.id, 20, "HUB", msg, sizeof(msg)) != 0);
+
+    for (int d = 0; d < 35; d++) {
+        assert(engine_step_day(db) == 0);
+    }
+    assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
+    assert(cq_cnt == 0);
+
+    assert(db_load_neighbors(db, nbrs_b, 512, &nb_cnt) == 0);
+    int rail_after = -1;
+    for (int i = 0; i < nb_cnt; i++) {
+        if ((nbrs_b[i].province_a_id == 16 && nbrs_b[i].province_b_id == 20) ||
+            (nbrs_b[i].province_a_id == 20 && nbrs_b[i].province_b_id == 16)) {
+            rail_after = nbrs_b[i].rail_level;
+            break;
+        }
+    }
+    assert(rail_after == rail_before + 1);
+
+    assert(db_load_provinces(db, provs, 128, &pcount) == 0);
+    int aus_hub = 0;
+    for (int i = 0; i < pcount; i++) if (provs[i].id == 20) aus_hub = provs[i].has_supply_hub;
+    assert(aus_hub == 1);
+
     /* War summary & equipment casualties check */
     DbWarParticipant side_a[16], side_b[16];
     int ca = 0, cb = 0;

@@ -242,7 +242,8 @@ static void ensure_construction_infra_check(HoIDB *db) {
     bool needs_rebuild = false;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
         const unsigned char *sql_txt = sqlite3_column_text(stmt, 0);
-        if (sql_txt && strstr((const char *)sql_txt, "INFRA") == NULL) {
+        if (sql_txt && (strstr((const char *)sql_txt, "RAIL") == NULL ||
+                        strstr((const char *)sql_txt, "target_province_id") == NULL)) {
             needs_rebuild = true;
         }
     }
@@ -255,12 +256,13 @@ static void ensure_construction_infra_check(HoIDB *db) {
             "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
             "  nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
             "  province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,"
-            "  building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'INFRA')),"
+            "  target_province_id INTEGER REFERENCES provinces(id) ON DELETE CASCADE,"
+            "  building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'INFRA', 'RAIL', 'HUB')),"
             "  progress REAL NOT NULL DEFAULT 0.0,"
             "  cost REAL NOT NULL DEFAULT 600.0"
             ");"
-            "INSERT INTO construction_queue (id, nation_id, province_id, building_type, progress, cost) "
-            "SELECT id, nation_id, province_id, building_type, progress, cost FROM construction_queue_old;"
+            "INSERT INTO construction_queue (id, nation_id, province_id, target_province_id, building_type, progress, cost) "
+            "SELECT id, nation_id, province_id, NULL, building_type, progress, cost FROM construction_queue_old;"
             "DROP TABLE construction_queue_old;"
             "CREATE INDEX IF NOT EXISTS idx_construction_queue_nation_id ON construction_queue(nation_id);"
             "COMMIT;");
@@ -277,6 +279,8 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
 
     /* Safe migrations for older saved campaign databases */
     bool added_infra = ensure_column_exists(db, "provinces", "infrastructure", "INTEGER NOT NULL DEFAULT 3");
+    bool added_hub   = ensure_column_exists(db, "provinces", "has_supply_hub", "INTEGER NOT NULL DEFAULT 0");
+    bool added_rail  = ensure_column_exists(db, "province_neighbors", "rail_level", "INTEGER NOT NULL DEFAULT 1");
     ensure_construction_infra_check(db);
     ensure_column_exists(db, "units", "equip_ratio", "REAL NOT NULL DEFAULT 1.0");
     ensure_column_exists(db, "war_casualties", "inf_kit_lost", "INTEGER NOT NULL DEFAULT 0");
@@ -327,6 +331,35 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
             "  ELSE 3 "
             "END;";
         if (exec_simple(db, sql_infra) != 0) {
+            return -1;
+        }
+    }
+
+    /* Seed initial Supply Hubs (all capitals + key strategic rail hubs) and Railroad levels */
+    if (count == 0 || added_hub) {
+        const char *sql_hubs =
+            "UPDATE provinces SET has_supply_hub = 1 "
+            "WHERE id IN (SELECT capital_province_id FROM nations WHERE capital_province_id IS NOT NULL) "
+            "   OR id IN (9, 10, 14, 15, 16, 18, 19, 21, 30, 32, 35, 42, 45, 46, 47, 52, 56, 57, 58, 59, 61, 63, 64);";
+        if (exec_simple(db, sql_hubs) != 0) {
+            return -1;
+        }
+    }
+    if (count == 0 || added_rail) {
+        const char *sql_rails =
+            "UPDATE province_neighbors "
+            "SET rail_level = MIN(5, MAX(1, MIN("
+            "    (SELECT infrastructure FROM provinces WHERE id = province_a_id),"
+            "    (SELECT infrastructure FROM provinces WHERE id = province_b_id)"
+            ")));"
+            "UPDATE province_neighbors SET rail_level = 2 "
+            "WHERE (province_a_id=2 AND province_b_id=3) OR (province_a_id=3 AND province_b_id=2) "
+            "   OR (province_a_id=2 AND province_b_id=8) OR (province_a_id=8 AND province_b_id=2) "
+            "   OR (province_a_id=24 AND province_b_id=64) OR (province_a_id=64 AND province_b_id=24) "
+            "   OR (province_a_id=25 AND province_b_id=27) OR (province_a_id=27 AND province_b_id=25) "
+            "   OR (province_a_id=27 AND province_b_id=28) OR (province_a_id=28 AND province_b_id=27) "
+            "   OR (province_a_id=40 AND province_b_id=41) OR (province_a_id=41 AND province_b_id=40);";
+        if (exec_simple(db, sql_rails) != 0) {
             return -1;
         }
     }
@@ -783,7 +816,7 @@ int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_co
     }
     const char *sql =
         "SELECT id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, "
-        "infrastructure, steel, oil, rubber, center_x, center_y, polygon_json "
+        "infrastructure, has_supply_hub, steel, oil, rubber, center_x, center_y, polygon_json "
         "FROM provinces ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -805,12 +838,13 @@ int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_co
             p->factories_civ = sqlite3_column_int(stmt, 5);
             p->factories_mil = sqlite3_column_int(stmt, 6);
             p->infrastructure = sqlite3_column_int(stmt, 7);
-            p->steel = sqlite3_column_int(stmt, 8);
-            p->oil = sqlite3_column_int(stmt, 9);
-            p->rubber = sqlite3_column_int(stmt, 10);
-            p->center_x = sqlite3_column_double(stmt, 11);
-            p->center_y = sqlite3_column_double(stmt, 12);
-            copy_str(p->polygon_json, sizeof(p->polygon_json), sqlite3_column_text(stmt, 13));
+            p->has_supply_hub = sqlite3_column_int(stmt, 8);
+            p->steel = sqlite3_column_int(stmt, 9);
+            p->oil = sqlite3_column_int(stmt, 10);
+            p->rubber = sqlite3_column_int(stmt, 11);
+            p->center_x = sqlite3_column_double(stmt, 12);
+            p->center_y = sqlite3_column_double(stmt, 13);
+            copy_str(p->polygon_json, sizeof(p->polygon_json), sqlite3_column_text(stmt, 14));
             count++;
         }
     }
@@ -933,7 +967,7 @@ int db_load_neighbors(HoIDB *db, DbNeighbor *out_arr, int max_count, int *out_co
         return -1;
     }
     const char *sql =
-        "SELECT province_a_id, province_b_id, has_river "
+        "SELECT province_a_id, province_b_id, has_river, rail_level "
         "FROM province_neighbors "
         "WHERE province_a_id < province_b_id "
         "ORDER BY province_a_id, province_b_id;";
@@ -951,6 +985,7 @@ int db_load_neighbors(HoIDB *db, DbNeighbor *out_arr, int max_count, int *out_co
             nb->province_a_id = sqlite3_column_int(stmt, 0);
             nb->province_b_id = sqlite3_column_int(stmt, 1);
             nb->has_river = sqlite3_column_int(stmt, 2);
+            nb->rail_level = sqlite3_column_int(stmt, 3);
             count++;
         }
     }
@@ -1531,9 +1566,11 @@ int db_load_construction_queue(HoIDB *db, int nation_id, DbConstructionItem *out
     }
 
     const char *sql =
-        "SELECT cq.id, cq.nation_id, cq.province_id, p.name, cq.building_type, cq.progress, cq.cost, p.infrastructure "
+        "SELECT cq.id, cq.nation_id, cq.province_id, COALESCE(cq.target_province_id, 0), "
+        "       p.name, COALESCE(tp.name, ''), cq.building_type, cq.progress, cq.cost, p.infrastructure "
         "FROM construction_queue cq "
         "JOIN provinces p ON p.id = cq.province_id "
+        "LEFT JOIN provinces tp ON tp.id = cq.target_province_id "
         "WHERE cq.nation_id = ?1 "
         "ORDER BY cq.id;";
     sqlite3_stmt *stmt = NULL;
@@ -1552,11 +1589,13 @@ int db_load_construction_queue(HoIDB *db, int nation_id, DbConstructionItem *out
             it->id = sqlite3_column_int(stmt, 0);
             it->nation_id = sqlite3_column_int(stmt, 1);
             it->province_id = sqlite3_column_int(stmt, 2);
-            copy_str(it->province_name, sizeof(it->province_name), sqlite3_column_text(stmt, 3));
-            copy_str(it->building_type, sizeof(it->building_type), sqlite3_column_text(stmt, 4));
-            it->progress = sqlite3_column_double(stmt, 5);
-            it->cost = sqlite3_column_double(stmt, 6);
-            it->province_infra = sqlite3_column_int(stmt, 7);
+            it->target_province_id = sqlite3_column_int(stmt, 3);
+            copy_str(it->province_name, sizeof(it->province_name), sqlite3_column_text(stmt, 4));
+            copy_str(it->target_name, sizeof(it->target_name), sqlite3_column_text(stmt, 5));
+            copy_str(it->building_type, sizeof(it->building_type), sqlite3_column_text(stmt, 6));
+            it->progress = sqlite3_column_double(stmt, 7);
+            it->cost = sqlite3_column_double(stmt, 8);
+            it->province_infra = sqlite3_column_int(stmt, 9);
             int take = civ_left >= 10 ? 10 : (civ_left > 0 ? civ_left : 0);
             it->assigned_civ = take;
             civ_left -= take;
@@ -1569,6 +1608,139 @@ int db_load_construction_queue(HoIDB *db, int nation_id, DbConstructionItem *out
         return -1;
     }
     *out_count = count;
+    return 0;
+}
+
+int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr, int max_count, int *out_count) {
+    if (!db || nation_id <= 0 || !out_arr || !out_count || max_count <= 0) return -1;
+    *out_count = 0;
+
+    DbProvince provs[128];
+    int pcount = 0;
+    DbNeighbor nbrs[512];
+    int ncount = 0;
+    if (db_load_provinces(db, provs, 128, &pcount) != 0 ||
+        db_load_neighbors(db, nbrs, 512, &ncount) != 0) {
+        return -1;
+    }
+
+    /* Find nation capital */
+    int cap_id = 0;
+    sqlite3_stmt *sc = NULL;
+    if (sqlite3_prepare_v2(db->conn, "SELECT COALESCE(capital_province_id, 0) FROM nations WHERE id = ?1;",
+                           -1, &sc, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(sc, 1, nation_id);
+        if (sqlite3_step(sc) == SQLITE_ROW) cap_id = sqlite3_column_int(sc, 0);
+        sqlite3_finalize(sc);
+    }
+
+    /* Sum unit supply demand per province for this nation */
+    double demand[128];
+    memset(demand, 0, sizeof(demand));
+    sqlite3_stmt *sd = NULL;
+    if (sqlite3_prepare_v2(db->conn,
+            "SELECT u.province_id, SUM(ut.supply_use) "
+            "FROM units u JOIN unit_templates ut ON ut.id = u.template_id "
+            "WHERE u.nation_id = ?1 GROUP BY u.province_id;",
+            -1, &sd, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(sd, 1, nation_id);
+        while (sqlite3_step(sd) == SQLITE_ROW) {
+            int pid = sqlite3_column_int(sd, 0);
+            double use = sqlite3_column_double(sd, 1);
+            for (int i = 0; i < pcount; i++) {
+                if (provs[i].id == pid) { demand[i] = use; break; }
+            }
+        }
+        sqlite3_finalize(sd);
+    }
+
+    /* Best-capacity Dijkstra from capital across friendly-controlled provinces */
+    double best_cap[128];
+    int best_hops[128];
+    int best_rail[128];
+    bool settled[128];
+    for (int i = 0; i < pcount; i++) {
+        best_cap[i] = -1.0;
+        best_hops[i] = -1;
+        best_rail[i] = 0;
+        settled[i] = false;
+    }
+
+    int cap_idx = -1;
+    for (int i = 0; i < pcount; i++) {
+        if (provs[i].id == cap_id && provs[i].controller_id == nation_id) {
+            cap_idx = i;
+            break;
+        }
+    }
+    if (cap_idx >= 0) {
+        best_hops[cap_idx] = 0;
+        best_rail[cap_idx] = 5;
+        best_cap[cap_idx]  = 6.0 + 5.0 * 3.0; /* Capital hub: 21.0 base */
+
+        for (int iter = 0; iter < pcount; iter++) {
+            int u = -1;
+            double u_best = -1.0;
+            for (int i = 0; i < pcount; i++) {
+                if (!settled[i] && provs[i].controller_id == nation_id && best_cap[i] > u_best) {
+                    u_best = best_cap[i];
+                    u = i;
+                }
+            }
+            if (u < 0) break;
+            settled[u] = true;
+
+            for (int e = 0; e < ncount; e++) {
+                int other_id = 0;
+                if (nbrs[e].province_a_id == provs[u].id) other_id = nbrs[e].province_b_id;
+                else if (nbrs[e].province_b_id == provs[u].id) other_id = nbrs[e].province_a_id;
+                if (other_id == 0) continue;
+
+                int v = -1;
+                for (int i = 0; i < pcount; i++) {
+                    if (provs[i].id == other_id) { v = i; break; }
+                }
+                if (v < 0 || provs[v].controller_id != nation_id || settled[v]) continue;
+
+                int edge_rail = nbrs[e].rail_level;
+                if (edge_rail < 0) edge_rail = 0;
+                if (edge_rail > 5) edge_rail = 5;
+                int c_rail = best_rail[u] < edge_rail ? best_rail[u] : edge_rail;
+                int c_hops = best_hops[u] + 1;
+                double base = (provs[v].id == cap_id) ? 6.0 : (provs[v].has_supply_hub ? 4.5 : 2.0);
+                double c_cap = base + (double)c_rail * 3.0 - (double)c_hops * 0.8;
+                if (c_cap < 2.0) c_cap = 2.0;
+
+                if (c_cap > best_cap[v]) {
+                    best_cap[v] = c_cap;
+                    best_hops[v] = c_hops;
+                    best_rail[v] = c_rail;
+                }
+            }
+        }
+    }
+
+    int out_n = 0;
+    for (int i = 0; i < pcount && out_n < max_count; i++) {
+        if (provs[i].controller_id != nation_id) continue;
+        DbProvinceSupply *ps = &out_arr[out_n++];
+        ps->province_id = provs[i].id;
+        ps->hops = best_hops[i];
+        ps->path_rail = best_rail[i];
+        ps->capacity = best_cap[i] > 0.0 ? best_cap[i] : 0.0;
+        ps->demand = demand[i];
+        if (ps->capacity <= 0.0) {
+            ps->ratio = 0.0;
+        } else if (ps->demand <= ps->capacity || ps->demand <= 0.01) {
+            ps->ratio = 1.0;
+        } else {
+            double r = ps->capacity / ps->demand;
+            if (r < 0.15) r = 0.15;
+            if (r > 1.0) r = 1.0;
+            ps->ratio = r;
+        }
+    }
+    *out_count = out_n;
     return 0;
 }
 

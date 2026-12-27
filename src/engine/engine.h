@@ -100,6 +100,13 @@ int engine_queue_construction(HoIDB *db,
                               char *out_msg,
                               size_t msg_sz);
 
+int engine_queue_rail_construction(HoIDB *db,
+                                   int nation_id,
+                                   int province_a_id,
+                                   int province_b_id,
+                                   char *out_msg,
+                                   size_t msg_sz);
+
 int engine_cancel_construction(HoIDB *db,
                                int nation_id,
                                int queue_id,

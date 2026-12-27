@@ -103,6 +103,47 @@ int main(void) {
     assert(db_commit(db) == 0);
     assert(encircled == 0);
 
+    /* Supply hubs & railroad capacity solver check */
+    DbProvinceSupply ger_sup[128];
+    int ger_sup_cnt = 0;
+    assert(db_compute_nation_supply(db, ger.id, ger_sup, 128, &ger_sup_cnt) == 0);
+    assert(ger_sup_cnt == 8);
+    double cap_cap = 0.0, cap_far = 0.0;
+    for (int i = 0; i < ger_sup_cnt; i++) {
+        if (ger_sup[i].province_id == 17) { /* Brandenburg (capital) */
+            assert(ger_sup[i].hops == 0);
+            assert(ger_sup[i].ratio == 1.0);
+            cap_cap = ger_sup[i].capacity;
+        } else if (ger_sup[i].province_id == 14) { /* Rhineland (further from capital) */
+            assert(ger_sup[i].hops > 0);
+            cap_far = ger_sup[i].capacity;
+        }
+    }
+    assert(cap_cap > cap_far);
+
+    /* Stacking many divisions on a low-rail province drops ratio below 1.0 */
+    assert(db_begin(db) == 0);
+    assert(sqlite3_exec(db_raw_handle(db),
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES "
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
+        "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(db_compute_nation_supply(db, ger.id, ger_sup, 128, &ger_sup_cnt) == 0);
+    double r_overload = 1.0;
+    for (int i = 0; i < ger_sup_cnt; i++) {
+        if (ger_sup[i].province_id == 14) r_overload = ger_sup[i].ratio;
+    }
+    assert(r_overload < 1.0);
+    assert(db_rollback(db) == 0);
+
     /* Test 1: Cut-off exclave (East Prussia = 21) becomes encircled until Danzig Corridor (30) opens */
     assert(db_begin(db) == 0);
     assert(sqlite3_exec(db_raw_handle(db),

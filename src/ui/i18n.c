@@ -501,7 +501,28 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         return;
     }
 
-    /* "<TAG> finished +1 <CIV|MIL> factory in <PROV>" */
+    /* "<TAG> upgraded railway <A> - <B>" */
+    const char *ur = strstr(raw, " upgraded railway ");
+    if (ur) {
+        char tag[16] = {0}, pa[64] = {0}, pb[64] = {0};
+        size_t lt = (size_t)(ur - raw);
+        const char *sep = strstr(ur + 18, " - ");
+        if (lt < sizeof(tag) && sep) {
+            memcpy(tag, raw, lt);
+            size_t la = (size_t)(sep - (ur + 18));
+            if (la < sizeof(pa)) {
+                memcpy(pa, ur + 18, la);
+                snprintf(pb, sizeof(pb), "%s", sep + 3);
+                snprintf(out, (size_t)out_sz, "%s улучшила ж/д %s ↔ %s",
+                         i18n_nation_short(tag),
+                         i18n_province_name(pa),
+                         i18n_province_name(pb));
+                return;
+            }
+        }
+    }
+
+    /* "<TAG> finished +1 <CIV|MIL|INFRA|HUB> factory in <PROV>" */
     const char *ff = strstr(raw, " finished +1 ");
     const char *fin = ff ? strstr(ff, " factory in ") : NULL;
     if (ff && fin) {
@@ -509,13 +530,15 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         size_t lt = (size_t)(ff - raw);
         if (lt < sizeof(tag)) {
             memcpy(tag, raw, lt);
+            bool is_hub = strstr(ff, "HUB") != NULL;
             bool is_infra = strstr(ff, "INFRA") != NULL;
             bool is_mil = strstr(ff, "MIL") != NULL;
             const char *pname = fin + 12;
-            snprintf(out, (size_t)out_sz, "%s построила +1 %s в %s",
+            snprintf(out, (size_t)out_sz, "%s построила %s в %s",
                      i18n_nation_short(tag),
-                     is_infra ? "ур. инфраструктуры"
-                              : (is_mil ? "военный завод" : "гражданскую фабрику"),
+                     is_hub ? "центр снабжения"
+                            : (is_infra ? "+1 ур. инфраструктуры"
+                                        : (is_mil ? "+1 военный завод" : "+1 гражданскую фабрику")),
                      i18n_province_name(pname));
             return;
         }

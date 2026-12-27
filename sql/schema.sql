@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS provinces (
     factories_civ INTEGER NOT NULL DEFAULT 0,
     factories_mil INTEGER NOT NULL DEFAULT 0,
     infrastructure INTEGER NOT NULL DEFAULT 3 CHECK (infrastructure >= 0 AND infrastructure <= 5),
+    has_supply_hub INTEGER NOT NULL DEFAULT 0 CHECK (has_supply_hub IN (0, 1)),
     steel INTEGER NOT NULL DEFAULT 0,
     oil INTEGER NOT NULL DEFAULT 0,
     rubber INTEGER NOT NULL DEFAULT 0,
@@ -40,6 +41,7 @@ CREATE TABLE IF NOT EXISTS province_neighbors (
     province_a_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
     province_b_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
     has_river INTEGER NOT NULL DEFAULT 0 CHECK (has_river IN (0, 1)),
+    rail_level INTEGER NOT NULL DEFAULT 1 CHECK (rail_level >= 0 AND rail_level <= 5),
     PRIMARY KEY (province_a_id, province_b_id),
     CHECK (province_a_id <> province_b_id)
 );
@@ -160,7 +162,8 @@ CREATE TABLE IF NOT EXISTS construction_queue (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
     province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
-    building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'INFRA')),
+    target_province_id INTEGER REFERENCES provinces(id) ON DELETE CASCADE,
+    building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'INFRA', 'RAIL', 'HUB')),
     progress REAL NOT NULL DEFAULT 0.0,
     cost REAL NOT NULL DEFAULT 600.0
 );

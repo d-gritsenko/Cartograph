@@ -27,6 +27,7 @@ typedef struct {
     int factories_civ;
     int factories_mil;
     int infrastructure;
+    int has_supply_hub;
     int steel;
     int oil;
     int rubber;
@@ -103,11 +104,22 @@ typedef struct {
 } DbTrainingItem;
 
 typedef struct {
+    int province_id;
+    int hops;          /* distance from capital, -1 if disconnected */
+    int path_rail;     /* bottleneck railroad level 0..5 along best path */
+    double capacity;   /* available supply capacity */
+    double demand;     /* sum of friendly unit supply_use in this province */
+    double ratio;      /* 0.0 (cut off) .. 1.0 (fully supplied) */
+} DbProvinceSupply;
+
+typedef struct {
     int id;
     int nation_id;
     int province_id;
+    int target_province_id; /* used when building_type == 'RAIL' */
     char province_name[64];
-    char building_type[8]; /* CIV, MIL, INFRA */
+    char target_name[64];
+    char building_type[8]; /* CIV, MIL, INFRA, RAIL, HUB */
     double progress;
     double cost;
     int assigned_civ; /* computed at load time for UI display */
@@ -123,6 +135,7 @@ typedef struct {
     int factories_civ;
     int factories_mil;
     int infrastructure;
+    int has_supply_hub;
     int steel;
     int oil;
     int rubber;
@@ -181,6 +194,7 @@ typedef struct {
     int province_a_id;
     int province_b_id;
     int has_river;
+    int rail_level;
 } DbNeighbor;
 
 typedef struct {
@@ -238,6 +252,7 @@ int db_set_game_day(HoIDB *db, int day);
 
 int db_update_supply(HoIDB *db, int *out_encircled_count);
 int db_get_supplied_provinces(HoIDB *db, int nation_id, int *out_ids, int max_ids, int *out_count);
+int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr, int max_count, int *out_count);
 
 int db_set_province_controller(HoIDB *db, int province_id, int new_controller_id);
 int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation);

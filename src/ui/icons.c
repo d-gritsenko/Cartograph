@@ -187,5 +187,28 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             DrawLineEx((Vector2){cx, y + size * 0.56f}, (Vector2){cx, y + size * 0.80f}, 2.0f, mark);
             break;
         }
+        case ICON_RAIL: {
+            /* Parallel steel rails with timber ties */
+            Color tie = (Color){146, 114, 78, 255};
+            Color rail = (Color){212, 218, 228, 255};
+            float t = size * 0.10f;
+            if (t < 1.3f) t = 1.3f;
+            for (int i = 0; i < 3; i++) {
+                float ty = y + size * (0.24f + 0.26f * (float)i);
+                DrawLineEx((Vector2){x + size * 0.14f, ty}, (Vector2){x + size * 0.86f, ty}, t, tie);
+            }
+            DrawLineEx((Vector2){x + size * 0.30f, y + size * 0.12f}, (Vector2){x + size * 0.30f, y + size * 0.88f}, t, rail);
+            DrawLineEx((Vector2){x + size * 0.70f, y + size * 0.12f}, (Vector2){x + size * 0.70f, y + size * 0.88f}, t, rail);
+            break;
+        }
+        case ICON_HUB: {
+            /* Supply Hub depot diamond with teal-gold core */
+            Color outer = (Color){82, 186, 162, 255};
+            Color core = (Color){229, 192, 123, 255};
+            DrawPoly((Vector2){cx, cy}, 4, r * 1.05f, 45.0f, outer);
+            DrawPoly((Vector2){cx, cy}, 4, r * 0.52f, 45.0f, (Color){22, 28, 34, 255});
+            DrawCircle((int)cx, (int)cy, r * 0.26f, core);
+            break;
+        }
     }
 }
