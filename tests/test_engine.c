@@ -75,6 +75,16 @@ int main(void) {
     
     assert(engine_adjust_template_equip(db, tpls[0].id, "TANK", -1, msg, sizeof(msg)) == 0);
 
+    assert(engine_adjust_template_equip(db, tpls[0].id, "TANK", -100, msg, sizeof(msg)) == 0);
+    assert(engine_adjust_template_equip(db, tpls[0].id, "TRUCK", -100, msg, sizeof(msg)) == 0);
+    assert(engine_adjust_template_equip(db, tpls[0].id, "INF_KIT", -100, msg, sizeof(msg)) == 0);
+    assert(db_load_unit_templates(db, tpls, 16, &tcount) == 0);
+    assert(tpls[0].req_tank == 0);
+    assert(tpls[0].req_truck == 0);
+    assert(tpls[0].req_inf_kit == 200);
+    assert(tpls[0].prod_cost > 0.0);
+    assert(engine_adjust_template_equip(db, tpls[0].id, "INF_KIT", 4, msg, sizeof(msg)) == 0);
+
     
     DbNation ger_before = {0}, ger_after = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger_before) == 0);

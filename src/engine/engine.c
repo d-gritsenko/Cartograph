@@ -1822,11 +1822,23 @@ static int step_economy_and_production(HoIDB *db,
     return 0;
 }
 
+static int are_neighbors_mem(const DbNeighbor *neighbors, int neighbor_count, int a, int b) {
+    for (int i = 0; i < neighbor_count; i++) {
+        if ((neighbors[i].province_a_id == a && neighbors[i].province_b_id == b) ||
+            (neighbors[i].province_a_id == b && neighbors[i].province_b_id == a)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int step_ai_orders(HoIDB *db,
                           const DbNation *nations,
                           int nation_count,
                           const DbProvince *provs,
                           int prov_count,
+                          const DbNeighbor *neighbors,
+                          int neighbor_count,
                           DbUnit *units,
                           int unit_count) {
     sqlite3 *conn = db_raw_handle(db);
@@ -1876,7 +1888,7 @@ static int step_ai_orders(HoIDB *db,
             int best_target = 0;
             int best_score = 9999;
             if (cap_threatened && units[u].province_id != cap_id &&
-                db_are_neighbors(db, units[u].province_id, cap_id, NULL) == 1) {
+                are_neighbors_mem(neighbors, neighbor_count, units[u].province_id, cap_id)) {
                 best_target = cap_id;
             } else {
                 for (int e = 0; e < edge_count; e++) {
@@ -1899,7 +1911,7 @@ static int step_ai_orders(HoIDB *db,
             
             if (best_target == 0) {
                 for (int e = 0; e < edge_count; e++) {
-                    if (db_are_neighbors(db, units[u].province_id, edges[e].province_id, NULL) == 1) {
+                    if (are_neighbors_mem(neighbors, neighbor_count, units[u].province_id, edges[e].province_id)) {
                         int pi = find_province_idx(provs, prov_count, edges[e].province_id);
                         if (pi >= 0 && provs[pi].controller_id == nations[ni].id) {
                             best_target = edges[e].province_id;
@@ -1978,7 +1990,7 @@ int engine_step_day(HoIDB *db) {
     }
 
     
-    if (step_ai_orders(db, nations, nation_count, provs, prov_count, units, unit_count) != 0) {
+    if (step_ai_orders(db, nations, nation_count, provs, prov_count, neighbors, neighbor_count, units, unit_count) != 0) {
         db_rollback(db);
         return -1;
     }

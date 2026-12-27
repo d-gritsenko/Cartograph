@@ -1239,10 +1239,12 @@ static bool draw_side_drawer(HudState *hud,
                 const char *ru;
                 HudIconType icon;
                 int val;
+                int min_val;
+                int max_val;
             } reqs[] = {
-                {"INF_KIT", "Inf. Equipment",  "Пех. снаряжение", ICON_INF_KIT, ut->req_inf_kit},
-                {"TRUCK",   "Trucks",          "Грузовики",       ICON_TRUCK,   ut->req_truck},
-                {"TANK",    "Tanks",           "Танки",           ICON_TANK,    ut->req_tank}
+                {"INF_KIT", "Inf. Equipment",  "Пех. снаряжение", ICON_INF_KIT, ut->req_inf_kit, 200, 2000},
+                {"TRUCK",   "Trucks",          "Грузовики",       ICON_TRUCK,   ut->req_truck,   0,   200},
+                {"TANK",    "Tanks",           "Танки",           ICON_TANK,    ut->req_tank,    0,   200}
             };
             for (int q = 0; q < 3; q++) {
                 int rh = ui_s(32);
@@ -1254,7 +1256,8 @@ static bool draw_side_drawer(HudState *hud,
                 ui_draw_text(i18n_t(reqs[q].en, reqs[q].ru), x + ui_s(32), y + ui_s(9), 12, COL_TEXT);
 
                 float bx = (float)(x + w - ui_s(122));
-                if (ui_button((Rectangle){bx, (float)(y + ui_s(5)), (float)ui_s(26), (float)ui_s(22)}, "-", false)) {
+                bool can_dec = reqs[q].val > reqs[q].min_val;
+                if (ui_button((Rectangle){bx, (float)(y + ui_s(5)), (float)ui_s(26), (float)ui_s(22)}, "-", can_dec) && can_dec) {
                     engine_adjust_template_equip(db, ut->id, reqs[q].code, -1,
                                                  hud->status_msg, sizeof(hud->status_msg));
                     hud->status_timer = 2.0f;
@@ -1265,7 +1268,8 @@ static bool draw_side_drawer(HudState *hud,
                 int qw = ui_measure_text(qb, 12);
                 ui_draw_text(qb, (int)(bx + (float)ui_s(30)) + (ui_s(56) - qw) / 2,
                              y + ui_s(9), 12, COL_ACCENT);
-                if (ui_button((Rectangle){bx + (float)ui_s(90), (float)(y + ui_s(5)), (float)ui_s(26), (float)ui_s(22)}, "+", false)) {
+                bool can_inc = reqs[q].val < reqs[q].max_val;
+                if (ui_button((Rectangle){bx + (float)ui_s(90), (float)(y + ui_s(5)), (float)ui_s(26), (float)ui_s(22)}, "+", can_inc) && can_inc) {
                     engine_adjust_template_equip(db, ut->id, reqs[q].code, 1,
                                                  hud->status_msg, sizeof(hud->status_msg));
                     hud->status_timer = 2.0f;
