@@ -89,6 +89,18 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
                             &world->at_war) != 0) {
         return -1;
     }
+
+    world->ally_count = 0;
+    world->enemy_count = 0;
+    for (int i = 0; i < hud->diplomacy_count; i++) {
+        const DbDiplomacy *d = &hud->diplomacy[i];
+        int other = (d->nation_a_id == world->player_nation.id) ? d->nation_b_id : d->nation_a_id;
+        if (strcmp(d->relation_type, "ALLIANCE") == 0 && world->ally_count < MAP_MAX_NATIONS) {
+            world->ally_ids[world->ally_count++] = other;
+        } else if (strcmp(d->relation_type, "WAR") == 0 && world->enemy_count < MAP_MAX_NATIONS) {
+            world->enemy_ids[world->enemy_count++] = other;
+        }
+    }
     return 0;
 }
 

@@ -685,6 +685,42 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
     }
     y += ui_s(20);
 
+    int intel = world_province_intel(world, prov->id);
+    if (intel == 0) {
+        ui_draw_text(i18n_t("Fog of War: no intelligence on divisions.",
+                            "Туман войны: нет данных о дивизиях."),
+                     x, y, 11, COL_TEXT_DIM);
+        return dirty;
+    }
+    if (intel == 1) {
+        int enemy_cnt = 0;
+        bool is_war_prov = false;
+        for (int i = 0; i < world->unit_count; i++) {
+            if (world->units[i].province_id == prov->id) {
+                enemy_cnt++;
+                for (int e = 0; e < world->enemy_count; e++) {
+                    if (world->enemy_ids[e] == world->units[i].nation_id) {
+                        is_war_prov = true;
+                        break;
+                    }
+                }
+            }
+        }
+        char fbuf[128];
+        if (is_war_prov && enemy_cnt > 0) {
+            snprintf(fbuf, sizeof(fbuf),
+                     i18n_t("Border intel: ~%d enemy division(s) (composition hidden)",
+                            "Разведка на границе: обнаружено див.: %d (состав скрыт)"),
+                     enemy_cnt);
+            ui_draw_text(fbuf, x, y, 11, COL_ORANGE);
+        } else {
+            ui_draw_text(i18n_t("Fog of War: division details hidden.",
+                                "Туман войны: состав и численность скрыты."),
+                         x, y, 11, COL_TEXT_DIM);
+        }
+        return dirty;
+    }
+
     int shown = 0;
     Vector2 mouse = GetMousePosition();
     for (int i = 0; i < world->unit_count; i++) {

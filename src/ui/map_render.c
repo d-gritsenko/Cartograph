@@ -223,6 +223,56 @@ bool world_is_province_supplied(const WorldSnapshot *world, int province_id) {
     return false;
 }
 
+static bool world_is_friendly_nation(const WorldSnapshot *world, int nation_id) {
+    if (nation_id <= 0 || world->player_nation.id <= 0) return false;
+    if (nation_id == world->player_nation.id) return true;
+    for (int i = 0; i < world->ally_count; i++) {
+        if (world->ally_ids[i] == nation_id) return true;
+    }
+    return false;
+}
+
+static bool world_is_enemy_nation(const WorldSnapshot *world, int nation_id) {
+    for (int i = 0; i < world->enemy_count; i++) {
+        if (world->enemy_ids[i] == nation_id) return true;
+    }
+    return false;
+}
+
+int world_province_intel(const WorldSnapshot *world, int province_id) {
+    if (!world || world->player_nation.id <= 0) {
+        return 2; /* Menu backdrop / no player nation */
+    }
+    const DbProvince *p = world_find_province(world, province_id);
+    if (!p) return 0;
+
+    if (world_is_friendly_nation(world, p->controller_id)) {
+        return 2;
+    }
+
+    /* Border intel: adjacent to any province controlled by player or ally */
+    for (int i = 0; i < world->neighbor_count; i++) {
+        const DbNeighbor *nb = &world->neighbors[i];
+        int other_id = 0;
+        if (nb->province_a_id == province_id) other_id = nb->province_b_id;
+        else if (nb->province_b_id == province_id) other_id = nb->province_a_id;
+        if (other_id == 0) continue;
+        const DbProvince *op = world_find_province(world, other_id);
+        if (op && world_is_friendly_nation(world, op->controller_id)) {
+            return 1;
+        }
+    }
+
+    /* Also grant full vision if player has any unit present in the province */
+    for (int u = 0; u < world->unit_count; u++) {
+        if (world->units[u].province_id == province_id &&
+            world_is_friendly_nation(world, world->units[u].nation_id)) {
+            return 2;
+        }
+    }
+    return 0;
+}
+
 int map_geometry_build(MapGeometry *geo, const DbProvince *provinces, int province_count) {
     if (!geo || !provinces || province_count <= 0) {
         return -1;
@@ -434,6 +484,11 @@ void map_render_world(const MapGeometry *geo,
             else                  fill = (Color){46, 58, 70, 255};
         }
 
+        if (mode == MAP_MODE_POLITICAL && world->player_nation.id > 0 &&
+            world_province_intel(world, prov->id) == 0) {
+            fill = adjust_color(fill, -15);
+        }
+
         if (prov->id == selected_province_id) {
             fill = adjust_color(fill, 24);
         } else if (prov->id == hovered_province_id) {
@@ -503,10 +558,16 @@ void map_render_world(const MapGeometry *geo,
         }
     }
 
-    /* 5. Unit movement arrows */
+    /* 5. Unit movement arrows (hidden inside Fog of War) */
     for (int u = 0; u < world->unit_count; u++) {
         const DbUnit *unit = &world->units[u];
         if (unit->target_province_id <= 0) {
+            continue;
+        }
+        int from_intel = world_province_intel(world, unit->province_id);
+        int to_intel = world_province_intel(world, unit->target_province_id);
+        if (!world_is_friendly_nation(world, unit->nation_id) &&
+            from_intel < 1 && to_intel < 2) {
             continue;
         }
         const DbProvince *from = world_find_province(world, unit->province_id);
@@ -590,22 +651,31 @@ void map_render_labels(const WorldSnapshot *world,
             }
         }
 
+        int intel = world_province_intel(world, p->id);
+        bool show_badge = (unit_total > 0) &&
+                          (intel >= 2 || (intel == 1 && world_is_enemy_nation(world, unit_nation_id)));
+        bool masked_badge = (intel == 1 && !world_is_friendly_nation(world, unit_nation_id));
+
         float bh = (float)ui_s(badge_fs + 6);
         float badge_top = sc.y - bh * 0.5f;
         float badge_bot = sc.y + bh * 0.5f;
 
-        if (unit_total > 0) {
+        if (show_badge) {
             const DbNation *un = world_find_nation(world, unit_nation_id);
             Color badge_col = un ? map_parse_hex_color(un->color_hex) : (Color){80, 86, 94, 255};
             char buf[24];
-            snprintf(buf, sizeof(buf), "%s %d", lead_code, unit_total);
+            if (masked_badge) {
+                snprintf(buf, sizeof(buf), "? %d", unit_total);
+            } else {
+                snprintf(buf, sizeof(buf), "%s %d", lead_code, unit_total);
+            }
             int nw = ui_measure_text(buf, badge_fs);
             float bw = (float)nw + (float)ui_s(14);
             float min_bw = (float)ui_s(40);
             if (bw < min_bw) bw = min_bw;
             Rectangle box = {sc.x - bw * 0.5f, badge_top, bw, bh};
 
-            if (has_selected_unit) {
+            if (has_selected_unit && !masked_badge) {
                 Rectangle glow = {box.x - 2.0f, box.y - 2.0f, box.width + 4.0f, box.height + 4.0f};
                 DrawRectangleLinesEx(glow, 1.5f, (Color){132, 210, 140, 255});
             }
@@ -613,22 +683,23 @@ void map_render_labels(const WorldSnapshot *world,
             DrawRectangleRec(box, (Color){20, 24, 30, 242});
             DrawRectangle((int)box.x, (int)box.y, ui_s(4), (int)bh, badge_col);
 
-            Color outline = encircled_total > 0 ? (Color){215, 78, 78, 255}
+            Color outline = masked_badge ? (Color){215, 118, 86, 235}
+                          : (encircled_total > 0 ? (Color){215, 78, 78, 255}
                           : (moving_total > 0 ? (Color){132, 196, 138, 255}
-                                              : (Color){135, 146, 160, 220});
+                                              : (Color){135, 146, 160, 220}));
             DrawRectangleLinesEx(box, 1.0f, outline);
 
             int pad_l = ui_s(4);
             int tx = (int)(box.x + (float)pad_l + (bw - (float)pad_l - (float)nw) * 0.5f);
             int ty = (int)(box.y + (bh - (float)ui_s(badge_fs)) * 0.5f);
-            ui_draw_text(buf, tx, ty, badge_fs, (Color){229, 233, 240, 255});
+            ui_draw_text(buf, tx, ty, badge_fs, masked_badge ? (Color){236, 186, 146, 255} : (Color){229, 233, 240, 255});
         }
 
         if (is_capital) {
             float star_r = (float)ui_s(4);
             if (star_r < 3.0f) star_r = 3.0f;
-            float star_y = (unit_total > 0) ? (badge_top - star_r - (float)ui_s(3))
-                                            : (sc.y - (float)ui_s(8));
+            float star_y = show_badge ? (badge_top - star_r - (float)ui_s(3))
+                                      : (sc.y - (float)ui_s(8));
             draw_capital_star((Vector2){sc.x, star_y}, star_r,
                               (Color){229, 192, 123, 255}, (Color){18, 21, 26, 255});
 
@@ -646,8 +717,8 @@ void map_render_labels(const WorldSnapshot *world,
             const char *pname = i18n_province_name(p->name);
             int tw = ui_measure_text(pname, prov_fs);
             int tx = (int)(sc.x - (float)tw * 0.5f);
-            int ty = (unit_total > 0) ? (int)(badge_bot + (float)ui_s(3))
-                                      : (int)(sc.y + (float)ui_s(4));
+            int ty = show_badge ? (int)(badge_bot + (float)ui_s(3))
+                                : (int)(sc.y + (float)ui_s(4));
             ui_draw_text(pname, tx + 1, ty + 1, prov_fs, (Color){12, 14, 18, 225});
             ui_draw_text(pname, tx, ty, prov_fs, (Color){222, 228, 238, 230});
         }

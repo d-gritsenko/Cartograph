@@ -53,6 +53,10 @@ typedef struct {
     int war_side_b_count;
     int supplied_ids[MAP_MAX_PROVINCES];
     int supplied_count;
+    int ally_ids[MAP_MAX_NATIONS];
+    int ally_count;
+    int enemy_ids[MAP_MAX_NATIONS];
+    int enemy_count;
     DbNation player_nation;
     DbNationEconomy player_econ;
     DbEquipmentStock player_equip;
@@ -93,5 +97,7 @@ Color map_parse_hex_color(const char *hex);
 const DbNation *world_find_nation(const WorldSnapshot *world, int nation_id);
 const DbProvince *world_find_province(const WorldSnapshot *world, int province_id);
 bool world_is_province_supplied(const WorldSnapshot *world, int province_id);
+/* Fog of War: 2 = full (own/ally), 1 = border intel (adjacent), 0 = fogged */
+int world_province_intel(const WorldSnapshot *world, int province_id);
 
 #endif
