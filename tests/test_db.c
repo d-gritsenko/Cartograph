@@ -59,10 +59,10 @@ int main(void) {
     assert(db_load_nations(db, nations, 32, &nation_count) == 0);
     assert(nation_count == 23);
 
-    DbProvince provinces[64];
+    DbProvince provinces[128];
     int prov_count = 0;
-    assert(db_load_provinces(db, provinces, 64, &prov_count) == 0);
-    assert(prov_count == 47);
+    assert(db_load_provinces(db, provinces, 128, &prov_count) == 0);
+    assert(prov_count == 65);
 
     DbNation ger = {0}, pol = {0}, sov = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
@@ -135,13 +135,13 @@ int main(void) {
     assert(ep_idx >= 0 && units[ep_idx].is_encircled == 0);
     assert(count_events_of_type(db, "CAPTURE") == 1);
 
-    /* Test 2: Crimea pocket (Eastern Ukraine = 46 falls -> Crimea-Don = 47 encircled) */
+    /* Test 2: Crimea pocket (Donbass = 57 falls -> Crimea-Don = 47 encircled) */
     assert(db_begin(db) == 0);
     assert(db_set_game_day(db, 10) == 0);
     assert(sqlite3_exec(db_raw_handle(db),
-        "UPDATE units SET province_id = 44 WHERE province_id = 46 AND nation_id = 2;",
+        "UPDATE units SET province_id = 44 WHERE province_id = 57 AND nation_id = 2;",
         NULL, NULL, NULL) == SQLITE_OK);
-    assert(db_set_province_controller(db, 46, ger.id) == 0);
+    assert(db_set_province_controller(db, 57, ger.id) == 0);
     assert(db_update_supply(db, &encircled) == 0);
     assert(db_commit(db) == 0);
     assert(encircled == 1);
@@ -152,10 +152,10 @@ int main(void) {
     assert(crimea_idx >= 0 && units[crimea_idx].is_encircled == 1);
     assert(moscow_idx >= 0 && units[moscow_idx].is_encircled == 0);
 
-    int supplied[64];
+    int supplied[128];
     int supplied_count = 0;
-    assert(db_get_supplied_provinces(db, sov.id, supplied, 64, &supplied_count) == 0);
-    assert(supplied_count == 4);
+    assert(db_get_supplied_provinces(db, sov.id, supplied, 128, &supplied_count) == 0);
+    assert(supplied_count == 9);
 
     /* Test 3: Rollback preserves ACID consistency */
     assert(db_begin(db) == 0);
@@ -186,7 +186,7 @@ int main(void) {
     char pol_rel[16] = {0};
     assert(db_get_diplomacy_relation(db, ger.id, pol.id, pol_rel, sizeof(pol_rel)) == 0);
     assert(strcmp(pol_rel, "NEUTRAL") == 0);
-    assert(db_load_provinces(db, provinces, 64, &prov_count) == 0);
+    assert(db_load_provinces(db, provinces, 128, &prov_count) == 0);
     for (int i = 0; i < prov_count; i++) {
         assert(provinces[i].owner_id != pol.id);
         assert(provinces[i].controller_id != pol.id);
@@ -208,7 +208,7 @@ int main(void) {
     assert(strcmp(info.nation_tag, "SOV") == 0);
     assert(info.game_day == 18);
     assert(strcmp(info.game_date, "18.09.39") == 0);
-    assert(info.provinces_controlled == 5); /* E.Ukraine captured in Test 2 */
+    assert(info.provinces_controlled == 10); /* 11 SOV minus Donbass (57) captured in Test 2 */
 
     /* Test 6: In-memory manual save/load roundtrip does not overwrite disk until saved */
     const char *snap_path = "build/test_snapshot.db";
@@ -238,6 +238,6 @@ int main(void) {
     assert(info.game_day == 31);
 
     db_close(db);
-    printf("Stage 1 DB tests passed: 47 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
+    printf("DB tests passed: 65 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
     return 0;
 }

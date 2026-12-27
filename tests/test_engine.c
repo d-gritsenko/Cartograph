@@ -149,9 +149,9 @@ int main(void) {
     assert(day == 11);
     assert(strcmp(date_str, "11.09.39") == 0);
 
-    DbProvince provs[64];
+    DbProvince provs[128];
     int pcount = 0;
-    assert(db_load_provinces(db, provs, 64, &pcount) == 0);
+    assert(db_load_provinces(db, provs, 128, &pcount) == 0);
     int krakow_ctrl = 0;
     for (int i = 0; i < pcount; i++) {
         if (provs[i].id == 32) {
@@ -172,7 +172,7 @@ int main(void) {
     DbNation ger_c0 = {0}, ger_c1 = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger_c0) == 0);
     int mil_before = 0;
-    assert(db_load_provinces(db, provs, 64, &pcount) == 0);
+    assert(db_load_provinces(db, provs, 128, &pcount) == 0);
     for (int i = 0; i < pcount; i++) if (provs[i].id == 17) mil_before = provs[i].factories_mil;
 
     assert(engine_build_factory(db, ger.id, 17, true, msg, sizeof(msg)) == 0);
@@ -206,7 +206,7 @@ int main(void) {
     }
     assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
     assert(cq_cnt == 0);
-    assert(db_load_provinces(db, provs, 64, &pcount) == 0);
+    assert(db_load_provinces(db, provs, 128, &pcount) == 0);
     int mil_after = 0, bav_infra_after = 0;
     for (int i = 0; i < pcount; i++) {
         if (provs[i].id == 17) mil_after = provs[i].factories_mil;

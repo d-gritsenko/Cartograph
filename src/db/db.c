@@ -321,6 +321,9 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
             "  WHEN 30 THEN 2 WHEN 33 THEN 2 WHEN 35 THEN 2 WHEN 37 THEN 2 WHEN 38 THEN 2 WHEN 39 THEN 2 "
             "  WHEN 43 THEN 2 WHEN 47 THEN 2 "
             "  WHEN 26 THEN 1 WHEN 29 THEN 1 WHEN 40 THEN 1 WHEN 41 THEN 1 "
+            "  WHEN 48 THEN 1 WHEN 49 THEN 2 WHEN 50 THEN 3 WHEN 51 THEN 1 WHEN 52 THEN 3 WHEN 53 THEN 1 "
+            "  WHEN 54 THEN 2 WHEN 55 THEN 3 WHEN 56 THEN 3 WHEN 57 THEN 3 WHEN 58 THEN 3 WHEN 59 THEN 2 "
+            "  WHEN 60 THEN 2 WHEN 61 THEN 4 WHEN 62 THEN 2 WHEN 63 THEN 4 WHEN 64 THEN 3 WHEN 65 THEN 2 "
             "  ELSE 3 "
             "END;";
         if (exec_simple(db, sql_infra) != 0) {
@@ -1221,10 +1224,12 @@ int db_peek_save_info(const char *db_path, DbSaveInfo *out_info) {
 
 int db_province_region_id(int province_id) {
     /* 1=Western Europe, 2=Scandinavia, 3=Balkans, 4=Eastern Europe */
-    if (province_id >= 25 && province_id <= 29) return 2;
-    if ((province_id >= 22 && province_id <= 24) || (province_id >= 34 && province_id <= 41)) return 3;
+    if ((province_id >= 25 && province_id <= 29) || province_id == 49 || province_id == 51 || province_id == 54) return 2;
+    if ((province_id >= 22 && province_id <= 24) || (province_id >= 34 && province_id <= 41) ||
+        province_id == 53 || (province_id >= 62 && province_id <= 65)) return 3;
     if ((province_id >= 17 && province_id <= 21) || (province_id >= 30 && province_id <= 33) ||
-        (province_id >= 42 && province_id <= 47)) return 4;
+        (province_id >= 42 && province_id <= 48) || province_id == 50 || province_id == 52 ||
+        province_id == 56 || province_id == 57 || province_id == 60) return 4;
     return 1;
 }
 

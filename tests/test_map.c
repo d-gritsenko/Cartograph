@@ -18,11 +18,11 @@ int main(void) {
     DbProvince provinces[MAP_MAX_PROVINCES];
     int prov_count = 0;
     assert(db_load_provinces(db, provinces, MAP_MAX_PROVINCES, &prov_count) == 0);
-    assert(prov_count == 47);
+    assert(prov_count == 65);
 
     MapGeometry geo;
     assert(map_geometry_build(&geo, provinces, prov_count) == 0);
-    assert(geo.geo_count == 47);
+    assert(geo.geo_count == 65);
 
     int center_hits = 0;
     for (int i = 0; i < geo.geo_count; i++) {
@@ -38,7 +38,7 @@ int main(void) {
             center_hits++;
         }
     }
-    assert(center_hits == 47);
+    assert(center_hits == 65);
     assert(map_pick_province(&geo, (Vector2){10.0f, 10.0f}) == 0);
 
     /* Fog of War visibility check for GER (id=1) */
@@ -53,7 +53,7 @@ int main(void) {
     assert(world_province_intel(&snap, 4)  == 0); /* Portugal (distant) -> fogged */
 
     db_close(db);
-    printf("Stage 2 map geometry, hit-test & fog-of-war passed: %d/47 polygons OK.\n",
+    printf("Map geometry, hit-test & fog-of-war passed: %d/65 polygons OK.\n",
            center_hits);
     return 0;
 }
