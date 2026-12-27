@@ -301,7 +301,48 @@ int main(void) {
         if (eunits[i].id == enc_uid) enc_alive = true;
     }
     assert(!enc_alive); /* Encircled unit at 10 HP died within 5 days (-3.5 HP/day) */
+    DbNation enc_ger = {0};
+    assert(db_get_nation_by_tag(enc_db, "GER", &enc_ger) == 0);
+    assert(enc_ger.morale < 77.0); /* suffered -2.0 morale hit from pocket destruction */
     db_close(enc_db);
+
+    /* Verify food starvation drops morale progressively & defensive war rally raises resolve_base */
+    HoIDB *mor_db = NULL;
+    assert(db_open(&mor_db, ":memory:") == 0);
+    assert(db_init_world(mor_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation swe0 = {0}, swe1 = {0}, den0 = {0}, den1 = {0};
+    assert(db_get_nation_by_tag(mor_db, "SWE", &swe0) == 0);
+    assert(db_get_nation_by_tag(mor_db, "DEN", &den0) == 0);
+    /* Test defensive war rally on DOW first, then force SWE starvation in isolation (no capital capture) */
+    assert(sqlite3_exec(db_raw_handle(mor_db),
+        "UPDATE nations SET rally_bonus_applied = 0 WHERE tag = 'DEN';"
+        "UPDATE nations SET political_power = 100.0 WHERE tag = 'SWE';",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_set_diplomacy(mor_db, swe0.id, den0.id, "WAR", msg, sizeof(msg)) == 0);
+    assert(db_get_nation_by_tag(mor_db, "DEN", &den1) == 0);
+    assert(den1.resolve_base == den0.resolve_base + 5.0);
+    assert(engine_set_diplomacy(mor_db, swe0.id, den0.id, "PEACE", msg, sizeof(msg)) == 0);
+
+    assert(sqlite3_exec(db_raw_handle(mor_db),
+        "UPDATE nation_resources SET food_stock = 0.0 WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');"
+        "UPDATE nations SET food_deficit_days = 0 WHERE tag = 'SWE';"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES "
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+
+    for (int d = 0; d < 5; d++) {
+        assert(engine_step_day(mor_db) == 0);
+    }
+    assert(db_get_nation_by_tag(mor_db, "SWE", &swe1) == 0);
+    assert(swe1.food_deficit_days == 5);
+    assert(swe1.morale < swe0.morale - 1.5); /* progressive starvation penalty */
+    assert(swe1.stability < swe0.stability);
+    db_close(mor_db);
 
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",

@@ -210,5 +210,26 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             DrawCircle((int)cx, (int)cy, r * 0.26f, core);
             break;
         }
+        case ICON_STABILITY: {
+            /* Balanced scales representing stability & popular support */
+            Color col = (Color){122, 182, 224, 255};
+            DrawLineEx((Vector2){cx, y + size * 0.16f}, (Vector2){cx, y + size * 0.84f}, 1.8f, col);
+            DrawLineEx((Vector2){x + size * 0.26f, y + size * 0.84f}, (Vector2){x + size * 0.74f, y + size * 0.84f}, 2.0f, col);
+            DrawLineEx((Vector2){x + size * 0.16f, y + size * 0.30f}, (Vector2){x + size * 0.84f, y + size * 0.30f}, 1.8f, col);
+            DrawCircle((int)(x + size * 0.22f), (int)(y + size * 0.52f), size * 0.14f, col);
+            DrawCircle((int)(x + size * 0.78f), (int)(y + size * 0.52f), size * 0.14f, col);
+            break;
+        }
+        case ICON_MORALE: {
+            /* Rally flag / banner representing combat morale */
+            Color pole = (Color){216, 222, 233, 255};
+            Color flag = (Color){229, 192, 123, 255};
+            DrawLineEx((Vector2){x + size * 0.24f, y + size * 0.14f}, (Vector2){x + size * 0.24f, y + size * 0.88f}, 2.0f, pole);
+            DrawTriangle(
+                (Vector2){x + size * 0.26f, y + size * 0.16f},
+                (Vector2){x + size * 0.26f, y + size * 0.58f},
+                (Vector2){x + size * 0.88f, y + size * 0.36f}, flag);
+            break;
+        }
     }
 }

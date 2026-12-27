@@ -53,8 +53,8 @@ static bool ui_button(Rectangle r, const char *label, bool active) {
     return hovered && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
-static void draw_stat_pill(int *px, int y, HudIconType icon, const char *value,
-                           const char *tooltip, int min_w) {
+static void draw_stat_pill_colored(int *px, int y, HudIconType icon, const char *value,
+                                   const char *tooltip, int min_w, Color val_col, Color border_col) {
     int fs = 12;
     int vw = ui_measure_text(value, fs);
     int isz = ui_s(16);
@@ -68,14 +68,19 @@ static void draw_stat_pill(int *px, int y, HudIconType icon, const char *value,
     bool hov = !g_modal_block && CheckCollisionPointRec(m, r);
 
     DrawRectangleRec(r, hov ? COL_BG_BTN_HOV : COL_BG_PILL);
-    DrawRectangleLinesEx(r, 1.0f, hov ? COL_ACCENT : COL_BORDER);
+    DrawRectangleLinesEx(r, 1.0f, hov ? COL_ACCENT : border_col);
     draw_hud_icon(icon, r.x + (float)ui_s(5), r.y + (float)(h - isz) * 0.5f, (float)isz);
-    ui_draw_text(value, (int)r.x + ui_s(25), (int)r.y + (h - ui_s(fs)) / 2, fs, COL_TEXT);
+    ui_draw_text(value, (int)r.x + ui_s(25), (int)r.y + (h - ui_s(fs)) / 2, fs, val_col);
 
     if (hov && tooltip) {
         snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s", tooltip);
     }
     *px += w + ui_s(6);
+}
+
+static void draw_stat_pill(int *px, int y, HudIconType icon, const char *value,
+                           const char *tooltip, int min_w) {
+    draw_stat_pill_colored(px, y, icon, value, tooltip, min_w, COL_TEXT, COL_BORDER);
 }
 
 static Rectangle inspector_rect(int screen_h) {
@@ -225,7 +230,7 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
     ui_draw_text(title_buf, ui_s(26), ui_s(9), 14, COL_TEXT);
     ui_draw_text(i18n_ideology(world->player_nation.ideology), ui_s(26), ui_s(29), 11, COL_TEXT_DIM);
 
-    /* Top bar: PP, Manpower, CIV, MIL (4 resources live inside the dedicated Resources tab) */
+    /* Top bar: PP | Stability | Morale | Manpower | CIV | MIL */
     int px = ui_s(26) + ui_measure_text(title_buf, 14) + ui_s(22);
     if (px < ui_s(260)) px = ui_s(260);
     char buf[32];
@@ -234,6 +239,40 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
     draw_stat_pill(&px, ui_s(12), ICON_PP, buf,
                    i18n_t("Political Power (+1/day): Diplomacy, Factories, Recruitment",
                           "Полит. власть (+1/день): дипломатия, заводы, наём"), 64);
+
+    /* Stability (%) — popular support for ruling party */
+    double stab = world->player_nation.stability;
+    Color stab_col = stab >= 70.0 ? COL_BLUE : (stab >= 45.0 ? COL_TEXT : (stab >= 25.0 ? COL_ORANGE : COL_RED));
+    Color stab_bdr = stab >= 45.0 ? COL_BORDER : stab_col;
+    char stab_tip[220];
+    snprintf(stab_tip, sizeof(stab_tip),
+             i18n_t("Stability: %.0f%% — Popular support for ruling party (war, food, morale)",
+                    "Стабильность: %.0f%% — Поддержка правящей партии народом (война, еда, дух)"),
+             stab);
+    snprintf(buf, sizeof(buf), "%.0f%%", stab);
+    draw_stat_pill_colored(&px, ui_s(12), ICON_STABILITY, buf, stab_tip, 62, stab_col, stab_bdr);
+
+    /* Morale (%) — 4 distinct threshold states */
+    double mor = world->player_nation.morale;
+    const char *mor_state = mor >= 75.0 ? i18n_t("Surge", "Подъём")
+                          : (mor >= 45.0 ? i18n_t("Stable", "Стабильно")
+                          : (mor >= 20.0 ? i18n_t("Shaken", "Надлом")
+                                         : i18n_t("Collapse", "Коллапс")));
+    const char *mor_fx = mor >= 75.0 ? i18n_t("+15% ORG rec., +10% MIL", "+15% восст. ORG, +10% ВЗ")
+                       : (mor >= 45.0 ? i18n_t("No bonuses/penalties", "Базовый режим (без штрафов)")
+                       : (mor >= 20.0 ? i18n_t("-10% ORG, -10% CIV/MIL, -30% MP", "-10% ORG, -10% ГЗ/ВЗ, -30% резерв")
+                                      : i18n_t("-25% Combat/CIV/MIL, auto-cap risk!", "-25% Бой/ГЗ/ВЗ, риск капитуляции!")));
+    Color mor_col = mor >= 75.0 ? COL_GREEN
+                  : (mor >= 45.0 ? COL_TEXT
+                  : (mor >= 20.0 ? COL_ORANGE : COL_RED));
+    Color mor_bdr = (mor >= 45.0 && mor < 75.0) ? COL_BORDER : mor_col;
+    char mor_tip[256];
+    snprintf(mor_tip, sizeof(mor_tip),
+             i18n_t("Morale: %.0f%% [%s] (base %.0f%%) | %s",
+                    "Боевой дух: %.0f%% [%s] (база %.0f%%) | %s"),
+             mor, mor_state, world->player_nation.resolve_base, mor_fx);
+    snprintf(buf, sizeof(buf), "%.0f%%", mor);
+    draw_stat_pill_colored(&px, ui_s(12), ICON_MORALE, buf, mor_tip, 62, mor_col, mor_bdr);
 
     format_manpower(world->player_nation.manpower, buf, sizeof(buf));
     draw_stat_pill(&px, ui_s(12), ICON_MANPOWER, buf,
@@ -1478,16 +1517,21 @@ static bool draw_side_drawer(HudState *hud,
 
         /* 3. Food */
         int food_net = e->food - e->food_demand;
-        snprintf(main_v, sizeof(main_v), "%+d  (%d / %d)", food_net, e->food, e->food_demand);
+        bool food_empty = (e->food_stock <= 0.001);
+        bool food_reserve = (!food_empty && food_net < 0);
+        snprintf(main_v, sizeof(main_v), "%+d  (%s: %.0f)",
+                 food_net, i18n_t("stock", "запас"), e->food_stock);
         snprintf(detail, sizeof(detail), i18n_t(
-            "Farms: %d   |   Army demand: %d   (Plains produce the most)",
-            "Урожай: %d   |   Армия: %d   (Максимум дают равнины)"),
-                 e->food, e->food_demand);
+            "Farms: %d   |   Army: %d   |   Starving days: %d",
+            "Урожай: %d   |   Армия: %d   |   Дней без еды: %d"),
+                 e->food, e->food_demand, world->player_nation.food_deficit_days);
+        const char *food_status = food_empty ? i18n_t("FAMINE", "ГОЛОД")
+                                : (food_reserve ? i18n_t("RESERVES", "ИЗ РЕЗЕРВА")
+                                                : i18n_t("SURPLUS", "ПРОФИЦИТ"));
+        Color food_col = food_empty ? COL_RED : (food_reserve ? COL_ACCENT : COL_GREEN);
         draw_resource_card(x, y, w, ui_s(84), ICON_FOOD,
                            i18n_t("Food", "Продовольствие"),
-                           main_v, detail,
-                           food_net >= 0 ? i18n_t("SURPLUS", "ПРОФИЦИТ") : i18n_t("SHORTAGE", "НЕХВАТКА"),
-                           food_net >= 0 ? COL_GREEN : COL_RED);
+                           main_v, detail, food_status, food_col);
         y += ui_s(94);
 
         /* 4. Budget */

@@ -15,6 +15,13 @@ typedef struct {
     char ideology[24];
     double political_power;
     int manpower;
+    int initial_manpower;
+    double stability;
+    double morale;
+    double resolve_base;
+    double recent_casualties;
+    int food_deficit_days;
+    int rally_bonus_applied;
     int capital_province_id;
     int is_player;
 } DbNation;
@@ -39,6 +46,7 @@ typedef struct {
     int budget_income;
     int army_upkeep;
     double budget_treasury;
+    double food_stock;
 } DbNationEconomy;
 
 typedef struct {

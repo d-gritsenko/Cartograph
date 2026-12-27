@@ -52,6 +52,47 @@ static int find_nation_idx(const DbNation *nations, int n, int id) {
     return -1;
 }
 
+static double morale_org_mult(double morale) {
+    if (morale >= 75.0) return 1.15;
+    if (morale >= 45.0) return 1.00;
+    if (morale >= 20.0) return 0.90;
+    return 0.75;
+}
+
+static double morale_civ_mult(double morale) {
+    if (morale >= 45.0) return 1.00;
+    if (morale >= 20.0) return 0.90;
+    return 0.75;
+}
+
+static double morale_combat_mult(double morale) {
+    return morale < 20.0 ? 0.75 : 1.00;
+}
+
+static double morale_manpower_mult(double morale) {
+    if (morale >= 45.0) return 1.00;
+    if (morale >= 20.0) return 0.70;
+    return 0.40;
+}
+
+static int log_event(HoIDB *db, const char *type, const char *desc);
+
+static void apply_morale_hit(HoIDB *db, int nation_id, double delta, const char *log_desc) {
+    sqlite3 *conn = db_raw_handle(db);
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE nations SET morale = MAX(0.0, MIN(100.0, morale + ?1)) WHERE id = ?2;",
+            -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(s, 1, delta);
+        sqlite3_bind_int(s, 2, nation_id);
+        sqlite3_step(s);
+        sqlite3_finalize(s);
+    }
+    if (log_desc && log_desc[0] != '\0') {
+        log_event(db, "MORALE", log_desc);
+    }
+}
+
 static int find_retreat_province(HoIDB *db,
                                  int nation_id,
                                  int from_prov_id,
@@ -427,6 +468,21 @@ int engine_set_diplomacy(HoIDB *db,
         if (strcmp(action, "WAR") == 0) {
             add_region_escalation(db, reg, 16.0);
             add_nation_threat(db, actor_id, 14.0);
+            /* One-time defensive rally bonus (+5.0 resolve_base) for attacked defender */
+            if (!nations[ti].rally_bonus_applied) {
+                sqlite3_stmt *sr = NULL;
+                if (sqlite3_prepare_v2(conn,
+                        "UPDATE nations SET resolve_base = MIN(100.0, resolve_base + 5.0), "
+                        "morale = MIN(100.0, morale + 2.5), rally_bonus_applied = 1 WHERE id = ?1;",
+                        -1, &sr, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(sr, 1, target_id);
+                    sqlite3_step(sr);
+                    sqlite3_finalize(sr);
+                }
+                char rdesc[160];
+                snprintf(rdesc, sizeof(rdesc), "%s rallied in defense (+5.0 resolve)", nations[ti].tag);
+                log_event(db, "MORALE", rdesc);
+            }
         } else if (strcmp(action, "PEACE") == 0) {
             add_region_escalation(db, reg, -8.0);
             add_nation_threat(db, actor_id, -4.0);
@@ -609,6 +665,17 @@ static void record_unit_losses(HoIDB *db, const DbUnit *u, double hp_lost, int d
 
     if (mp_lost > 0 || div_lost > 0) {
         db_add_casualties(db, u->nation_id, mp_lost, div_lost);
+    }
+    if (mp_lost > 0) {
+        sqlite3_stmt *sr = NULL;
+        if (sqlite3_prepare_v2(db_raw_handle(db),
+                "UPDATE nations SET recent_casualties = recent_casualties + ?1 WHERE id = ?2;",
+                -1, &sr, NULL) == SQLITE_OK) {
+            sqlite3_bind_double(sr, 1, (double)mp_lost);
+            sqlite3_bind_int(sr, 2, u->nation_id);
+            sqlite3_step(sr);
+            sqlite3_finalize(sr);
+        }
     }
     if (inf_lost > 0 || trk_lost > 0 || tnk_lost > 0) {
         db_add_equipment_casualties(db, u->nation_id, inf_lost, trk_lost, tnk_lost);
@@ -1369,25 +1436,14 @@ int engine_cancel_construction(HoIDB *db,
 }
 
 static int step_economy_and_production(HoIDB *db,
-                                       const DbNation *nations,
+                                       DbNation *nations,
                                        int nation_count,
                                        const DbProvince *provs,
                                        int prov_count) {
     sqlite3 *conn = db_raw_handle(db);
     char *err = NULL;
 
-    /* Daily PP and Manpower income for active nations */
-    const char *sql_income =
-        "UPDATE nations "
-        "SET political_power = political_power + 1.0, "
-        "    manpower = manpower + 250 "
-        "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = nations.id);";
-    if (sqlite3_exec(conn, sql_income, NULL, NULL, &err) != SQLITE_OK) {
-        sqlite3_free(err);
-        return -1;
-    }
-
-    /* Update nation budget treasury and food stock from v_nation_economy */
+    /* Update nation budget treasury and food stock from v_nation_economy first */
     const char *sql_res =
         "UPDATE nation_resources "
         "SET budget_treasury = MAX(0.0, budget_treasury + ("
@@ -1402,6 +1458,120 @@ static int step_economy_and_production(HoIDB *db,
     if (sqlite3_exec(conn, sql_res, NULL, NULL, &err) != SQLITE_OK) {
         sqlite3_free(err);
         return -1;
+    }
+
+    /* Update daily Morale (food deficit, recent casualties, threat rally) and Stability */
+    for (int ni = 0; ni < nation_count; ni++) {
+        DbNation *n = &nations[ni];
+        DbNationEconomy econ = {0};
+        if (db_get_nation_economy(db, n->id, &econ) != 0 || econ.provinces_controlled <= 0) {
+            continue;
+        }
+
+        /* One-time rally bonus if a neighboring country has high threat (>= 50) */
+        if (!n->rally_bonus_applied) {
+            int high_threat_nbr = 0;
+            sqlite3_stmt *st = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "SELECT COUNT(*) FROM province_neighbors pn "
+                    "JOIN provinces p1 ON p1.id = pn.province_a_id "
+                    "JOIN provinces p2 ON p2.id = pn.province_b_id "
+                    "JOIN nation_threat nt ON nt.nation_id = p2.controller_id "
+                    "WHERE p1.controller_id = ?1 AND p2.controller_id <> ?1 AND nt.threat_level >= 50.0;",
+                    -1, &st, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(st, 1, n->id);
+                if (sqlite3_step(st) == SQLITE_ROW) high_threat_nbr = sqlite3_column_int(st, 0);
+                sqlite3_finalize(st);
+            }
+            if (high_threat_nbr > 0) {
+                n->resolve_base += 5.0;
+                if (n->resolve_base > 100.0) n->resolve_base = 100.0;
+                n->rally_bonus_applied = 1;
+                char rdesc[160];
+                snprintf(rdesc, sizeof(rdesc), "%s rallied against threat (+5.0 resolve)", n->tag);
+                log_event(db, "MORALE", rdesc);
+            }
+        }
+
+        /* 1. Food effect on morale */
+        int food_net = econ.food - econ.food_demand;
+        if (econ.food_stock <= 0.001) {
+            n->food_deficit_days += 1;
+            int capped_days = n->food_deficit_days < 20 ? n->food_deficit_days : 20;
+            n->morale -= (0.20 + 0.05 * (double)capped_days);
+        } else if (food_net >= 0) {
+            if (econ.food_stock >= 900.0) {
+                n->food_deficit_days = 0;
+            } else if (n->food_deficit_days > 0) {
+                n->food_deficit_days -= 1;
+            }
+            if (econ.food_stock >= 100.0 && n->morale < n->resolve_base) {
+                n->morale += 0.05;
+                if (n->morale > n->resolve_base) n->morale = n->resolve_base;
+            }
+        }
+        /* Note: if food_net < 0 && food_stock > 0, nation lives on reserves (no morale drop) */
+
+        /* 2. Casualties decay & morale pressure */
+        n->recent_casualties *= 0.92;
+        if (n->recent_casualties < 1.0) n->recent_casualties = 0.0;
+        double base_mp = n->initial_manpower > 1 ? (double)n->initial_manpower : (double)(n->manpower > 10000 ? n->manpower : 10000);
+        double cas_pen = 4.0 * (n->recent_casualties / base_mp);
+        if (cas_pen > 0.60) cas_pen = 0.60;
+        n->morale -= cas_pen;
+
+        if (n->morale < 0.0) n->morale = 0.0;
+        if (n->morale > 100.0) n->morale = 100.0;
+
+        /* 3. Stability drifts gently toward morale, food, war & PP balance */
+        int at_war = 0;
+        sqlite3_stmt *sw = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "SELECT COUNT(*) FROM diplomacy WHERE (nation_a_id = ?1 OR nation_b_id = ?1) AND relation_type = 'WAR';",
+                -1, &sw, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(sw, 1, n->id);
+            if (sqlite3_step(sw) == SQLITE_ROW) at_war = sqlite3_column_int(sw, 0);
+            sqlite3_finalize(sw);
+        }
+        double food_stab = (n->food_deficit_days > 0)
+                               ? -(double)(n->food_deficit_days < 16 ? n->food_deficit_days : 16) * 1.5
+                               : 5.0;
+        double target_stab = 50.0 + (n->morale - 50.0) * 0.45 + food_stab
+                           + (at_war > 0 ? -3.0 : 4.0)
+                           + (n->political_power > 50.0 ? 3.0 : 0.0);
+        if (target_stab < 0.0) target_stab = 0.0;
+        if (target_stab > 100.0) target_stab = 100.0;
+        double s_delta = (target_stab - n->stability) * 0.02;
+        if (s_delta > 0.20) s_delta = 0.20;
+        if (s_delta < -0.35) s_delta = -0.35;
+        n->stability += s_delta;
+        if (n->stability < 0.0) n->stability = 0.0;
+        if (n->stability > 100.0) n->stability = 100.0;
+
+        /* Daily PP & morale-scaled Manpower income */
+        int mp_gain = (int)(250.0 * morale_manpower_mult(n->morale) + 0.5);
+        n->political_power += 1.0;
+        n->manpower += mp_gain;
+
+        sqlite3_stmt *sn = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "UPDATE nations SET political_power = ?1, manpower = ?2, "
+                "stability = ?3, morale = ?4, resolve_base = ?5, "
+                "recent_casualties = ?6, food_deficit_days = ?7, rally_bonus_applied = ?8 "
+                "WHERE id = ?9;",
+                -1, &sn, NULL) == SQLITE_OK) {
+            sqlite3_bind_double(sn, 1, n->political_power);
+            sqlite3_bind_int(sn, 2, n->manpower);
+            sqlite3_bind_double(sn, 3, n->stability);
+            sqlite3_bind_double(sn, 4, n->morale);
+            sqlite3_bind_double(sn, 5, n->resolve_base);
+            sqlite3_bind_double(sn, 6, n->recent_casualties);
+            sqlite3_bind_int(sn, 7, n->food_deficit_days);
+            sqlite3_bind_int(sn, 8, n->rally_bonus_applied);
+            sqlite3_bind_int(sn, 9, n->id);
+            sqlite3_step(sn);
+            sqlite3_finalize(sn);
+        }
     }
 
     /* Clamp equipment_production if a nation lost provinces containing MIL factories */
@@ -1442,21 +1612,21 @@ static int step_economy_and_production(HoIDB *db,
         }
     }
 
-    /* Stage 2: Military factories produce equipment directly into stockpile */
+    /* Stage 2: Military factories produce equipment directly into stockpile (morale-scaled) */
     const char *sql_equip =
         "UPDATE equipment_stockpile "
         "SET inf_kit = inf_kit + COALESCE(("
         "      SELECT ep.factories_assigned * 7.0 FROM equipment_production ep "
         "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'INF_KIT'"
-        "    ), 0.0), "
+        "    ), 0.0) * (SELECT CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
         "    trucks = trucks + COALESCE(("
         "      SELECT ep.factories_assigned * 2.5 FROM equipment_production ep "
         "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'TRUCK'"
-        "    ), 0.0), "
+        "    ), 0.0) * (SELECT CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
         "    tanks = tanks + COALESCE(("
         "      SELECT ep.factories_assigned * 0.8 FROM equipment_production ep "
         "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'TANK'"
-        "    ), 0.0) "
+        "    ), 0.0) * (SELECT CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END FROM nations n WHERE n.id = equipment_stockpile.nation_id) "
         "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = equipment_stockpile.nation_id);";
     if (sqlite3_exec(conn, sql_equip, NULL, NULL, &err) != SQLITE_OK) {
         sqlite3_free(err);
@@ -1589,8 +1759,8 @@ static int step_economy_and_production(HoIDB *db,
             int infra = provs[pidx].infrastructure;
             if (infra < 0) infra = 0;
             if (infra > 5) infra = 5;
-            /* Output = assigned_civ * 1.0 * (1 + infra * 0.1) */
-            prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1);
+            /* Output = assigned_civ * 1.0 * (1 + infra * 0.1) * morale_civ_mult */
+            prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1) * morale_civ_mult(nations[ni].morale);
 
             if (prog >= cost) {
                 if (is_rail) {
@@ -1822,14 +1992,25 @@ int engine_step_day(HoIDB *db) {
                 record_unit_losses(db, &units[i], prev_hp > 0.0 ? prev_hp : 0.0, 1);
                 units[i].hp = 0.0;
                 destroyed[i] = true;
+                int eni = find_nation_idx(nations, nation_count, units[i].nation_id);
+                if (eni >= 0) {
+                    nations[eni].morale -= 2.0;
+                    if (nations[eni].morale < 0.0) nations[eni].morale = 0.0;
+                    char edesc[160];
+                    snprintf(edesc, sizeof(edesc), "%s lost a division in an encirclement (-2.0 morale)",
+                             nations[eni].tag);
+                    apply_morale_hit(db, nations[eni].id, -2.0, edesc);
+                }
             } else {
                 record_unit_losses(db, &units[i], prev_hp - units[i].hp, 0);
             }
         } else if (units[i].target_province_id == 0) {
+            int uni = find_nation_idx(nations, nation_count, units[i].nation_id);
+            double m_org = (uni >= 0) ? morale_org_mult(nations[uni].morale) : 1.0;
             double org_cap = units[i].max_org * (0.40 + 0.60 * units[i].equip_ratio)
                                               * (0.35 + 0.65 * sup_r);
             if (units[i].org < org_cap) {
-                units[i].org += 3.5 * (0.30 + 0.70 * sup_r);
+                units[i].org += 3.5 * (0.30 + 0.70 * sup_r) * m_org;
                 if (units[i].org > org_cap) units[i].org = org_cap;
             } else if (sup_r < 0.70 && units[i].org > org_cap) {
                 units[i].org -= 1.0;
@@ -1988,10 +2169,12 @@ int engine_step_day(HoIDB *db) {
                 int dp_idx = find_province_idx(provs, prov_count, units[di].province_id);
                 double d_sup_r = (dp_idx >= 0) ? prov_sup_ratio[dp_idx] : 1.0;
                 double d_sup_mult = units[di].is_encircled ? 0.50 : (0.65 + 0.35 * d_sup_r);
+                int dni = find_nation_idx(nations, nation_count, units[di].nation_id);
+                double d_mor_mult = (dni >= 0) ? morale_combat_mult(nations[dni].morale) : 1.0;
                 double eff_def = units[di].soft_defense * (1.0 - atk_hard)
                                + units[di].hard_defense * atk_hard;
                 double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
-                             * d_sup_mult
+                             * d_sup_mult * d_mor_mult
                              * terr_bonus;
                 total_def_str += d_str;
                 avg_def_hard += d_hard;
@@ -2006,8 +2189,10 @@ int engine_step_day(HoIDB *db) {
             int ap_idx = find_province_idx(provs, prov_count, units[i].province_id);
             double a_sup_r = (ap_idx >= 0) ? prov_sup_ratio[ap_idx] : 1.0;
             double a_sup_mult = units[i].is_encircled ? 0.50 : (0.65 + 0.35 * a_sup_r);
+            int ani = find_nation_idx(nations, nation_count, units[i].nation_id);
+            double a_mor_mult = (ani >= 0) ? morale_combat_mult(nations[ani].morale) : 1.0;
             double atk_str = eff_atk * (units[i].hp / atk_max_hp) * atk_eq_mult
-                           * a_sup_mult
+                           * a_sup_mult * a_mor_mult
                            * (has_river ? 0.75 : 1.0);
 
             double total_org_to_def = (atk_str / (eff_total_def + 8.0)) * 9.5;
@@ -2150,6 +2335,72 @@ int engine_step_day(HoIDB *db) {
     if (db_update_supply(db, NULL) != 0) {
         db_rollback(db);
         return -1;
+    }
+
+    /* Refresh nations so SQL trigger morale/stability updates are visible to collapse check */
+    db_load_nations(db, nations, 32, &nation_count);
+
+    /* Collapse automatic capitulation: morale < 20% AND (capital lost OR < 25% core provinces) */
+    for (int ni = 0; ni < nation_count; ni++) {
+        DbNation *n = &nations[ni];
+        if (n->morale >= 20.0) continue;
+
+        int owned = 0, held_own = 0, cap_held = 0;
+        for (int p = 0; p < prov_count; p++) {
+            if (provs[p].owner_id == n->id) {
+                owned++;
+                if (provs[p].controller_id == n->id) held_own++;
+            }
+            if (provs[p].id == n->capital_province_id && provs[p].controller_id == n->id) {
+                cap_held = 1;
+            }
+        }
+        if (owned <= 0) continue;
+        if (!cap_held || (held_own * 4 < owned)) {
+            int victor_id = 0;
+            sqlite3_stmt *sv = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "SELECT CASE WHEN nation_a_id = ?1 THEN nation_b_id ELSE nation_a_id END "
+                    "FROM diplomacy WHERE (nation_a_id = ?1 OR nation_b_id = ?1) AND relation_type = 'WAR' LIMIT 1;",
+                    -1, &sv, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sv, 1, n->id);
+                if (sqlite3_step(sv) == SQLITE_ROW) victor_id = sqlite3_column_int(sv, 0);
+                sqlite3_finalize(sv);
+            }
+            if (victor_id <= 0) continue;
+
+            sqlite3_stmt *sc = NULL;
+            if (sqlite3_prepare_v2(conn, "DELETE FROM units WHERE nation_id = ?1;", -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
+            }
+            if (sqlite3_prepare_v2(conn, "DELETE FROM production_lines WHERE nation_id = ?1;", -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
+            }
+            if (sqlite3_prepare_v2(conn, "DELETE FROM training_queue WHERE nation_id = ?1;", -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
+            }
+            if (sqlite3_prepare_v2(conn, "DELETE FROM construction_queue WHERE nation_id = ?1;", -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
+            }
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = 0 "
+                    "WHERE (nation_a_id = ?1 OR nation_b_id = ?1) AND relation_type = 'WAR';",
+                    -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
+            }
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE provinces SET owner_id = ?2, controller_id = ?2 WHERE owner_id = ?1 OR controller_id = ?1;",
+                    -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, n->id);
+                sqlite3_bind_int(sc, 2, victor_id);
+                sqlite3_step(sc);
+                sqlite3_finalize(sc);
+            }
+            char cdesc[160];
+            snprintf(cdesc, sizeof(cdesc), "%s (%s) collapsed and capitulated!", n->name, n->tag);
+            log_event(db, "CAPITULATION", cdesc);
+            db_load_provinces(db, provs, 128, &prov_count);
+        }
     }
 
     if (db_commit(db) != 0) {

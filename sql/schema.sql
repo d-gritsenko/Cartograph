@@ -15,6 +15,13 @@ CREATE TABLE IF NOT EXISTS nations (
     ideology TEXT NOT NULL CHECK (ideology IN ('FASCISM', 'COMMUNISM', 'DEMOCRACY', 'NON_ALIGNED')),
     political_power REAL NOT NULL DEFAULT 0.0,
     manpower INTEGER NOT NULL DEFAULT 0,
+    initial_manpower INTEGER NOT NULL DEFAULT 0,
+    stability REAL NOT NULL DEFAULT 65.0,
+    morale REAL NOT NULL DEFAULT 65.0,
+    resolve_base REAL NOT NULL DEFAULT 65.0,
+    recent_casualties REAL NOT NULL DEFAULT 0.0,
+    food_deficit_days INTEGER NOT NULL DEFAULT 0,
+    rally_bonus_applied INTEGER NOT NULL DEFAULT 0,
     capital_province_id INTEGER REFERENCES provinces(id) DEFERRABLE INITIALLY DEFERRED,
     is_player INTEGER NOT NULL DEFAULT 0 CHECK (is_player IN (0, 1))
 );
@@ -224,7 +231,12 @@ SELECT
         SELECT nr.budget_treasury
         FROM nation_resources nr
         WHERE nr.nation_id = n.id
-    ), 250.0) AS budget_treasury
+    ), 250.0) AS budget_treasury,
+    COALESCE((
+        SELECT nr.food_stock
+        FROM nation_resources nr
+        WHERE nr.nation_id = n.id
+    ), 100.0) AS food_stock
 FROM nations n
 LEFT JOIN provinces p ON p.controller_id = n.id
 GROUP BY n.id, n.tag, n.name;
@@ -285,6 +297,33 @@ BEGIN
         ' captured ' || NEW.name || ' from ' ||
         (SELECT tag FROM nations WHERE id = OLD.controller_id)
     );
+
+    -- Morale & stability shock from capturing / losing capitals (+10 / -15) or city/factory provinces (+1 / -1.5)
+    UPDATE nations
+    SET morale = MIN(100.0, morale + CASE
+            WHEN NEW.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id) THEN 10.0
+            WHEN NEW.terrain = 'URBAN' OR NEW.factories_civ > 0 OR NEW.factories_mil > 0 THEN 1.0
+            ELSE 0.0
+        END),
+        stability = MIN(100.0, stability + CASE
+            WHEN NEW.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id) THEN 3.0
+            WHEN NEW.terrain = 'URBAN' OR NEW.factories_civ > 0 OR NEW.factories_mil > 0 THEN 0.4
+            ELSE 0.0
+        END)
+    WHERE id = NEW.controller_id;
+
+    UPDATE nations
+    SET morale = MAX(0.0, morale - CASE
+            WHEN NEW.id = capital_province_id THEN 15.0
+            WHEN NEW.terrain = 'URBAN' OR NEW.factories_civ > 0 OR NEW.factories_mil > 0 THEN 1.5
+            ELSE 0.0
+        END),
+        stability = MAX(0.0, stability - CASE
+            WHEN NEW.id = capital_province_id THEN 6.0
+            WHEN NEW.terrain = 'URBAN' OR NEW.factories_civ > 0 OR NEW.factories_mil > 0 THEN 0.8
+            ELSE 0.0
+        END)
+    WHERE id = OLD.controller_id;
 
     -- Capitulation fires when a nation loses its capital AND either holds no core
     -- provinces or has <= 1/3 of its owned provinces left (for nations with 3+ cores).

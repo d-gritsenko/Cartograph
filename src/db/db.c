@@ -281,6 +281,13 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     bool added_infra = ensure_column_exists(db, "provinces", "infrastructure", "INTEGER NOT NULL DEFAULT 3");
     bool added_hub   = ensure_column_exists(db, "provinces", "has_supply_hub", "INTEGER NOT NULL DEFAULT 0");
     bool added_rail  = ensure_column_exists(db, "province_neighbors", "rail_level", "INTEGER NOT NULL DEFAULT 1");
+    bool added_stab  = ensure_column_exists(db, "nations", "stability", "REAL NOT NULL DEFAULT 65.0");
+    ensure_column_exists(db, "nations", "morale", "REAL NOT NULL DEFAULT 65.0");
+    ensure_column_exists(db, "nations", "resolve_base", "REAL NOT NULL DEFAULT 65.0");
+    ensure_column_exists(db, "nations", "initial_manpower", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "nations", "recent_casualties", "REAL NOT NULL DEFAULT 0.0");
+    ensure_column_exists(db, "nations", "food_deficit_days", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "nations", "rally_bonus_applied", "INTEGER NOT NULL DEFAULT 0");
     ensure_construction_infra_check(db);
     ensure_column_exists(db, "units", "equip_ratio", "REAL NOT NULL DEFAULT 1.0");
     ensure_column_exists(db, "war_casualties", "inf_kit_lost", "INTEGER NOT NULL DEFAULT 0");
@@ -331,6 +338,34 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
             "  ELSE 3 "
             "END;";
         if (exec_simple(db, sql_infra) != 0) {
+            return -1;
+        }
+    }
+
+    /* Seed baseline manpower, stability, morale, and resolve_base on fresh worlds or migrated saves */
+    if (exec_simple(db, "UPDATE nations SET initial_manpower = MAX(10000, manpower) WHERE initial_manpower <= 0;") != 0) {
+        return -1;
+    }
+    if (count == 0 || added_stab) {
+        const char *sql_stab =
+            "UPDATE nations SET "
+            "  stability = CASE tag "
+            "    WHEN 'GER' THEN 78.0 WHEN 'SOV' THEN 72.0 WHEN 'ENG' THEN 76.0 "
+            "    WHEN 'FRA' THEN 54.0 WHEN 'ITA' THEN 66.0 WHEN 'POL' THEN 62.0 "
+            "    WHEN 'SPA' THEN 48.0 WHEN 'SWI' THEN 84.0 WHEN 'SWE' THEN 82.0 "
+            "    WHEN 'NOR' THEN 80.0 WHEN 'DEN' THEN 80.0 "
+            "    ELSE 65.0 END, "
+            "  morale = CASE tag "
+            "    WHEN 'GER' THEN 78.0 WHEN 'SOV' THEN 68.0 WHEN 'POL' THEN 70.0 "
+            "    WHEN 'ENG' THEN 64.0 WHEN 'FRA' THEN 52.0 WHEN 'ITA' THEN 58.0 "
+            "    WHEN 'SPA' THEN 50.0 "
+            "    ELSE 60.0 END, "
+            "  resolve_base = CASE tag "
+            "    WHEN 'GER' THEN 78.0 WHEN 'SOV' THEN 68.0 WHEN 'POL' THEN 70.0 "
+            "    WHEN 'ENG' THEN 64.0 WHEN 'FRA' THEN 52.0 WHEN 'ITA' THEN 58.0 "
+            "    WHEN 'SPA' THEN 50.0 "
+            "    ELSE 60.0 END;";
+        if (exec_simple(db, sql_stab) != 0) {
             return -1;
         }
     }
@@ -577,6 +612,13 @@ static void read_nation_row(sqlite3_stmt *stmt, DbNation *n) {
     n->manpower = sqlite3_column_int(stmt, 6);
     n->capital_province_id = sqlite3_column_int(stmt, 7);
     n->is_player = sqlite3_column_int(stmt, 8);
+    n->initial_manpower = sqlite3_column_int(stmt, 9);
+    n->stability = sqlite3_column_double(stmt, 10);
+    n->morale = sqlite3_column_double(stmt, 11);
+    n->resolve_base = sqlite3_column_double(stmt, 12);
+    n->recent_casualties = sqlite3_column_double(stmt, 13);
+    n->food_deficit_days = sqlite3_column_int(stmt, 14);
+    n->rally_bonus_applied = sqlite3_column_int(stmt, 15);
 }
 
 int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
@@ -585,7 +627,8 @@ int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
     }
     const char *sql =
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
-        "COALESCE(capital_province_id, 0), is_player "
+        "COALESCE(capital_province_id, 0), is_player, "
+        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied "
         "FROM nations WHERE tag = ?1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -611,7 +654,8 @@ int db_get_player_nation(HoIDB *db, DbNation *out_nation) {
     }
     const char *sql =
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
-        "COALESCE(capital_province_id, 0), is_player "
+        "COALESCE(capital_province_id, 0), is_player, "
+        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied "
         "FROM nations WHERE is_player = 1 ORDER BY id LIMIT 1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -734,7 +778,7 @@ int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ) {
     const char *sql =
         "SELECT nation_id, tag, name, provinces_controlled, factories_civ, factories_mil, "
         "steel, oil, rubber, assigned_mil_factories, "
-        "raw_materials, fuel, food, food_demand, budget_income, army_upkeep, budget_treasury "
+        "raw_materials, fuel, food, food_demand, budget_income, army_upkeep, budget_treasury, food_stock "
         "FROM v_nation_economy WHERE nation_id = ?1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -763,6 +807,7 @@ int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ) {
         out_econ->budget_income = sqlite3_column_int(stmt, 14);
         out_econ->army_upkeep = sqlite3_column_int(stmt, 15);
         out_econ->budget_treasury = sqlite3_column_double(stmt, 16);
+        out_econ->food_stock = sqlite3_column_double(stmt, 17);
         found = 0;
     }
     sqlite3_finalize(stmt);
@@ -775,7 +820,8 @@ int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count)
     }
     const char *sql =
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
-        "COALESCE(capital_province_id, 0), is_player "
+        "COALESCE(capital_province_id, 0), is_player, "
+        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied "
         "FROM nations ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -787,17 +833,7 @@ int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count)
     int rc;
     while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
         if (count < max_count) {
-            DbNation *n = &out_arr[count];
-            memset(n, 0, sizeof(*n));
-            n->id = sqlite3_column_int(stmt, 0);
-            copy_str(n->tag, sizeof(n->tag), sqlite3_column_text(stmt, 1));
-            copy_str(n->name, sizeof(n->name), sqlite3_column_text(stmt, 2));
-            copy_str(n->color_hex, sizeof(n->color_hex), sqlite3_column_text(stmt, 3));
-            copy_str(n->ideology, sizeof(n->ideology), sqlite3_column_text(stmt, 4));
-            n->political_power = sqlite3_column_double(stmt, 5);
-            n->manpower = sqlite3_column_int(stmt, 6);
-            n->capital_province_id = sqlite3_column_int(stmt, 7);
-            n->is_player = sqlite3_column_int(stmt, 8);
+            read_nation_row(stmt, &out_arr[count]);
             count++;
         }
     }

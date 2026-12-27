@@ -68,6 +68,8 @@ int main(void) {
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
     assert(db_get_nation_by_tag(db, "POL", &pol) == 0);
     assert(db_get_nation_by_tag(db, "SOV", &sov) == 0);
+    assert(ger.stability > 70.0 && ger.morale > 70.0 && ger.initial_manpower >= ger.manpower);
+    assert(pol.morale > 50.0);
 
     DbNationEconomy ger_econ = {0};
     assert(db_get_nation_economy(db, ger.id, &ger_econ) == 0);

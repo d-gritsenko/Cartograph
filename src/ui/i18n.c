@@ -416,6 +416,7 @@ static const RuEntry EVENT_TYPE_RU[] = {
     {"CAPTURE", "ЗАХВАТ"},
     {"CAPITULATION", "КАПИТУЛЯЦИЯ"},
     {"BUILD", "СТРОЙКА"},
+    {"MORALE", "ДУХ"},
 };
 
 static const RuEntry REGION_RU[] = {
@@ -499,6 +500,59 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
     if (g_lang != LANG_RU) {
         snprintf(out, (size_t)out_sz, "%s", raw);
         return;
+    }
+
+    /* "<TAG> lost a division in an encirclement (-2.0 morale)" */
+    const char *enc = strstr(raw, " lost a division in an encirclement");
+    if (enc) {
+        char tag[16] = {0};
+        size_t lt = (size_t)(enc - raw);
+        if (lt < sizeof(tag)) {
+            memcpy(tag, raw, lt);
+            snprintf(out, (size_t)out_sz, "%s потеряла дивизию в котле (-2.0 духа)",
+                     i18n_nation_short(tag));
+            return;
+        }
+    }
+
+    /* "<TAG> rallied in defense (+5.0 resolve)" */
+    const char *rd = strstr(raw, " rallied in defense");
+    if (rd) {
+        char tag[16] = {0};
+        size_t lt = (size_t)(rd - raw);
+        if (lt < sizeof(tag)) {
+            memcpy(tag, raw, lt);
+            snprintf(out, (size_t)out_sz, "%s сплотилась для обороны (+5.0 базы духа)",
+                     i18n_nation_short(tag));
+            return;
+        }
+    }
+
+    /* "<TAG> rallied against threat (+5.0 resolve)" */
+    const char *rt = strstr(raw, " rallied against threat");
+    if (rt) {
+        char tag[16] = {0};
+        size_t lt = (size_t)(rt - raw);
+        if (lt < sizeof(tag)) {
+            memcpy(tag, raw, lt);
+            snprintf(out, (size_t)out_sz, "%s сплотилась перед угрозой (+5.0 базы духа)",
+                     i18n_nation_short(tag));
+            return;
+        }
+    }
+
+    /* "<Name> (<TAG>) collapsed and capitulated!" */
+    const char *cc = strstr(raw, " collapsed and capitulated!");
+    if (cc) {
+        const char *lp = strrchr(raw, '(');
+        const char *rp = strrchr(raw, ')');
+        if (lp && rp && rp > lp && (size_t)(rp - lp - 1) < 12) {
+            char tag[16] = {0};
+            memcpy(tag, lp + 1, (size_t)(rp - lp - 1));
+            snprintf(out, (size_t)out_sz, "%s рухнула из-за коллапса боевого духа!",
+                     i18n_nation_name(tag, tag));
+            return;
+        }
     }
 
     /* "<TAG> upgraded railway <A> - <B>" */
