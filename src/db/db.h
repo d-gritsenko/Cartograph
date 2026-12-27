@@ -243,6 +243,8 @@ int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation);
 int db_get_player_nation(HoIDB *db, DbNation *out_nation);
 int db_set_player_nation(HoIDB *db, int nation_id);
 int db_checkpoint(HoIDB *db);
+int db_save_to_file(HoIDB *db, const char *file_path);
+int db_load_from_file(HoIDB *db, const char *file_path);
 int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ);
 
 int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count);

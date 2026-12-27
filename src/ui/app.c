@@ -185,17 +185,26 @@ static bool update_camera_controls(Camera2D *cam, Rectangle world_bounds,
 }
 
 static int open_campaign(HoIDB **out_db,
-                         const char *db_path,
+                         const char *save_path,
+                         bool is_new_game,
                          int new_player_nation_id,
                          WorldSnapshot *world,
                          MapGeometry *geo,
                          HudState *hud,
                          Camera2D *camera,
                          int *selected_province_id) {
+    /* Run active campaign in :memory: so disk save only updates on manual Save or monthly autosave */
     HoIDB *db = NULL;
-    if (db_open(&db, db_path) != 0) {
+    if (db_open(&db, ":memory:") != 0) {
         fprintf(stderr, "DB open error: %s\n", db_last_error(db));
         return -1;
+    }
+    if (!is_new_game && save_path && save_path[0] != '\0') {
+        if (db_load_from_file(db, save_path) != 0) {
+            fprintf(stderr, "Save load error: %s\n", db_last_error(db));
+            db_close(db);
+            return -1;
+        }
     }
     if (db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") != 0) {
         fprintf(stderr, "DB init error: %s\n", db_last_error(db));
@@ -217,6 +226,12 @@ static int open_campaign(HoIDB **out_db,
         db_rollback(db);
         db_close(db);
         return -1;
+    }
+
+    if (is_new_game && save_path && save_path[0] != '\0') {
+        if (db_save_to_file(db, save_path) != 0) {
+            fprintf(stderr, "Initial save error: %s\n", db_last_error(db));
+        }
     }
 
     hud_init(hud);
@@ -271,6 +286,8 @@ int app_run(const char *db_path) {
     float enter_cooldown = 0.0f;
     bool playing = false;
     bool should_quit = false;
+    char active_save_path[256] = {0};
+    int last_autosave_day = 0;
 
     int mon = GetCurrentMonitor();
     int mon_w = GetMonitorWidth(mon);
@@ -286,10 +303,12 @@ int app_run(const char *db_path) {
 
     /* If an explicit DB path was passed on CLI, open that campaign directly */
     if (db_path && db_path[0] != '\0') {
-        if (open_campaign(&db, db_path, 0, &world, &geo, &hud, &camera, &selected_province_id) != 0) {
+        snprintf(active_save_path, sizeof(active_save_path), "%s", db_path);
+        if (open_campaign(&db, active_save_path, false, 0, &world, &geo, &hud, &camera, &selected_province_id) != 0) {
             CloseWindow();
             return 1;
         }
+        last_autosave_day = world.game_day;
         playing = true;
     }
 
@@ -352,7 +371,9 @@ int app_run(const char *db_path) {
             if (act == MENU_ACTION_QUIT) {
                 should_quit = true;
             } else if (act == MENU_ACTION_LOAD_SAVE) {
-                if (open_campaign(&db, save_path, 0, &world, &geo, &hud, &camera, &selected_province_id) == 0) {
+                if (open_campaign(&db, save_path, false, 0, &world, &geo, &hud, &camera, &selected_province_id) == 0) {
+                    snprintf(active_save_path, sizeof(active_save_path), "%s", save_path);
+                    last_autosave_day = world.game_day;
                     playing = true;
                     tick_accum = 0.0f;
                     enter_cooldown = 0.25f;
@@ -361,8 +382,9 @@ int app_run(const char *db_path) {
             } else if (act == MENU_ACTION_NEW_GAME) {
                 char new_path[256] = {0};
                 if (saves_make_new_path(new_nation_tag, new_path, sizeof(new_path)) == 0 &&
-                    open_campaign(&db, new_path, new_nation_id, &world, &geo, &hud, &camera, &selected_province_id) == 0) {
-                    db_checkpoint(db);
+                    open_campaign(&db, new_path, true, new_nation_id, &world, &geo, &hud, &camera, &selected_province_id) == 0) {
+                    snprintf(active_save_path, sizeof(active_save_path), "%s", new_path);
+                    last_autosave_day = world.game_day;
                     playing = true;
                     tick_accum = 0.0f;
                     enter_cooldown = 0.25f;
@@ -439,6 +461,18 @@ int app_run(const char *db_path) {
                 if (engine_step_day(db) == 0) {
                     load_world_snapshot(db, &world, &hud);
                     hud_sync_events(&hud, &world, false);
+                    /* Monthly autosave on the 1st of each new month */
+                    if (active_save_path[0] != '\0' &&
+                        world.game_day > last_autosave_day &&
+                        strncmp(world.game_date, "01.", 3) == 0) {
+                        if (db_save_to_file(db, active_save_path) == 0) {
+                            last_autosave_day = world.game_day;
+                            snprintf(hud.status_msg, sizeof(hud.status_msg),
+                                     i18n_t("Autosaved (%s)", "Автосохранение (%s)"),
+                                     world.game_date);
+                            hud.status_timer = 2.5f;
+                        }
+                    }
                 }
             }
         } else {
@@ -465,9 +499,11 @@ int app_run(const char *db_path) {
 
         if (hud.save_requested) {
             hud.save_requested = false;
-            if (db_checkpoint(db) == 0) {
-                snprintf(hud.status_msg, sizeof(hud.status_msg), "%s",
-                         i18n_t("Campaign saved", "Кампания сохранена"));
+            if (active_save_path[0] != '\0' && db_save_to_file(db, active_save_path) == 0) {
+                last_autosave_day = world.game_day;
+                snprintf(hud.status_msg, sizeof(hud.status_msg),
+                         i18n_t("Campaign saved (%s)", "Кампания сохранена (%s)"),
+                         world.game_date);
             } else {
                 snprintf(hud.status_msg, sizeof(hud.status_msg), "%s",
                          i18n_t("Save failed", "Ошибка сохранения"));
@@ -482,9 +518,9 @@ int app_run(const char *db_path) {
 
         if (hud.return_to_menu) {
             hud.return_to_menu = false;
-            db_checkpoint(db);
             db_close(db);
             db = NULL;
+            active_save_path[0] = '\0';
             playing = false;
             menu_refresh_saves(&menu);
             menu.screen = MENU_GAME_HUB;
@@ -492,7 +528,6 @@ int app_run(const char *db_path) {
     }
 
     if (db) {
-        db_checkpoint(db);
         db_close(db);
     }
     i18n_shutdown();

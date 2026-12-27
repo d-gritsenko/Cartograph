@@ -618,6 +618,77 @@ int db_checkpoint(HoIDB *db) {
     return sqlite3_wal_checkpoint_v2(db->conn, NULL, SQLITE_CHECKPOINT_TRUNCATE, NULL, NULL) == SQLITE_OK ? 0 : -1;
 }
 
+int db_save_to_file(HoIDB *db, const char *file_path) {
+    if (!db || !db->conn || !file_path || file_path[0] == '\0') {
+        return -1;
+    }
+    sqlite3 *dst = NULL;
+    if (sqlite3_open(file_path, &dst) != SQLITE_OK) {
+        if (dst) {
+            set_err(db, sqlite3_errmsg(dst));
+            sqlite3_close(dst);
+        }
+        return -1;
+    }
+    sqlite3_busy_timeout(dst, 5000);
+
+    sqlite3_backup *bk = sqlite3_backup_init(dst, "main", db->conn, "main");
+    if (!bk) {
+        set_err(db, sqlite3_errmsg(dst));
+        sqlite3_close(dst);
+        return -1;
+    }
+    int step_rc = sqlite3_backup_step(bk, -1);
+    int fin_rc = sqlite3_backup_finish(bk);
+    if (step_rc != SQLITE_DONE || fin_rc != SQLITE_OK) {
+        set_err(db, sqlite3_errmsg(dst));
+        sqlite3_close(dst);
+        return -1;
+    }
+
+    sqlite3_wal_checkpoint_v2(dst, NULL, SQLITE_CHECKPOINT_TRUNCATE, NULL, NULL);
+    sqlite3_close(dst);
+    return 0;
+}
+
+int db_load_from_file(HoIDB *db, const char *file_path) {
+    if (!db || !db->conn || !file_path || file_path[0] == '\0') {
+        return -1;
+    }
+    sqlite3 *src = NULL;
+    int open_rc = sqlite3_open_v2(file_path, &src, SQLITE_OPEN_READWRITE, NULL);
+    if (open_rc != SQLITE_OK) {
+        if (src) sqlite3_close(src);
+        src = NULL;
+        open_rc = sqlite3_open_v2(file_path, &src, SQLITE_OPEN_READONLY, NULL);
+    }
+    if (open_rc != SQLITE_OK) {
+        if (src) {
+            set_err(db, sqlite3_errmsg(src));
+            sqlite3_close(src);
+        }
+        return -1;
+    }
+    sqlite3_busy_timeout(src, 5000);
+
+    sqlite3_backup *bk = sqlite3_backup_init(db->conn, "main", src, "main");
+    if (!bk) {
+        set_err(db, sqlite3_errmsg(db->conn));
+        sqlite3_close(src);
+        return -1;
+    }
+    int step_rc = sqlite3_backup_step(bk, -1);
+    int fin_rc = sqlite3_backup_finish(bk);
+    sqlite3_close(src);
+    if (step_rc != SQLITE_DONE || fin_rc != SQLITE_OK) {
+        set_err(db, sqlite3_errmsg(db->conn));
+        return -1;
+    }
+
+    exec_simple(db, "PRAGMA foreign_keys = ON;");
+    return 0;
+}
+
 int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ) {
     if (!db || !out_econ) {
         return -1;

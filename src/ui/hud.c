@@ -286,8 +286,8 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
                      (int)(close_r.y + (close_r.height - (float)ui_s(13)) * 0.5f), 13, COL_TEXT);
         if (chov) {
             snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
-                     i18n_t("Save & Quit (F11 to exit fullscreen)",
-                            "Сохранить и выйти (F11 — выход из полноэкранного)"));
+                     i18n_t("Quit (F11 to exit fullscreen)",
+                            "Выход (F11 — выход из полноэкранного)"));
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 hud->quit_requested = true;
             }

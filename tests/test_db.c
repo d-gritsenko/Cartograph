@@ -210,7 +210,34 @@ int main(void) {
     assert(strcmp(info.game_date, "18.09.39") == 0);
     assert(info.provinces_controlled == 5); /* E.Ukraine captured in Test 2 */
 
+    /* Test 6: In-memory manual save/load roundtrip does not overwrite disk until saved */
+    const char *snap_path = "build/test_snapshot.db";
+    remove(snap_path);
+    remove("build/test_snapshot.db-wal");
+    remove("build/test_snapshot.db-shm");
+
+    HoIDB *mem = NULL;
+    assert(db_open(&mem, ":memory:") == 0);
+    assert(db_init_world(mem, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(db_save_to_file(mem, snap_path) == 0);
+    assert(db_set_game_day(mem, 15) == 0); /* unsaved change in memory */
+    db_close(mem);
+
+    HoIDB *reloaded = NULL;
+    assert(db_open(&reloaded, ":memory:") == 0);
+    assert(db_load_from_file(reloaded, snap_path) == 0);
+    assert(db_init_world(reloaded, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    int rday = 0;
+    assert(db_get_game_day(reloaded, &rday) == 0);
+    assert(rday == 1); /* unsaved day 15 did NOT overwrite disk save */
+    assert(db_set_game_day(reloaded, 31) == 0);
+    assert(db_save_to_file(reloaded, snap_path) == 0);
+    db_close(reloaded);
+
+    assert(db_peek_save_info(snap_path, &info) == 0);
+    assert(info.game_day == 31);
+
     db_close(db);
-    printf("Stage 1 DB tests passed: 47 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, views & triggers OK.\n");
+    printf("Stage 1 DB tests passed: 47 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
     return 0;
 }
