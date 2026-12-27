@@ -20,14 +20,14 @@ int main(void) {
     assert(db_get_nation_by_tag(db, "ITA", &ita) == 0);
     assert(db_get_nation_by_tag(db, "SWE", &swe) == 0);
 
-    /* Stage 4: Diplomacy actions (Alliance with ITA, War with DEN/SWE check) */
+    
     char msg[96] = {0};
     assert(engine_set_diplomacy(db, ger.id, ita.id, "ALLIANCE", msg, sizeof(msg)) == 0);
     char rel[16] = {0};
     assert(db_get_diplomacy_relation(db, ger.id, ita.id, rel, sizeof(rel)) == 0);
     assert(strcmp(rel, "ALLIANCE") == 0);
 
-    /* Neutral Sweden (27) cannot be entered before war */
+    
     DbUnit units[256];
     int unit_count = 0;
     assert(db_load_units(db, units, 256, &unit_count) == 0);
@@ -41,7 +41,7 @@ int main(void) {
     assert(silesia_cnt == 3);
     assert(engine_issue_move_order(db, ger.id, silesia_ids, silesia_cnt, 27, msg, sizeof(msg)) != 0);
 
-    /* Stage 4: Production management + factory construction + division deployment */
+    
     DbProductionLine lines[16];
     int lcount = 0;
     assert(db_load_production_lines(db, ger.id, lines, 16, &lcount) == 0);
@@ -52,7 +52,7 @@ int main(void) {
     assert(lcount == 3);
     assert(engine_remove_production_line(db, ger.id, lines[2].id, msg, sizeof(msg)) == 0);
 
-    /* Stage 2: Equipment production & unified template stats */
+    
     DbEquipmentStock eq_before = {0}, eq_after = {0};
     assert(db_get_equipment_stock(db, ger.id, &eq_before) == 0);
     DbEquipProduction ep[8];
@@ -65,22 +65,22 @@ int main(void) {
     int tcount = 0;
     assert(db_load_unit_templates(db, tpls, 16, &tcount) == 0);
     assert(tcount == 5);
-    /* Infantry (id=1) hard attack/defense must be much lower than Panzer (id=3) */
+    
     assert(tpls[0].hard_attack < tpls[2].hard_attack * 0.3);
     assert(tpls[0].hard_defense < tpls[2].hard_defense * 0.4);
     double old_hard = tpls[0].hard_attack;
     assert(engine_adjust_template_equip(db, tpls[0].id, "TANK", 1, msg, sizeof(msg)) == 0);
     assert(db_load_unit_templates(db, tpls, 16, &tcount) == 0);
     assert(tpls[0].hard_attack > old_hard);
-    /* Restore Infantry template back to pure infantry before combat test */
+    
     assert(engine_adjust_template_equip(db, tpls[0].id, "TANK", -1, msg, sizeof(msg)) == 0);
 
-    /* Stage 3: Training queue (0 PP, equipment stockpile, wait queue, deploy at >= 20%) */
+    
     DbNation ger_before = {0}, ger_after = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger_before) == 0);
     assert(engine_queue_training(db, ger.id, 1, 17, msg, sizeof(msg)) == 0);
     assert(db_get_nation_by_tag(db, "GER", &ger_after) == 0);
-    /* Must cost 0 PP and reserve 10K manpower */
+    
     assert(ger_after.political_power == ger_before.political_power);
     assert(ger_after.manpower == ger_before.manpower - 10000);
 
@@ -90,19 +90,19 @@ int main(void) {
     assert(tq_cnt == 1);
     assert(tq[0].alloc_inf_kit == tq[0].req_inf_kit);
 
-    /* Cannot deploy before 20% basic training */
+    
     int dep_pid = 0, dep_uid = 0;
     assert(engine_deploy_training(db, ger.id, tq[0].id, 17, &dep_pid, &dep_uid, msg, sizeof(msg)) != 0);
 
-    /* Queue 6 Panzer divisions: last ones must wait for tanks (stockpile too small) */
+    
     for (int k = 0; k < 6; k++) {
         assert(engine_queue_training(db, ger.id, 3, 17, msg, sizeof(msg)) == 0);
     }
     assert(db_load_training_queue(db, ger.id, tq, 64, &tq_cnt) == 0);
     assert(tq_cnt == 7);
-    assert(tq[6].alloc_tank < tq[6].req_tank); /* waiting for tank production */
+    assert(tq[6].alloc_tank < tq[6].req_tank); 
 
-    /* Cancel the waiting Panzer -> refunds manpower and allocated gear */
+    
     int mp_before_cancel = 0;
     assert(db_get_nation_by_tag(db, "GER", &ger_after) == 0);
     mp_before_cancel = ger_after.manpower;
@@ -112,15 +112,15 @@ int main(void) {
     assert(db_load_training_queue(db, ger.id, tq, 64, &tq_cnt) == 0);
     assert(tq_cnt == 6);
 
-    /* Capture unit count before advancing days */
+    
     int prev_units = unit_count;
 
-    /* Order GER divisions in Silesia (18) to attack Krakow (32) and run 10 days */
+    
     assert(engine_issue_move_order(db, ger.id, silesia_ids, silesia_cnt, 32, msg, sizeof(msg)) == 0);
     for (int d = 0; d < 10; d++) {
         assert(engine_step_day(db) == 0);
     }
-    /* First infantry unit is now at 50% training (>= 20% KMB) -> deploy MUST spawn on map */
+    
     assert(db_load_training_queue(db, ger.id, tq, 64, &tq_cnt) == 0);
     assert(tq[0].training_progress >= 20.0);
     assert(engine_deploy_training(db, ger.id, tq[0].id, 17, &dep_pid, &dep_uid, msg, sizeof(msg)) == 0);
@@ -138,7 +138,7 @@ int main(void) {
     assert(found_new_unit);
     assert(unit_count >= prev_units);
 
-    /* Daily equipment stockpile check */
+    
     assert(db_get_equipment_stock(db, ger.id, &eq_after) == 0);
     assert(eq_after.inf_kit >= 0.0 && eq_after.trucks >= 0.0 && eq_after.tanks >= 0.0);
     (void)eq_before;
@@ -161,7 +161,7 @@ int main(void) {
     }
     assert(krakow_ctrl == ger.id);
 
-    /* Advance 10 more days and test Stage 4 CIV construction queue (0 PP, 0 resources) */
+    
     for (int d = 0; d < 10; d++) {
         assert(engine_step_day(db) == 0);
     }
@@ -177,30 +177,30 @@ int main(void) {
 
     assert(engine_build_factory(db, ger.id, 17, true, msg, sizeof(msg)) == 0);
     assert(db_get_nation_by_tag(db, "GER", &ger_c1) == 0);
-    assert(ger_c1.political_power == ger_c0.political_power); /* 0 PP cost! */
+    assert(ger_c1.political_power == ger_c0.political_power); 
 
     DbConstructionItem cq[16];
     int cq_cnt = 0;
     assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
     assert(cq_cnt == 1);
-    assert(cq[0].assigned_civ == 10); /* max 10 CIV per slot */
+    assert(cq[0].assigned_civ == 10); 
 
-    /* Queue and cancel a second CIV project */
+    
     assert(engine_queue_construction(db, ger.id, 17, "CIV", msg, sizeof(msg)) == 0);
     assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
     assert(cq_cnt == 2);
     assert(engine_cancel_construction(db, ger.id, cq[1].id, msg, sizeof(msg)) == 0);
 
-    /* Brandenburg starts at infra 5 -> cannot queue INFRA past level 5 */
+    
     assert(engine_queue_construction(db, ger.id, 17, "INFRA", msg, sizeof(msg)) != 0);
 
-    /* Queue INFRA upgrade in Bavaria (id=16, infra=4) in parallel with Brandenburg MIL */
+    
     int bav_infra_before = 0;
     for (int i = 0; i < pcount; i++) if (provs[i].id == 16) bav_infra_before = provs[i].infrastructure;
     assert(bav_infra_before == 4);
     assert(engine_queue_construction(db, ger.id, 16, "INFRA", msg, sizeof(msg)) == 0);
 
-    /* MIL costs 600 at infra 5 (10 * 1.5 = 15/day) -> 40 days; Bavaria INFRA costs 300 at infra 4 (14/day) -> 22 days */
+    
     for (int d = 0; d < 40; d++) {
         assert(engine_step_day(db) == 0);
     }
@@ -215,7 +215,7 @@ int main(void) {
     assert(mil_after == mil_before + 1);
     assert(bav_infra_after == 5);
 
-    /* Supply network construction: RAIL (200 cost, 0 PP) & HUB (400 cost, 0 PP) */
+    
     DbNeighbor nbrs_b[512];
     int nb_cnt = 0;
     assert(db_load_neighbors(db, nbrs_b, 512, &nb_cnt) == 0);
@@ -236,7 +236,7 @@ int main(void) {
     assert(db_get_nation_by_tag(db, "GER", &ger_r1) == 0);
     assert(ger_r1.political_power == ger_r0.political_power);
 
-    /* Check duplicate HUB rejected */
+    
     assert(engine_queue_construction(db, ger.id, 20, "HUB", msg, sizeof(msg)) != 0);
 
     for (int d = 0; d < 35; d++) {
@@ -261,13 +261,13 @@ int main(void) {
     for (int i = 0; i < pcount; i++) if (provs[i].id == 20) aus_hub = provs[i].has_supply_hub;
     assert(aus_hub == 1);
 
-    /* War summary & equipment casualties check */
+    
     DbWarParticipant side_a[16], side_b[16];
     int ca = 0, cb = 0;
     bool at_war = false;
     assert(db_load_war_summary(db, ger.id, side_a, 16, &ca, side_b, 16, &cb, &at_war) == 0);
     assert(at_war == true);
-    assert(ca == 2); /* GER + allied ITA */
+    assert(ca == 2); 
     assert(cb >= 2);
     assert(side_a[0].nation_id == ger.id);
     assert(side_a[0].divisions > 0);
@@ -281,7 +281,7 @@ int main(void) {
     assert(swe_war == false);
     assert(swe_ca == 0 && swe_cb == 0);
 
-    /* Verify encirclement is lethal (no immortal hp=5.0 zombies) */
+    
     HoIDB *enc_db = NULL;
     assert(db_open(&enc_db, ":memory:") == 0);
     assert(db_init_world(enc_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
@@ -300,20 +300,20 @@ int main(void) {
     for (int i = 0; i < ecnt; i++) {
         if (eunits[i].id == enc_uid) enc_alive = true;
     }
-    assert(!enc_alive); /* Encircled unit at 10 HP died within 5 days (-3.5 HP/day) */
+    assert(!enc_alive); 
     DbNation enc_ger = {0};
     assert(db_get_nation_by_tag(enc_db, "GER", &enc_ger) == 0);
-    assert(enc_ger.morale < 77.0); /* suffered -2.0 morale hit from pocket destruction */
+    assert(enc_ger.morale < 77.0); 
     db_close(enc_db);
 
-    /* Verify food starvation drops morale progressively & defensive war rally raises resolve_base */
+    
     HoIDB *mor_db = NULL;
     assert(db_open(&mor_db, ":memory:") == 0);
     assert(db_init_world(mor_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
     DbNation swe0 = {0}, swe1 = {0}, den0 = {0}, den1 = {0};
     assert(db_get_nation_by_tag(mor_db, "SWE", &swe0) == 0);
     assert(db_get_nation_by_tag(mor_db, "DEN", &den0) == 0);
-    /* Test defensive war rally on DOW first, then force SWE starvation in isolation (no capital capture) */
+    
     assert(sqlite3_exec(db_raw_handle(mor_db),
         "UPDATE nations SET rally_bonus_applied = 0 WHERE tag = 'DEN';"
         "UPDATE nations SET political_power = 100.0 WHERE tag = 'SWE';",
@@ -340,9 +340,35 @@ int main(void) {
     }
     assert(db_get_nation_by_tag(mor_db, "SWE", &swe1) == 0);
     assert(swe1.food_deficit_days == 5);
-    assert(swe1.morale < swe0.morale - 1.5); /* progressive starvation penalty */
+    assert(swe1.morale < swe0.morale - 1.5); 
     assert(swe1.stability < swe0.stability);
     db_close(mor_db);
+
+    HoIDB *ai_db = NULL;
+    assert(db_open(&ai_db, ":memory:") == 0);
+    assert(db_init_world(ai_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation pol_ai = {0};
+    assert(db_get_nation_by_tag(ai_db, "POL", &pol_ai) == 0);
+    assert(sqlite3_exec(db_raw_handle(ai_db),
+        "UPDATE equipment_production SET factories_assigned = 0 "
+        "WHERE nation_id = (SELECT id FROM nations WHERE tag = 'POL');"
+        "UPDATE provinces SET factories_mil = 0 "
+        "WHERE controller_id = (SELECT id FROM nations WHERE tag = 'POL');"
+        "UPDATE provinces SET factories_mil = 6 WHERE id = 30;",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_step_day(ai_db) == 0);
+    DbEquipProduction pol_ep[8];
+    int pol_ep_cnt = 0;
+    assert(db_load_equip_production(ai_db, pol_ai.id, pol_ep, 8, &pol_ep_cnt) == 0);
+    int pol_inf = 0, pol_trk = 0, pol_tnk = 0;
+    for (int i = 0; i < pol_ep_cnt; i++) {
+        if (strcmp(pol_ep[i].equip_type, "INF_KIT") == 0) pol_inf = pol_ep[i].factories_assigned;
+        if (strcmp(pol_ep[i].equip_type, "TRUCK") == 0)   pol_trk = pol_ep[i].factories_assigned;
+        if (strcmp(pol_ep[i].equip_type, "TANK") == 0)    pol_tnk = pol_ep[i].factories_assigned;
+    }
+    assert(pol_inf + pol_trk + pol_tnk == 6);
+    assert(pol_inf > 0 && pol_trk > 0 && pol_tnk > 0);
+    db_close(ai_db);
 
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",

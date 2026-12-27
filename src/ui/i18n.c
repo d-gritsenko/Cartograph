@@ -502,7 +502,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         return;
     }
 
-    /* "<TAG> lost a division in an encirclement (-2.0 morale)" */
     const char *enc = strstr(raw, " lost a division in an encirclement");
     if (enc) {
         char tag[16] = {0};
@@ -515,7 +514,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<TAG> rallied in defense (+5.0 resolve)" */
     const char *rd = strstr(raw, " rallied in defense");
     if (rd) {
         char tag[16] = {0};
@@ -528,7 +526,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<TAG> rallied against threat (+5.0 resolve)" */
     const char *rt = strstr(raw, " rallied against threat");
     if (rt) {
         char tag[16] = {0};
@@ -541,7 +538,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<Name> (<TAG>) collapsed and capitulated!" */
     const char *cc = strstr(raw, " collapsed and capitulated!");
     if (cc) {
         const char *lp = strrchr(raw, '(');
@@ -555,7 +551,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<TAG> upgraded railway <A> - <B>" */
     const char *ur = strstr(raw, " upgraded railway ");
     if (ur) {
         char tag[16] = {0}, pa[64] = {0}, pb[64] = {0};
@@ -576,7 +571,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<TAG> finished +1 <CIV|MIL|INFRA|HUB> factory in <PROV>" */
     const char *ff = strstr(raw, " finished +1 ");
     const char *fin = ff ? strstr(ff, " factory in ") : NULL;
     if (ff && fin) {
@@ -604,7 +598,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         return;
     }
 
-    /* "<TAG1> captured <PROV> from <TAG2>" */
     const char *cap = strstr(raw, " captured ");
     const char *frm = cap ? strstr(cap + 10, " from ") : NULL;
     if (cap && frm) {
@@ -621,7 +614,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<Name> (<TAG>) has capitulated!" */
     const char *hc = strstr(raw, " has capitulated!");
     if (hc) {
         const char *lp = strrchr(raw, '(');
@@ -634,7 +626,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<N1> declared war on <N2>!" */
     const char *dw = strstr(raw, " declared war on ");
     if (dw) {
         char n1[80] = {0}, n2[80] = {0};
@@ -650,7 +641,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<N1> formed an alliance with <N2>." */
     const char *fa = strstr(raw, " formed an alliance with ");
     if (fa) {
         char n1[80] = {0}, n2[80] = {0};
@@ -666,7 +656,6 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
-    /* "<N1> signed peace with <N2>." */
     const char *sp = strstr(raw, " signed peace with ");
     if (sp) {
         char n1[80] = {0}, n2[80] = {0};

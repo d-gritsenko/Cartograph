@@ -251,7 +251,7 @@ static bool world_is_enemy_nation(const WorldSnapshot *world, int nation_id) {
 
 int world_province_intel(const WorldSnapshot *world, int province_id) {
     if (!world || world->player_nation.id <= 0) {
-        return 2; /* Menu backdrop / no player nation */
+        return 2;
     }
     const DbProvince *p = world_find_province(world, province_id);
     if (!p) return 0;
@@ -260,7 +260,6 @@ int world_province_intel(const WorldSnapshot *world, int province_id) {
         return 2;
     }
 
-    /* Border intel: adjacent to any province controlled by player or ally */
     for (int i = 0; i < world->neighbor_count; i++) {
         const DbNeighbor *nb = &world->neighbors[i];
         int other_id = 0;
@@ -273,7 +272,6 @@ int world_province_intel(const WorldSnapshot *world, int province_id) {
         }
     }
 
-    /* Also grant full vision if player has any unit present in the province */
     for (int u = 0; u < world->unit_count; u++) {
         if (world->units[u].province_id == province_id &&
             world_is_friendly_nation(world, world->units[u].nation_id)) {
@@ -454,7 +452,6 @@ void map_render_world(const MapGeometry *geo,
     if (border_thick < 0.7f) border_thick = 0.7f;
     if (border_thick > 2.0f) border_thick = 2.0f;
 
-    /* 0. Coastal shallow-water halo behind gapless landmass polygons */
     float halo_thick = 8.0f * inv_zoom;
     if (halo_thick < 4.0f) halo_thick = 4.0f;
     if (halo_thick > 12.0f) halo_thick = 12.0f;
@@ -462,7 +459,6 @@ void map_render_world(const MapGeometry *geo,
         draw_province_polygon_outline(&geo->geos[i], halo_thick, (Color){22, 36, 52, 220});
     }
 
-    /* 1. Filled province polygons */
     for (int i = 0; i < geo->geo_count; i++) {
         const MapProvinceGeo *pg = &geo->geos[i];
         const DbProvince *prov = &world->provinces[i];
@@ -475,13 +471,13 @@ void map_render_world(const MapGeometry *geo,
             if (prov->controller_id == world->player_nation.id) {
                 const DbProvinceSupply *ps = world_find_supply(world, prov->id);
                 if (!ps || ps->hops < 0 || ps->ratio <= 0.001) {
-                    fill = (Color){138, 46, 52, 255};   /* Cut off / encircled */
+                    fill = (Color){138, 46, 52, 255};
                 } else if (ps->ratio < 0.50) {
-                    fill = (Color){154, 82, 42, 255};   /* Severe overload */
+                    fill = (Color){154, 82, 42, 255};
                 } else if (ps->ratio < 0.85) {
-                    fill = (Color){138, 122, 54, 255};  /* Strained */
+                    fill = (Color){138, 122, 54, 255};
                 } else {
-                    fill = (Color){46, 102, 82, 255};   /* Well supplied */
+                    fill = (Color){46, 102, 82, 255};
                 }
                 if (prov->has_supply_hub || prov->id == world->player_nation.capital_province_id) {
                     fill = adjust_color(fill, 14);
@@ -520,7 +516,6 @@ void map_render_world(const MapGeometry *geo,
             DrawTriangle(pg->tris[base + 0], pg->tris[base + 1], pg->tris[base + 2], fill);
         }
 
-        /* Occupation tint ring when controller differs from owner */
         if (prov->owner_id != prov->controller_id && mode == MAP_MODE_POLITICAL) {
             const DbNation *own = world_find_nation(world, prov->owner_id);
             if (own) {
@@ -530,12 +525,10 @@ void map_render_world(const MapGeometry *geo,
         }
     }
 
-    /* 2. Province borders */
     for (int i = 0; i < geo->geo_count; i++) {
         draw_province_polygon_outline(&geo->geos[i], border_thick, (Color){20, 24, 30, 255});
     }
 
-    /* 2b. Railroad network & Supply Hub markers in Supply Map Mode */
     if (mode == MAP_MODE_SUPPLY) {
         for (int i = 0; i < world->neighbor_count; i++) {
             const DbNeighbor *nb = &world->neighbors[i];
@@ -579,7 +572,6 @@ void map_render_world(const MapGeometry *geo,
             }
             DrawLineEx(va, vb, thick, rcol);
 
-            /* Small level pip at midpoint for own rail links */
             if (both_own && camera->zoom >= 0.85f) {
                 Vector2 mid = {(va.x + vb.x) * 0.5f, (va.y + vb.y) * 0.5f};
                 float mr = 3.2f * inv_zoom;
@@ -589,7 +581,6 @@ void map_render_world(const MapGeometry *geo,
             }
         }
 
-        /* Crisp Supply Hub anchor diamonds */
         for (int i = 0; i < world->province_count; i++) {
             const DbProvince *prov = &world->provinces[i];
             if (!prov->has_supply_hub && prov->id != world->player_nation.capital_province_id) {
@@ -612,7 +603,6 @@ void map_render_world(const MapGeometry *geo,
         }
     }
 
-    /* 3. Adjacency & river links for selected province */
     if (selected_province_id > 0) {
         const DbProvince *sel = world_find_province(world, selected_province_id);
         if (sel) {
@@ -641,7 +631,6 @@ void map_render_world(const MapGeometry *geo,
         }
     }
 
-    /* 4. Hover & selected outlines */
     for (int i = 0; i < geo->geo_count; i++) {
         const MapProvinceGeo *pg = &geo->geos[i];
         if (pg->province_id == hovered_province_id && pg->province_id != selected_province_id) {
@@ -655,7 +644,6 @@ void map_render_world(const MapGeometry *geo,
         }
     }
 
-    /* 5. Unit movement arrows (hidden inside Fog of War) */
     for (int u = 0; u < world->unit_count; u++) {
         const DbUnit *unit = &world->units[u];
         if (unit->target_province_id <= 0) {
@@ -693,7 +681,6 @@ void map_render_labels(const WorldSnapshot *world,
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
 
-    /* Discrete zoom-adaptive font sizes keep exact cached pixel atlases crisp */
     int prov_fs = 11;
     int cap_fs = 11;
     int badge_fs = 11;

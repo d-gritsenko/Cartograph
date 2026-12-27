@@ -134,7 +134,6 @@ static MenuAction draw_title(MenuState *menu, int sw, int sh) {
     int iw = ui_measure_text(info_buf, 12);
     ui_draw_text(info_buf, (int)(cx - (float)iw * 0.5f), (int)(card.y + (float)ui_s(206)), 12, M_TEXT_DIM);
 
-    /* Language selector: RU / EN */
     ui_draw_text(i18n_t("Language:", "Язык:"), (int)(cx - (float)ui_s(95)), (int)(card.y + (float)ui_s(246)), 13, M_TEXT_DIM);
     if (menu_button((Rectangle){cx - (float)ui_s(16), card.y + (float)ui_s(240), (float)ui_s(56), (float)ui_s(28)}, "RU", 13, i18n_get_lang() == LANG_RU)) {
         i18n_set_lang(LANG_RU);

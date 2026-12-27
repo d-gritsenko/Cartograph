@@ -90,7 +90,7 @@ typedef struct {
 typedef struct {
     int id;
     int nation_id;
-    char equip_type[16]; /* INF_KIT, TRUCK, TANK */
+    char equip_type[16];
     int factories_assigned;
     double daily_output;
 } DbEquipProduction;
@@ -113,24 +113,24 @@ typedef struct {
 
 typedef struct {
     int province_id;
-    int hops;          /* distance from capital, -1 if disconnected */
-    int path_rail;     /* bottleneck railroad level 0..5 along best path */
-    double capacity;   /* available supply capacity */
-    double demand;     /* sum of friendly unit supply_use in this province */
-    double ratio;      /* 0.0 (cut off) .. 1.0 (fully supplied) */
+    int hops;
+    int path_rail;
+    double capacity;
+    double demand;
+    double ratio;
 } DbProvinceSupply;
 
 typedef struct {
     int id;
     int nation_id;
     int province_id;
-    int target_province_id; /* used when building_type == 'RAIL' */
+    int target_province_id;
     char province_name[64];
     char target_name[64];
-    char building_type[8]; /* CIV, MIL, INFRA, RAIL, HUB */
+    char building_type[8];
     double progress;
     double cost;
-    int assigned_civ; /* computed at load time for UI display */
+    int assigned_civ;
     int province_infra;
 } DbConstructionItem;
 
@@ -164,7 +164,7 @@ typedef struct {
     double max_org;
     double hp;
     double max_hp;
-    double equip_ratio; /* 0.0..1.0 equipment & manpower readiness */
+    double equip_ratio;
     double attack;
     double defense;
     double soft_attack;
@@ -321,5 +321,6 @@ int db_load_equip_production(HoIDB *db, int nation_id, DbEquipProduction *out_ar
 int db_load_training_queue(HoIDB *db, int nation_id, DbTrainingItem *out_arr, int max_count, int *out_count);
 int db_load_construction_queue(HoIDB *db, int nation_id, DbConstructionItem *out_arr, int max_count, int *out_count);
 int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl);
+int db_assign_ai_equipment_factory(sqlite3 *db, int nation_id, const char *eq_type, int factories_delta);
 
 #endif

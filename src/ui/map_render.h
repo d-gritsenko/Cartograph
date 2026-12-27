@@ -100,7 +100,6 @@ const DbNation *world_find_nation(const WorldSnapshot *world, int nation_id);
 const DbProvince *world_find_province(const WorldSnapshot *world, int province_id);
 bool world_is_province_supplied(const WorldSnapshot *world, int province_id);
 const DbProvinceSupply *world_find_supply(const WorldSnapshot *world, int province_id);
-/* Fog of War: 2 = full (own/ally), 1 = border intel (adjacent), 0 = fogged */
 int world_province_intel(const WorldSnapshot *world, int province_id);
 
 #endif

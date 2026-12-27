@@ -105,7 +105,6 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         }
     }
 
-    /* Prune any deleted/destroyed unit IDs from player selection */
     int kept = 0;
     for (int i = 0; i < hud->selected_unit_count; i++) {
         int uid = hud->selected_unit_ids[i];
@@ -214,7 +213,6 @@ static int open_campaign(HoIDB **out_db,
                          HudState *hud,
                          Camera2D *camera,
                          int *selected_province_id) {
-    /* Run active campaign in :memory: so disk save only updates on manual Save or monthly autosave */
     HoIDB *db = NULL;
     if (db_open(&db, ":memory:") != 0) {
         fprintf(stderr, "DB open error: %s\n", db_last_error(db));
@@ -322,7 +320,6 @@ int app_run(const char *db_path) {
     bool restore_maximized = false;
     float f11_cooldown = 0.0f;
 
-    /* If an explicit DB path was passed on CLI, open that campaign directly */
     if (db_path && db_path[0] != '\0') {
         snprintf(active_save_path, sizeof(active_save_path), "%s", db_path);
         if (open_campaign(&db, active_save_path, false, 0, &world, &geo, &hud, &camera, &selected_province_id) != 0) {
@@ -337,7 +334,6 @@ int app_run(const char *db_path) {
         if (f11_cooldown > 0.0f) {
             f11_cooldown -= GetFrameTime();
         }
-        /* Recompute adaptive UI scale cleanly on window resize / fullscreen toggle */
         int cur_w = GetScreenWidth();
         int cur_h = GetScreenHeight();
         float sx = (float)cur_w / 1440.0f;
@@ -482,7 +478,6 @@ int app_run(const char *db_path) {
                 if (engine_step_day(db) == 0) {
                     load_world_snapshot(db, &world, &hud);
                     hud_sync_events(&hud, &world, false);
-                    /* Monthly autosave on the 1st of each new month */
                     if (active_save_path[0] != '\0' &&
                         world.game_day > last_autosave_day &&
                         strncmp(world.game_date, "01.", 3) == 0) {

@@ -30,7 +30,7 @@ typedef struct {
 
 typedef struct {
     bool paused;
-    int speed; /* 1..5 */
+    int speed;
     MapMode map_mode;
     HudDrawerTab active_drawer;
 
@@ -47,7 +47,7 @@ typedef struct {
 
     int diplo_scroll;
     int army_scroll;
-    int army_subtab;          /* 0 = Divisions, 1 = Training Queue, 2 = Templates */
+    int army_subtab;
     int training_scroll;
     int construction_scroll;
     int selected_template_id;
@@ -66,7 +66,6 @@ typedef struct {
     bool save_requested;
     bool quit_requested;
 
-    /* Read-only data loaded for player drawers */
     DbDiplomacy diplomacy[32];
     int diplomacy_count;
     DbProductionLine production[32];

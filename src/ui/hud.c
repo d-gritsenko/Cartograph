@@ -230,7 +230,6 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
     ui_draw_text(title_buf, ui_s(26), ui_s(9), 14, COL_TEXT);
     ui_draw_text(i18n_ideology(world->player_nation.ideology), ui_s(26), ui_s(29), 11, COL_TEXT_DIM);
 
-    /* Top bar: PP | Stability | Morale | Manpower | CIV | MIL */
     int px = ui_s(26) + ui_measure_text(title_buf, 14) + ui_s(22);
     if (px < ui_s(260)) px = ui_s(260);
     char buf[32];
@@ -240,7 +239,6 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
                    i18n_t("Political Power (+1/day): Diplomacy, Factories, Recruitment",
                           "Полит. власть (+1/день): дипломатия, заводы, наём"), 64);
 
-    /* Stability (%) — popular support for ruling party */
     double stab = world->player_nation.stability;
     Color stab_col = stab >= 70.0 ? COL_BLUE : (stab >= 45.0 ? COL_TEXT : (stab >= 25.0 ? COL_ORANGE : COL_RED));
     Color stab_bdr = stab >= 45.0 ? COL_BORDER : stab_col;
@@ -252,7 +250,6 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
     snprintf(buf, sizeof(buf), "%.0f%%", stab);
     draw_stat_pill_colored(&px, ui_s(12), ICON_STABILITY, buf, stab_tip, 62, stab_col, stab_bdr);
 
-    /* Morale (%) — 4 distinct threshold states */
     double mor = world->player_nation.morale;
     const char *mor_state = mor >= 75.0 ? i18n_t("Surge", "Подъём")
                           : (mor >= 45.0 ? i18n_t("Stable", "Стабильно")
@@ -289,7 +286,6 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
                    i18n_t("Military Factories (see Production tab for assigned)",
                           "Военные заводы (занятость — во вкладке Производство)"), 54);
 
-    /* Right side: Date + Speed (+ subtle close [X] button when in true fullscreen) */
     bool is_fs = IsWindowFullscreen();
     int fs_pad = is_fs ? ui_s(34) : 0;
     int right_x = screen_w - ui_s(296) - fs_pad;
@@ -333,7 +329,6 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         }
     }
 
-    /* Secondary bar: Diplomacy | Production | Army | Resources   ...   Save | Menu | Map Modes | Escalation */
     DrawRectangle(0, HUD_TOP_H, screen_w, HUD_SUB_H, COL_BG_PANEL);
     DrawLine(0, HUD_BAR_TOTAL - 1, screen_w, HUD_BAR_TOTAL - 1, COL_BORDER);
 
@@ -359,7 +354,6 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         tx += bw + (float)ui_s(6);
     }
 
-    /* Top-right Escalation counter button (dropdown trigger) */
     Rectangle esc_btn = {(float)(screen_w - ui_s(122)), (float)(HUD_TOP_H + ui_s(3)), (float)ui_s(112), (float)ui_s(24)};
     Vector2 m = GetMousePosition();
     bool esc_hov = !g_modal_block && CheckCollisionPointRec(m, esc_btn);
@@ -379,7 +373,6 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         hud->escalation_open = !hud->escalation_open;
     }
 
-    /* Map mode switchers */
     float mx = esc_btn.x - (float)ui_s(218);
     if (ui_button((Rectangle){mx, (float)(HUD_TOP_H + ui_s(4)), (float)ui_s(102), (float)ui_s(22)},
                   i18n_t("Political", "Политич."), hud->map_mode == MAP_MODE_POLITICAL)) {
@@ -660,7 +653,6 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
         }
     }
 
-    /* Compact icon row for province's 4 resources + factories + infra */
     char vbuf[16];
     int ix = x;
     float isz = (float)ui_s(13);
@@ -825,7 +817,6 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
             DrawRectangleRec(row, (Color){44, 52, 62, 180});
         }
         if (row_hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            /* Toggle individual division in selection so players can pick any subset in a province */
             int found_idx = -1;
             for (int k = 0; k < hud->selected_unit_count; k++) {
                 if (hud->selected_unit_ids[k] == u->id) { found_idx = k; break; }
@@ -1093,14 +1084,12 @@ static bool draw_side_drawer(HudState *hud,
             int sw = ui_measure_text(stk_buf, 11);
             ui_draw_text(stk_buf, x + w - sw - ui_s(12), y + ui_s(13), 11, COL_TEXT_DIM);
 
-            /* Daily output line */
             char out_buf[96];
             snprintf(out_buf, sizeof(out_buf), "+%.1f %s",
                      daily, i18n_t(eq_unit_en[e], eq_unit_ru[e]));
             ui_draw_text(out_buf, x + ui_s(44), y + ui_s(34), 14,
                          assigned > 0 ? COL_GREEN : COL_TEXT_DIM);
 
-            /* Factory count + assignment buttons: [-5] [-]  N ВЗ  [+] [+5] */
             int by = y + ui_s(62);
             float bh = (float)ui_s(22);
             float bx = (float)(x + ui_s(12));
@@ -1150,7 +1139,6 @@ static bool draw_side_drawer(HudState *hud,
                             "Склад питает дивизии и редактор шаблонов."),
                      x, y + ui_s(6), 11, COL_TEXT_DIM);
     } else if (hud->active_drawer == HUD_DRAWER_ARMY) {
-        /* 3 Sub-tabs: Divisions | Training Queue | Templates */
         float sub_gap = (float)ui_s(6);
         float sub_w = ((float)w - sub_gap * 2.0f) / 3.0f;
         char tr_lbl[48];
@@ -1175,7 +1163,6 @@ static bool draw_side_drawer(HudState *hud,
         y += ui_s(30);
 
         if (hud->army_subtab == 2 && world->template_count > 0) {
-            /* Template selector strip */
             int sel_idx = 0;
             for (int t = 0; t < world->template_count; t++) {
                 if (world->templates[t].id == hud->selected_template_id) {
@@ -1203,7 +1190,6 @@ static bool draw_side_drawer(HudState *hud,
             ui_draw_text(i18n_template_name(ut->name), x, y, 14, COL_ACCENT);
             y += ui_s(22);
 
-            /* Unified stat card */
             int sc_h = ui_s(154);
             Rectangle scard = {(float)x, (float)y, (float)w, (float)sc_h};
             DrawRectangleRec(scard, COL_BG_CARD);
@@ -1242,7 +1228,6 @@ static bool draw_side_drawer(HudState *hud,
             }
             y += sc_h + ui_s(12);
 
-            /* Equipment requirement editor (+/-) */
             ui_draw_text(i18n_t("Required Equipment (adjust composition):",
                                 "Необходимое снаряжение (состав):"),
                          x, y, 11, COL_TEXT_DIM);
@@ -1289,7 +1274,6 @@ static bool draw_side_drawer(HudState *hud,
                 y += rh + ui_s(6);
             }
         } else if (hud->army_subtab == 1) {
-            /* Training Queue: 0 PP, manpower + equipment stockpile, deploy at >= 20% */
             ui_draw_text(i18n_t("Queue Division (10K MP + Gear, 0 PP):",
                                 "Поставить в обучение (10K чел. + техника, 0 ПВ):"),
                          x, y, 11, COL_TEXT_DIM);
@@ -1319,7 +1303,6 @@ static bool draw_side_drawer(HudState *hud,
             }
             y += ui_s(28);
 
-            /* Compact stockpile strip */
             char stk_line[160];
             snprintf(stk_line, sizeof(stk_line),
                      i18n_t("Stock: %.0f kits  •  %.0f trucks  •  %.0f tanks",
@@ -1378,7 +1361,6 @@ static bool draw_side_drawer(HudState *hud,
                     int stw = ui_measure_text(st_txt, 10);
                     ui_draw_text(st_txt, x + w - stw - ui_s(10), y + ui_s(7), 10, st_col);
 
-                    /* Equipment fill line */
                     char eq_ln[128];
                     snprintf(eq_ln, sizeof(eq_ln),
                              i18n_t("K:%d/%d  Tr:%d/%d  Tk:%d/%d",
@@ -1389,7 +1371,6 @@ static bool draw_side_drawer(HudState *hud,
                     ui_draw_text(eq_ln, x + ui_s(10), y + ui_s(26), 10,
                                  eq_ok ? COL_TEXT_DIM : COL_ORANGE);
 
-                    /* Training progress bar with 20% KMB marker */
                     int bx = x + ui_s(10);
                     int bw = w - ui_s(146);
                     int by = y + ui_s(50);
@@ -1398,7 +1379,6 @@ static bool draw_side_drawer(HudState *hud,
                     int mark_x = bx + (int)((float)bw * 0.20f);
                     DrawLine(mark_x, by - 2, mark_x, by + ui_s(14), COL_ACCENT);
 
-                    /* Deploy & Cancel buttons */
                     Rectangle dep_r = {(float)(x + w - ui_s(128)), (float)(y + ui_s(45)),
                                        (float)ui_s(90), (float)ui_s(22)};
                     if (ui_button(dep_r, i18n_t("Deploy", "Развернуть"), can_deploy)) {
@@ -1487,7 +1467,6 @@ static bool draw_side_drawer(HudState *hud,
         const DbNationEconomy *e = &world->player_econ;
         char main_v[48], detail[128];
 
-        /* 1. Raw Materials */
         int raw_need = e->assigned_mil_factories;
         int raw_net = e->raw_materials - raw_need;
         snprintf(main_v, sizeof(main_v), "%d  (%+d)", e->raw_materials, raw_net);
@@ -1502,7 +1481,6 @@ static bool draw_side_drawer(HudState *hud,
                            raw_net >= 0 ? COL_GREEN : COL_RED);
         y += ui_s(94);
 
-        /* 2. Fuel / Oil */
         snprintf(main_v, sizeof(main_v), "%d", e->fuel);
         snprintf(detail, sizeof(detail), i18n_t(
             "Controlled oil fields output: %d   (Armor & motorized)",
@@ -1515,7 +1493,6 @@ static bool draw_side_drawer(HudState *hud,
                            e->fuel >= 4 ? COL_GREEN : COL_ORANGE);
         y += ui_s(94);
 
-        /* 3. Food */
         int food_net = e->food - e->food_demand;
         bool food_empty = (e->food_stock <= 0.001);
         bool food_reserve = (!food_empty && food_net < 0);
@@ -1534,7 +1511,6 @@ static bool draw_side_drawer(HudState *hud,
                            main_v, detail, food_status, food_col);
         y += ui_s(94);
 
-        /* 4. Budget */
         int bud_net = e->budget_income - e->army_upkeep;
         snprintf(main_v, sizeof(main_v), "%.0f  (%+d)", e->budget_treasury, bud_net);
         snprintf(detail, sizeof(detail), i18n_t(
@@ -1742,7 +1718,7 @@ void hud_sync_events(HudState *hud, const WorldSnapshot *world, bool initial_loa
 }
 
 static void draw_event_toasts(const HudState *hud, int screen_w) {
-    if (hud->escalation_open) return; /* Avoid overlapping the dropdown */
+    if (hud->escalation_open) return;
     int y = HUD_BAR_TOTAL + ui_s(12);
     int tw_box = ui_s(360);
     int x = screen_w - tw_box - ui_s(12);
@@ -1884,7 +1860,6 @@ static void draw_war_side_table(int x, int y, int w, int max_y,
     ui_draw_text(side_title, x + ui_s(10), y + (hdr_h - ui_s(12)) / 2, 12, header_col);
     y += hdr_h + ui_s(6);
 
-    /* Column positions: Nation | Div. | Ind. | Losses */
     int col_div = x + (int)((float)w * 0.48f);
     int col_ind = x + (int)((float)w * 0.63f);
     int col_los = x + (int)((float)w * 0.78f);
@@ -2008,7 +1983,6 @@ static void draw_war_notification_and_popup(HudState *hud, const WorldSnapshot *
     DrawRectangleLinesEx(badge, hud->war_open ? 2.0f : 1.5f, border);
     draw_hud_icon(ICON_WAR, badge.x + (float)ui_s(7), badge.y + (float)ui_s(7), (float)ui_s(28));
 
-    /* Compact enemy count pill in the bottom-right corner of the square */
     if (world->war_side_b_count > 0) {
         char cbuf[16];
         snprintf(cbuf, sizeof(cbuf), "%d", world->war_side_b_count);

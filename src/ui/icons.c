@@ -53,7 +53,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_RAW_MATERIALS: {
-            /* Silver-slate ore / ingot crate */
             Color top = (Color){188, 200, 214, 255};
             Color bot = (Color){118, 132, 148, 255};
             DrawRectangle((int)(x + size * 0.12f), (int)(y + size * 0.20f),
@@ -65,7 +64,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_FUEL: {
-            /* Warm amber oil droplet */
             Color col = (Color){214, 142, 62, 255};
             DrawCircle((int)cx, (int)(y + size * 0.62f), size * 0.28f, col);
             DrawTriangle(
@@ -77,7 +75,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_FOOD: {
-            /* Warm green-gold wheat stalk / grain */
             Color col = (Color){168, 198, 108, 255};
             DrawLineEx((Vector2){cx - size * 0.18f, y + size * 0.86f},
                        (Vector2){cx + size * 0.22f, y + size * 0.16f}, 2.0f, col);
@@ -88,7 +85,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_BUDGET: {
-            /* Muted gold treasury coin */
             Color outer = (Color){222, 188, 96, 255};
             Color inner = (Color){158, 126, 48, 255};
             DrawCircle((int)cx, (int)cy, r * 0.98f, outer);
@@ -100,7 +96,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_ESCALATION: {
-            /* Crimson-amber warning flame / diamond */
             Color col = (Color){218, 96, 76, 255};
             DrawTriangle(
                 (Vector2){cx - r * 0.95f, cy + r * 0.80f},
@@ -112,7 +107,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_WAR: {
-            /* Crossed swords notification emblem */
             Color blade = (Color){236, 224, 210, 255};
             Color hilt = (Color){229, 192, 123, 255};
             float t = size * 0.11f;
@@ -125,19 +119,16 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             DrawLineEx(a1, a2, t, blade);
             DrawLineEx(b1, b2, t, blade);
 
-            /* Crossguards */
             DrawLineEx((Vector2){x + size * 0.24f, y + size * 0.56f},
                        (Vector2){x + size * 0.44f, y + size * 0.76f}, t, hilt);
             DrawLineEx((Vector2){x + size * 0.76f, y + size * 0.56f},
                        (Vector2){x + size * 0.56f, y + size * 0.76f}, t, hilt);
 
-            /* Pommels */
             DrawCircleV(a1, t * 0.7f, hilt);
             DrawCircleV(b1, t * 0.7f, hilt);
             break;
         }
         case ICON_INF_KIT: {
-            /* Stylized rifle & ammo crate */
             Color steel = (Color){200, 210, 222, 255};
             Color wood = (Color){168, 128, 86, 255};
             DrawLineEx((Vector2){x + size * 0.16f, y + size * 0.76f},
@@ -149,7 +140,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_TRUCK: {
-            /* Military cargo truck silhouette */
             Color body = (Color){142, 178, 132, 255};
             Color cab = (Color){118, 152, 110, 255};
             Color wheel = (Color){28, 32, 38, 255};
@@ -162,7 +152,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_TANK: {
-            /* Armored tank silhouette */
             Color hull = (Color){214, 158, 92, 255};
             Color dark = (Color){52, 46, 38, 255};
             DrawRectangle((int)(x + size * 0.12f), (int)(y + size * 0.54f),
@@ -176,7 +165,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_INFRA: {
-            /* Minimal highway / railway perspective bars */
             Color road = (Color){168, 178, 192, 255};
             Color mark = (Color){229, 192, 123, 255};
             DrawTriangle(
@@ -188,7 +176,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_RAIL: {
-            /* Parallel steel rails with timber ties */
             Color tie = (Color){146, 114, 78, 255};
             Color rail = (Color){212, 218, 228, 255};
             float t = size * 0.10f;
@@ -202,7 +189,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_HUB: {
-            /* Supply Hub depot diamond with teal-gold core */
             Color outer = (Color){82, 186, 162, 255};
             Color core = (Color){229, 192, 123, 255};
             DrawPoly((Vector2){cx, cy}, 4, r * 1.05f, 45.0f, outer);
@@ -211,7 +197,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_STABILITY: {
-            /* Balanced scales representing stability & popular support */
             Color col = (Color){122, 182, 224, 255};
             DrawLineEx((Vector2){cx, y + size * 0.16f}, (Vector2){cx, y + size * 0.84f}, 1.8f, col);
             DrawLineEx((Vector2){x + size * 0.26f, y + size * 0.84f}, (Vector2){x + size * 0.74f, y + size * 0.84f}, 2.0f, col);
@@ -221,7 +206,6 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
             break;
         }
         case ICON_MORALE: {
-            /* Rally flag / banner representing combat morale */
             Color pole = (Color){216, 222, 233, 255};
             Color flag = (Color){229, 192, 123, 255};
             DrawLineEx((Vector2){x + size * 0.24f, y + size * 0.14f}, (Vector2){x + size * 0.24f, y + size * 0.88f}, 2.0f, pole);

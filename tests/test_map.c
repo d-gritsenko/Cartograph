@@ -41,16 +41,15 @@ int main(void) {
     assert(center_hits == 65);
     assert(map_pick_province(&geo, (Vector2){10.0f, 10.0f}) == 0);
 
-    /* Fog of War visibility check for GER (id=1) */
     WorldSnapshot snap;
     memset(&snap, 0, sizeof(snap));
     assert(db_get_player_nation(db, &snap.player_nation) == 0);
     assert(db_load_provinces(db, snap.provinces, MAP_MAX_PROVINCES, &snap.province_count) == 0);
     assert(db_load_neighbors(db, snap.neighbors, MAP_MAX_NEIGHBORS, &snap.neighbor_count) == 0);
-    assert(world_province_intel(&snap, 17) == 2); /* Brandenburg (own) -> full */
-    assert(world_province_intel(&snap, 30) == 1); /* Danzig Corridor (border) -> count intel */
-    assert(world_province_intel(&snap, 44) == 0); /* Moscow (deep interior) -> fogged */
-    assert(world_province_intel(&snap, 4)  == 0); /* Portugal (distant) -> fogged */
+    assert(world_province_intel(&snap, 17) == 2);
+    assert(world_province_intel(&snap, 30) == 1);
+    assert(world_province_intel(&snap, 44) == 0);
+    assert(world_province_intel(&snap, 4)  == 0);
 
     db_close(db);
     printf("Map geometry, hit-test & fog-of-war passed: %d/65 polygons OK.\n",

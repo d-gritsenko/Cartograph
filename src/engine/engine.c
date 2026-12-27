@@ -468,7 +468,7 @@ int engine_set_diplomacy(HoIDB *db,
         if (strcmp(action, "WAR") == 0) {
             add_region_escalation(db, reg, 16.0);
             add_nation_threat(db, actor_id, 14.0);
-            /* One-time defensive rally bonus (+5.0 resolve_base) for attacked defender */
+            
             if (!nations[ti].rally_bonus_applied) {
                 sqlite3_stmt *sr = NULL;
                 if (sqlite3_prepare_v2(conn,
@@ -657,7 +657,7 @@ static double unit_hardness(int req_inf_kit, int req_tank) {
 static void record_unit_losses(HoIDB *db, const DbUnit *u, double hp_lost, int div_lost) {
     if (hp_lost <= 0.0 && div_lost <= 0) return;
     int mp_lost = (int)(hp_lost * 100.0 + 0.5);
-    int inf_lost = mp_lost; /* 1 infantry kit per fallen soldier */
+    int inf_lost = mp_lost; 
     double max_hp = u->max_hp > 1.0 ? u->max_hp : 100.0;
     double frac = hp_lost / max_hp;
     int trk_lost = u->req_truck > 0 ? (int)(frac * (double)u->req_truck + 0.5) : 0;
@@ -881,7 +881,7 @@ int engine_queue_training(HoIDB *db,
         return -1;
     }
 
-    /* Pull as much equipment as available; missing gear waits in queue */
+    
     int avail_inf = (int)stock.inf_kit;
     int avail_trk = (int)stock.trucks;
     int avail_tnk = (int)stock.tanks;
@@ -1212,7 +1212,7 @@ int engine_queue_construction(HoIDB *db,
         }
     }
 
-    /* Reject queuing INFRA past level 5 (including already queued INFRA in same province) */
+    
     if (is_infra) {
         int queued_infra = 0;
         sqlite3_stmt *s_cnt = NULL;
@@ -1293,7 +1293,7 @@ int engine_queue_rail_construction(HoIDB *db,
         return -1;
     }
 
-    /* If province_b_id == 0, auto-pick the weakest adjacent friendly rail link (< 5) */
+    
     int target_b = province_b_id;
     int chosen_rail = 99;
     if (target_b <= 0) {
@@ -1443,7 +1443,7 @@ static int step_economy_and_production(HoIDB *db,
     sqlite3 *conn = db_raw_handle(db);
     char *err = NULL;
 
-    /* Update nation budget treasury and food stock from v_nation_economy first */
+    
     const char *sql_res =
         "UPDATE nation_resources "
         "SET budget_treasury = MAX(0.0, budget_treasury + ("
@@ -1460,7 +1460,7 @@ static int step_economy_and_production(HoIDB *db,
         return -1;
     }
 
-    /* Update daily Morale (food deficit, recent casualties, threat rally) and Stability */
+    
     for (int ni = 0; ni < nation_count; ni++) {
         DbNation *n = &nations[ni];
         DbNationEconomy econ = {0};
@@ -1468,7 +1468,7 @@ static int step_economy_and_production(HoIDB *db,
             continue;
         }
 
-        /* One-time rally bonus if a neighboring country has high threat (>= 50) */
+        
         if (!n->rally_bonus_applied) {
             int high_threat_nbr = 0;
             sqlite3_stmt *st = NULL;
@@ -1493,7 +1493,7 @@ static int step_economy_and_production(HoIDB *db,
             }
         }
 
-        /* 1. Food effect on morale */
+        
         int food_net = econ.food - econ.food_demand;
         if (econ.food_stock <= 0.001) {
             n->food_deficit_days += 1;
@@ -1510,9 +1510,9 @@ static int step_economy_and_production(HoIDB *db,
                 if (n->morale > n->resolve_base) n->morale = n->resolve_base;
             }
         }
-        /* Note: if food_net < 0 && food_stock > 0, nation lives on reserves (no morale drop) */
+        
 
-        /* 2. Casualties decay & morale pressure */
+        
         n->recent_casualties *= 0.92;
         if (n->recent_casualties < 1.0) n->recent_casualties = 0.0;
         double base_mp = n->initial_manpower > 1 ? (double)n->initial_manpower : (double)(n->manpower > 10000 ? n->manpower : 10000);
@@ -1523,7 +1523,7 @@ static int step_economy_and_production(HoIDB *db,
         if (n->morale < 0.0) n->morale = 0.0;
         if (n->morale > 100.0) n->morale = 100.0;
 
-        /* 3. Stability drifts gently toward morale, food, war & PP balance */
+        
         int at_war = 0;
         sqlite3_stmt *sw = NULL;
         if (sqlite3_prepare_v2(conn,
@@ -1548,7 +1548,7 @@ static int step_economy_and_production(HoIDB *db,
         if (n->stability < 0.0) n->stability = 0.0;
         if (n->stability > 100.0) n->stability = 100.0;
 
-        /* Daily PP & morale-scaled Manpower income */
+        
         int mp_gain = (int)(250.0 * morale_manpower_mult(n->morale) + 0.5);
         n->political_power += 1.0;
         n->manpower += mp_gain;
@@ -1574,7 +1574,7 @@ static int step_economy_and_production(HoIDB *db,
         }
     }
 
-    /* Clamp equipment_production if a nation lost provinces containing MIL factories */
+    
     for (int ni = 0; ni < nation_count; ni++) {
         int nid = nations[ni].id;
         DbNationEconomy econ = {0};
@@ -1612,7 +1612,7 @@ static int step_economy_and_production(HoIDB *db,
         }
     }
 
-    /* Stage 2: Military factories produce equipment directly into stockpile (morale-scaled) */
+    
     const char *sql_equip =
         "UPDATE equipment_stockpile "
         "SET inf_kit = inf_kit + COALESCE(("
@@ -1633,7 +1633,7 @@ static int step_economy_and_production(HoIDB *db,
         return -1;
     }
 
-    /* Stage 3: Fill waiting training queue items from stockpile and advance training */
+    
     sqlite3_stmt *s_q = NULL;
     if (sqlite3_prepare_v2(conn,
             "SELECT id, nation_id, alloc_inf_kit, alloc_truck, alloc_tank, "
@@ -1691,7 +1691,7 @@ static int step_economy_and_production(HoIDB *db,
 
         bool full = (a_inf >= r_inf && a_trk >= r_trk && a_tnk >= r_tnk);
         if (full && prog < 100.0) {
-            prog += 5.0; /* 4 days to 20% basic training, 20 days to 100% */
+            prog += 5.0; 
             if (prog > 100.0) prog = 100.0;
         }
 
@@ -1712,7 +1712,7 @@ static int step_economy_and_production(HoIDB *db,
     }
     sqlite3_finalize(s_q);
 
-    /* Stage 4: Advance civilian-factory construction queue (up to 10 CIV per slot, 0 PP, 0 resources) */
+    
     for (int ni = 0; ni < nation_count; ni++) {
         int nid = nations[ni].id;
         DbNationEconomy econ = {0};
@@ -1759,7 +1759,7 @@ static int step_economy_and_production(HoIDB *db,
             int infra = provs[pidx].infrastructure;
             if (infra < 0) infra = 0;
             if (infra > 5) infra = 5;
-            /* Output = assigned_civ * 1.0 * (1 + infra * 0.1) * morale_civ_mult */
+            
             prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1) * morale_civ_mult(nations[ni].morale);
 
             if (prog >= cost) {
@@ -1854,19 +1854,49 @@ static int step_ai_orders(HoIDB *db,
                 continue;
             }
 
-            /* Prefer advancing from current province into weakest adjacent enemy province */
-            int best_target = 0;
-            int best_score = 9999;
-            for (int e = 0; e < edge_count; e++) {
-                if (edges[e].province_id != units[u].province_id) continue;
-                int score = edges[e].enemy_units * 10 + (edges[e].has_river ? 3 : 0);
-                if (edges[e].friendly_units >= edges[e].enemy_units && score < best_score) {
-                    best_score = score;
-                    best_target = edges[e].enemy_province_id;
+            int cap_id = nations[ni].capital_province_id;
+            int cap_idx = find_province_idx(provs, prov_count, cap_id);
+            int cap_threatened = 0;
+            int cap_friendly = 0;
+            int cap_enemy = 0;
+            if (cap_idx >= 0 && provs[cap_idx].controller_id == nations[ni].id) {
+                for (int e = 0; e < edge_count; e++) {
+                    if (edges[e].province_id == cap_id && edges[e].enemy_units > 0) {
+                        cap_threatened = 1;
+                        cap_friendly = edges[e].friendly_units;
+                        if (edges[e].enemy_units > cap_enemy) cap_enemy = edges[e].enemy_units;
+                    }
                 }
             }
 
-            /* If not on frontline, move one step toward a friendly frontline province */
+            if (cap_threatened && units[u].province_id == cap_id && cap_friendly <= cap_enemy + 1) {
+                continue;
+            }
+
+            int best_target = 0;
+            int best_score = 9999;
+            if (cap_threatened && units[u].province_id != cap_id &&
+                db_are_neighbors(db, units[u].province_id, cap_id, NULL) == 1) {
+                best_target = cap_id;
+            } else {
+                for (int e = 0; e < edge_count; e++) {
+                    if (edges[e].province_id != units[u].province_id) continue;
+                    int terrain_pen = 0;
+                    int epi = find_province_idx(provs, prov_count, edges[e].enemy_province_id);
+                    if (epi >= 0) {
+                        if (strcmp(provs[epi].terrain, "MOUNTAIN") == 0) terrain_pen = 12;
+                        else if (strcmp(provs[epi].terrain, "URBAN") == 0) terrain_pen = 8;
+                        else if (strcmp(provs[epi].terrain, "MARSH") == 0) terrain_pen = 6;
+                    }
+                    int score = edges[e].enemy_units * 10 + (edges[e].has_river ? 3 : 0) + terrain_pen;
+                    if (edges[e].friendly_units >= edges[e].enemy_units && score < best_score) {
+                        best_score = score;
+                        best_target = edges[e].enemy_province_id;
+                    }
+                }
+            }
+
+            
             if (best_target == 0) {
                 for (int e = 0; e < edge_count; e++) {
                     if (db_are_neighbors(db, units[u].province_id, edges[e].province_id, NULL) == 1) {
@@ -1930,7 +1960,7 @@ int engine_step_day(HoIDB *db) {
         return -1;
     }
 
-    /* AI allocates spare military factories to INF_KIT automatically */
+    
     sqlite3 *conn = db_raw_handle(db);
     for (int ni = 0; ni < nation_count; ni++) {
         if (nations[ni].is_player) continue;
@@ -1938,21 +1968,16 @@ int engine_step_day(HoIDB *db) {
         if (db_get_nation_economy(db, nations[ni].id, &econ) != 0) continue;
         if (econ.factories_mil > econ.assigned_mil_factories && econ.provinces_controlled > 0) {
             int spare = econ.factories_mil - econ.assigned_mil_factories;
-            sqlite3_stmt *s_add = NULL;
-            if (sqlite3_prepare_v2(conn,
-                    "INSERT INTO equipment_production (nation_id, equip_type, factories_assigned) "
-                    "VALUES (?1, 'INF_KIT', ?2) "
-                    "ON CONFLICT(nation_id, equip_type) DO UPDATE SET factories_assigned = factories_assigned + excluded.factories_assigned;",
-                    -1, &s_add, NULL) == SQLITE_OK) {
-                sqlite3_bind_int(s_add, 1, nations[ni].id);
-                sqlite3_bind_int(s_add, 2, spare);
-                sqlite3_step(s_add);
-                sqlite3_finalize(s_add);
-            }
+            int add_tnk = (spare >= 3) ? (spare >= 5 ? spare / 5 : 1) : 0;
+            int add_trk = (spare >= 2) ? (spare >= 4 ? spare / 3 : 1) : 0;
+            int add_inf = spare - add_trk - add_tnk;
+            if (add_inf > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "INF_KIT", add_inf);
+            if (add_trk > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "TRUCK", add_trk);
+            if (add_tnk > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "TANK", add_tnk);
         }
     }
 
-    /* AI issues orders before movement tick */
+    
     if (step_ai_orders(db, nations, nation_count, provs, prov_count, units, unit_count) != 0) {
         db_rollback(db);
         return -1;
@@ -1961,7 +1986,7 @@ int engine_step_day(HoIDB *db) {
     bool destroyed[512];
     memset(destroyed, 0, sizeof(destroyed));
 
-    /* Compute per-province railroad/hub supply ratio (0.0 encircled .. 1.0 full) */
+    
     double prov_sup_ratio[128];
     for (int p = 0; p < prov_count; p++) prov_sup_ratio[p] = 1.0;
     for (int ni = 0; ni < nation_count; ni++) {
@@ -1975,7 +2000,7 @@ int engine_step_day(HoIDB *db) {
         }
     }
 
-    /* Attrition (lethal in encirclement, soft in overloaded rail) & paid reinforcement */
+    
     for (int i = 0; i < unit_count; i++) {
         double max_hp = units[i].max_hp > 1.0 ? units[i].max_hp : 100.0;
         int up_idx = find_province_idx(provs, prov_count, units[i].province_id);
@@ -2016,7 +2041,7 @@ int engine_step_day(HoIDB *db) {
                 units[i].org -= 1.0;
             }
 
-            /* Soft supply attrition when overloaded below 50% supply */
+            
             if (sup_r > 0.0 && sup_r < 0.50) {
                 double prev_hp = units[i].hp;
                 units[i].hp -= (0.50 - sup_r) * 2.0;
@@ -2043,7 +2068,7 @@ int engine_step_day(HoIDB *db) {
                     double trk_need = eq_frac * (double)units[i].req_truck;
                     double tnk_need = eq_frac * (double)units[i].req_tank;
 
-                    /* Compute supply factor limited by manpower and stockpile */
+                    
                     double f = 1.0;
                     if (mp_need > 0 && nations[ni].manpower < mp_need) {
                         double fm = (double)nations[ni].manpower / (double)mp_need;
@@ -2110,7 +2135,7 @@ int engine_step_day(HoIDB *db) {
         }
     }
 
-    /* Movement and combat */
+    
     for (int i = 0; i < unit_count; i++) {
         if (destroyed[i] || units[i].target_province_id <= 0) {
             continue;
@@ -2135,7 +2160,7 @@ int engine_step_day(HoIDB *db) {
             continue;
         }
 
-        /* Collect defending enemy units in target province */
+        
         int def_indices[64];
         int def_count = 0;
         for (int j = 0; j < unit_count && def_count < 64; j++) {
@@ -2153,7 +2178,7 @@ int engine_step_day(HoIDB *db) {
         if (units[i].is_encircled) speed *= 0.50;
 
         if (def_count > 0) {
-            /* Stacked combat: aggregate ALL defenders in the target province */
+            
             double atk_max_hp = units[i].max_hp > 1.0 ? units[i].max_hp : 100.0;
             double atk_hard = unit_hardness(units[i].req_inf_kit, units[i].req_tank);
             double atk_eq_mult = 0.35 + 0.65 * units[i].equip_ratio;
@@ -2180,7 +2205,7 @@ int engine_step_day(HoIDB *db) {
                 avg_def_hard += d_hard;
             }
             avg_def_hard /= (double)def_count;
-            /* Gentle stacking efficiency curve so stacks matter strongly without becoming unbreakable */
+            
             double stack_mult = (def_count > 1) ? (1.0 / (1.0 + 0.14 * (double)(def_count - 1))) : 1.0;
             double eff_total_def = total_def_str * stack_mult;
 
@@ -2199,7 +2224,7 @@ int engine_step_day(HoIDB *db) {
             double org_to_atk       = (eff_total_def / (atk_str + 8.0)) * 7.5;
             double hp_to_atk        = org_to_atk * 0.20;
 
-            /* Distribute attacker's damage across all defenders */
+            
             double share = 1.0 / (double)def_count;
             for (int d = 0; d < def_count; d++) {
                 int di = def_indices[d];
@@ -2234,7 +2259,7 @@ int engine_step_day(HoIDB *db) {
                 }
             }
 
-            /* Apply return fire to attacker */
+            
             double prev_atk_hp = units[i].hp;
             units[i].org -= org_to_atk;
             units[i].hp  -= hp_to_atk;
@@ -2272,7 +2297,7 @@ int engine_step_day(HoIDB *db) {
                     int reg = db_province_region_id(target_id);
                     add_region_escalation(db, reg, 3.5);
                     add_nation_threat(db, units[i].nation_id, 2.0);
-                    /* Refresh province state in case the capitulation trigger annexed/liberated territory */
+                    
                     if (db_load_provinces(db, provs, 128, &prov_count) != 0) {
                         db_rollback(db);
                         return -1;
@@ -2298,7 +2323,7 @@ int engine_step_day(HoIDB *db) {
         }
     }
 
-    /* Persist updated unit states & deletions */
+    
     sqlite3_stmt *s_upd = NULL;
     sqlite3_stmt *s_del = NULL;
     if (sqlite3_prepare_v2(conn,
@@ -2337,10 +2362,10 @@ int engine_step_day(HoIDB *db) {
         return -1;
     }
 
-    /* Refresh nations so SQL trigger morale/stability updates are visible to collapse check */
+    
     db_load_nations(db, nations, 32, &nation_count);
 
-    /* Collapse automatic capitulation: morale < 20% AND (capital lost OR < 25% core provinces) */
+    
     for (int ni = 0; ni < nation_count; ni++) {
         DbNation *n = &nations[ni];
         if (n->morale >= 20.0) continue;

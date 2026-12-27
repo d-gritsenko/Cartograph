@@ -277,7 +277,6 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         return -1;
     }
 
-    /* Safe migrations for older saved campaign databases */
     bool added_infra = ensure_column_exists(db, "provinces", "infrastructure", "INTEGER NOT NULL DEFAULT 3");
     bool added_hub   = ensure_column_exists(db, "provinces", "has_supply_hub", "INTEGER NOT NULL DEFAULT 0");
     bool added_rail  = ensure_column_exists(db, "province_neighbors", "rail_level", "INTEGER NOT NULL DEFAULT 1");
@@ -319,7 +318,6 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         }
     }
 
-    /* Seed historical 01.09.1939 infrastructure levels (1..5) on fresh worlds or newly migrated saves */
     if (count == 0 || added_infra) {
         const char *sql_infra =
             "UPDATE provinces SET infrastructure = CASE id "
@@ -342,7 +340,6 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         }
     }
 
-    /* Seed baseline manpower, stability, morale, and resolve_base on fresh worlds or migrated saves */
     if (exec_simple(db, "UPDATE nations SET initial_manpower = MAX(10000, manpower) WHERE initial_manpower <= 0;") != 0) {
         return -1;
     }
@@ -370,7 +367,6 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         }
     }
 
-    /* Seed initial Supply Hubs (all capitals + key strategic rail hubs) and Railroad levels */
     if (count == 0 || added_hub) {
         const char *sql_hubs =
             "UPDATE provinces SET has_supply_hub = 1 "
@@ -399,7 +395,6 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         }
     }
 
-    /* Seed nation_resources, escalation_regions, and nation_threat if absent (supports existing saves) */
     const char *sql_seed_extra =
         "INSERT OR IGNORE INTO nation_resources (nation_id, budget_treasury, food_stock) "
         "SELECT id, 250.0, 100.0 FROM nations;"
@@ -428,7 +423,6 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "FROM nations;"
         "INSERT OR IGNORE INTO war_casualties (nation_id, manpower_lost, divisions_lost) "
         "SELECT id, 0, 0 FROM nations;"
-        /* Seed equipment stockpiles and initial military factory splits if absent */
         "INSERT OR IGNORE INTO equipment_stockpile (nation_id, inf_kit, trucks, tanks) "
         "SELECT n.id, "
         "  COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) * 180.0 + 400.0, "
@@ -454,7 +448,6 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "       THEN CAST(COALESCE((SELECT SUM(p.factories_mil) FROM provinces p WHERE p.controller_id = n.id), 0) * 0.20 AS INTEGER) "
         "       ELSE 0 END "
         "FROM nations n;"
-        /* Ensure older saves that had default template values get realistic soft/hard stats */
         "UPDATE unit_templates SET soft_attack=18.4, soft_defense=25.2, hard_attack=3.8, hard_defense=6.4, max_hp=108.0, req_inf_kit=800, req_truck=0, req_tank=0 "
         "WHERE name='Infantry Division' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;"
         "UPDATE unit_templates SET soft_attack=22.6, soft_defense=28.2, hard_attack=5.9, hard_defense=9.5, max_hp=120.0, req_inf_kit=700, req_truck=60, req_tank=0 "
@@ -1294,7 +1287,6 @@ int db_peek_save_info(const char *db_path, DbSaveInfo *out_info) {
 }
 
 int db_province_region_id(int province_id) {
-    /* 1=Western Europe, 2=Scandinavia, 3=Balkans, 4=Eastern Europe */
     if ((province_id >= 25 && province_id <= 29) || province_id == 49 || province_id == 51 || province_id == 54) return 2;
     if ((province_id >= 22 && province_id <= 24) || (province_id >= 34 && province_id <= 41) ||
         province_id == 53 || (province_id >= 62 && province_id <= 65)) return 3;
@@ -1479,9 +1471,9 @@ int db_add_equipment_casualties(HoIDB *db, int nation_id, int inf_kit_lost, int 
 
 double db_equip_output_per_factory(const char *equip_type) {
     if (!equip_type) return 0.0;
-    if (strcmp(equip_type, "INF_KIT") == 0) return 7.0;  /* ~105/day at 15 MIL */
-    if (strcmp(equip_type, "TRUCK") == 0)   return 2.5;  /* ~37.5/day at 15 MIL */
-    if (strcmp(equip_type, "TANK") == 0)    return 0.8;  /* ~12/day at 15 MIL */
+    if (strcmp(equip_type, "INF_KIT") == 0) return 7.0;
+    if (strcmp(equip_type, "TRUCK") == 0)   return 2.5;
+    if (strcmp(equip_type, "TANK") == 0)    return 0.8;
     return 0.0;
 }
 
@@ -1660,7 +1652,6 @@ int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr
         return -1;
     }
 
-    /* Find nation capital */
     int cap_id = 0;
     sqlite3_stmt *sc = NULL;
     if (sqlite3_prepare_v2(db->conn, "SELECT COALESCE(capital_province_id, 0) FROM nations WHERE id = ?1;",
@@ -1670,7 +1661,6 @@ int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr
         sqlite3_finalize(sc);
     }
 
-    /* Sum unit supply demand per province for this nation */
     double demand[128];
     memset(demand, 0, sizeof(demand));
     sqlite3_stmt *sd = NULL;
@@ -1690,7 +1680,6 @@ int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr
         sqlite3_finalize(sd);
     }
 
-    /* Best-capacity Dijkstra from capital across friendly-controlled provinces */
     double best_cap[128];
     int best_hops[128];
     int best_rail[128];
@@ -1712,7 +1701,7 @@ int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr
     if (cap_idx >= 0) {
         best_hops[cap_idx] = 0;
         best_rail[cap_idx] = 5;
-        best_cap[cap_idx]  = 6.0 + 5.0 * 3.0; /* Capital hub: 21.0 base */
+        best_cap[cap_idx]  = 6.0 + 5.0 * 3.0;
 
         for (int iter = 0; iter < pcount; iter++) {
             int u = -1;
@@ -1906,4 +1895,25 @@ int db_load_war_summary(HoIDB *db,
     *out_count_b = cb;
     *out_at_war = true;
     return 0;
+}
+
+int db_assign_ai_equipment_factory(sqlite3 *db, int nation_id, const char *eq_type, int factories_delta) {
+    if (!db || nation_id <= 0 || !eq_type || eq_type[0] == '\0' || factories_delta <= 0) {
+        return -1;
+    }
+    const char *sql =
+        "INSERT INTO equipment_production (nation_id, equip_type, factories_assigned) "
+        "VALUES (?1, ?2, ?3) "
+        "ON CONFLICT(nation_id, equip_type) DO UPDATE SET "
+        "factories_assigned = factories_assigned + excluded.factories_assigned;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, eq_type, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 3, factories_delta);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
 }
