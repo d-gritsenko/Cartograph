@@ -1090,32 +1090,74 @@ int engine_build_factory(HoIDB *db,
                          bool is_mil,
                          char *out_msg,
                          size_t msg_sz) {
-    if (!db || nation_id <= 0 || province_id <= 0) return -1;
+    return engine_queue_construction(db, nation_id, province_id, is_mil ? "MIL" : "CIV", out_msg, msg_sz);
+}
+
+int engine_queue_construction(HoIDB *db,
+                              int nation_id,
+                              int province_id,
+                              const char *building_type,
+                              char *out_msg,
+                              size_t msg_sz) {
+    if (!db || nation_id <= 0 || province_id <= 0 || !building_type) return -1;
+    if (strcmp(building_type, "CIV") != 0 &&
+        strcmp(building_type, "MIL") != 0 &&
+        strcmp(building_type, "INFRA") != 0) {
+        return -1;
+    }
 
     DbProvince provs[128];
     int pcount = 0;
     if (db_load_provinces(db, provs, 128, &pcount) != 0) return -1;
     int pi = find_province_idx(provs, pcount, province_id);
     if (pi < 0 || provs[pi].controller_id != nation_id) {
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Must control province to build", "Нужно контролировать провинцию"));
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Must control province to build", "Нужно контролировать провинцию"));
+        }
         return -1;
     }
+
+    bool is_infra = (strcmp(building_type, "INFRA") == 0);
+    bool is_mil   = (strcmp(building_type, "MIL") == 0);
+
+    /* Reject queuing INFRA past level 5 (including already queued INFRA in same province) */
+    if (is_infra) {
+        int queued_infra = 0;
+        sqlite3_stmt *s_cnt = NULL;
+        if (sqlite3_prepare_v2(db_raw_handle(db),
+                "SELECT COUNT(*) FROM construction_queue "
+                "WHERE province_id = ?1 AND building_type = 'INFRA';",
+                -1, &s_cnt, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_cnt, 1, province_id);
+            if (sqlite3_step(s_cnt) == SQLITE_ROW) queued_infra = sqlite3_column_int(s_cnt, 0);
+            sqlite3_finalize(s_cnt);
+        }
+        if (provs[pi].infrastructure + queued_infra >= 5) {
+            if (out_msg && msg_sz > 0) {
+                snprintf(out_msg, msg_sz, "%s",
+                         et("Infrastructure is already at max level (5)",
+                            "Инфраструктура уже максимальна (ур. 5)"));
+            }
+            return -1;
+        }
+    }
+
+    double cost = is_infra ? 300.0 : (is_mil ? 600.0 : 900.0);
 
     if (db_begin(db) != 0) return -1;
-    if (spend_political_power(db, nation_id, 40.0, out_msg, msg_sz) != 0) {
-        db_rollback(db);
-        return -1;
-    }
-
-    const char *sql = is_mil
-        ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
-        : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;";
     sqlite3_stmt *stmt = NULL;
-    if (sqlite3_prepare_v2(db_raw_handle(db), sql, -1, &stmt, NULL) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "INSERT INTO construction_queue (nation_id, province_id, building_type, progress, cost) "
+            "VALUES (?1, ?2, ?3, 0.0, ?4);",
+            -1, &stmt, NULL) != SQLITE_OK) {
         db_rollback(db);
         return -1;
     }
-    sqlite3_bind_int(stmt, 1, province_id);
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_int(stmt, 2, province_id);
+    sqlite3_bind_text(stmt, 3, building_type, -1, SQLITE_STATIC);
+    sqlite3_bind_double(stmt, 4, cost);
     int ok = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
     sqlite3_finalize(stmt);
 
@@ -1125,10 +1167,39 @@ int engine_build_factory(HoIDB *db,
     }
     if (out_msg && msg_sz > 0) {
         if (g_engine_ru) {
-            snprintf(out_msg, msg_sz, "Построен +1 %s завод", is_mil ? "военный" : "гражданский");
+            snprintf(out_msg, msg_sz, "В очереди стройки: %s (0 ПВ)",
+                     is_infra ? "инфраструктура" : (is_mil ? "военный завод" : "гражданская фабрика"));
         } else {
-            snprintf(out_msg, msg_sz, "Built +1 %s factory in %s", is_mil ? "MIL" : "CIV", provs[pi].name);
+            snprintf(out_msg, msg_sz, "Queued %s in %s (0 PP)", building_type, provs[pi].name);
         }
+    }
+    return 0;
+}
+
+int engine_cancel_construction(HoIDB *db,
+                               int nation_id,
+                               int queue_id,
+                               char *out_msg,
+                               size_t msg_sz) {
+    if (!db || nation_id <= 0 || queue_id <= 0) return -1;
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db_raw_handle(db),
+            "DELETE FROM construction_queue WHERE id = ?1 AND nation_id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, queue_id);
+    sqlite3_bind_int(stmt, 2, nation_id);
+    int ok = sqlite3_step(stmt) == SQLITE_DONE ? 0 : -1;
+    sqlite3_finalize(stmt);
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, "%s", et("Construction canceled", "Стройка отменена"));
     }
     return 0;
 }
@@ -1138,10 +1209,6 @@ static int step_economy_and_production(HoIDB *db,
                                        int nation_count,
                                        const DbProvince *provs,
                                        int prov_count) {
-    (void)nations;
-    (void)nation_count;
-    (void)provs;
-    (void)prov_count;
     sqlite3 *conn = db_raw_handle(db);
     char *err = NULL;
 
@@ -1272,6 +1339,86 @@ static int step_economy_and_production(HoIDB *db,
         }
     }
     sqlite3_finalize(s_q);
+
+    /* Stage 4: Advance civilian-factory construction queue (up to 10 CIV per slot, 0 PP, 0 resources) */
+    for (int ni = 0; ni < nation_count; ni++) {
+        int nid = nations[ni].id;
+        DbNationEconomy econ = {0};
+        if (db_get_nation_economy(db, nid, &econ) != 0 || econ.factories_civ <= 0) {
+            continue;
+        }
+        int civ_left = econ.factories_civ;
+
+        sqlite3_stmt *s_cq = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "SELECT id, province_id, building_type, progress, cost "
+                "FROM construction_queue WHERE nation_id = ?1 ORDER BY id;",
+                -1, &s_cq, NULL) != SQLITE_OK) {
+            continue;
+        }
+        sqlite3_bind_int(s_cq, 1, nid);
+        while (civ_left > 0 && sqlite3_step(s_cq) == SQLITE_ROW) {
+            int cqid = sqlite3_column_int(s_cq, 0);
+            int pid = sqlite3_column_int(s_cq, 1);
+            const unsigned char *bt = sqlite3_column_text(s_cq, 2);
+            double prog = sqlite3_column_double(s_cq, 3);
+            double cost = sqlite3_column_double(s_cq, 4);
+            bool is_mil = (bt && strcmp((const char *)bt, "MIL") == 0);
+
+            int pidx = find_province_idx(provs, prov_count, pid);
+            if (pidx < 0 || provs[pidx].controller_id != nid) {
+                sqlite3_stmt *s_del = NULL;
+                if (sqlite3_prepare_v2(conn, "DELETE FROM construction_queue WHERE id = ?1;", -1, &s_del, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(s_del, 1, cqid);
+                    sqlite3_step(s_del);
+                    sqlite3_finalize(s_del);
+                }
+                continue;
+            }
+
+            int use_civ = civ_left >= 10 ? 10 : civ_left;
+            civ_left -= use_civ;
+            bool is_infra = (bt && strcmp((const char *)bt, "INFRA") == 0);
+            int infra = provs[pidx].infrastructure;
+            if (infra < 0) infra = 0;
+            if (infra > 5) infra = 5;
+            /* Output = assigned_civ * 1.0 * (1 + infra * 0.1) -> MIL 600 = 40d at infra 5, CIV 900 = 60d */
+            prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1);
+
+            if (prog >= cost) {
+                const char *sql_fin = is_infra
+                    ? "UPDATE provinces SET infrastructure = MIN(5, infrastructure + 1) WHERE id = ?1;"
+                    : (is_mil
+                        ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
+                        : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;");
+                sqlite3_stmt *s_fin = NULL;
+                if (sqlite3_prepare_v2(conn, sql_fin, -1, &s_fin, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(s_fin, 1, pid);
+                    sqlite3_step(s_fin);
+                    sqlite3_finalize(s_fin);
+                }
+                sqlite3_stmt *s_del = NULL;
+                if (sqlite3_prepare_v2(conn, "DELETE FROM construction_queue WHERE id = ?1;", -1, &s_del, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(s_del, 1, cqid);
+                    sqlite3_step(s_del);
+                    sqlite3_finalize(s_del);
+                }
+                char ev[160];
+                snprintf(ev, sizeof(ev), "%s finished +1 %s factory in %s",
+                         nations[ni].tag, is_infra ? "INFRA" : (is_mil ? "MIL" : "CIV"), provs[pidx].name);
+                log_event(db, "BUILD", ev);
+            } else {
+                sqlite3_stmt *s_upd = NULL;
+                if (sqlite3_prepare_v2(conn, "UPDATE construction_queue SET progress = ?1 WHERE id = ?2;", -1, &s_upd, NULL) == SQLITE_OK) {
+                    sqlite3_bind_double(s_upd, 1, prog);
+                    sqlite3_bind_int(s_upd, 2, cqid);
+                    sqlite3_step(s_upd);
+                    sqlite3_finalize(s_upd);
+                }
+            }
+        }
+        sqlite3_finalize(s_cq);
+    }
     return 0;
 }
 

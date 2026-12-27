@@ -384,6 +384,7 @@ static const RuEntry EVENT_TYPE_RU[] = {
     {"PEACE", "МИР"},
     {"CAPTURE", "ЗАХВАТ"},
     {"CAPITULATION", "КАПИТУЛЯЦИЯ"},
+    {"BUILD", "СТРОЙКА"},
 };
 
 static const RuEntry REGION_RU[] = {
@@ -467,6 +468,26 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
     if (g_lang != LANG_RU) {
         snprintf(out, (size_t)out_sz, "%s", raw);
         return;
+    }
+
+    /* "<TAG> finished +1 <CIV|MIL> factory in <PROV>" */
+    const char *ff = strstr(raw, " finished +1 ");
+    const char *fin = ff ? strstr(ff, " factory in ") : NULL;
+    if (ff && fin) {
+        char tag[16] = {0};
+        size_t lt = (size_t)(ff - raw);
+        if (lt < sizeof(tag)) {
+            memcpy(tag, raw, lt);
+            bool is_infra = strstr(ff, "INFRA") != NULL;
+            bool is_mil = strstr(ff, "MIL") != NULL;
+            const char *pname = fin + 12;
+            snprintf(out, (size_t)out_sz, "%s построила +1 %s в %s",
+                     i18n_nation_short(tag),
+                     is_infra ? "ур. инфраструктуры"
+                              : (is_mil ? "военный завод" : "гражданскую фабрику"),
+                     i18n_province_name(pname));
+            return;
+        }
     }
 
     if (strstr(raw, "Germany invades Poland") != NULL) {

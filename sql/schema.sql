@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS provinces (
     terrain TEXT NOT NULL CHECK (terrain IN ('PLAINS', 'FOREST', 'HILLS', 'MOUNTAIN', 'URBAN', 'MARSH')),
     factories_civ INTEGER NOT NULL DEFAULT 0,
     factories_mil INTEGER NOT NULL DEFAULT 0,
+    infrastructure INTEGER NOT NULL DEFAULT 3 CHECK (infrastructure >= 0 AND infrastructure <= 5),
     steel INTEGER NOT NULL DEFAULT 0,
     oil INTEGER NOT NULL DEFAULT 0,
     rubber INTEGER NOT NULL DEFAULT 0,
@@ -154,6 +155,15 @@ CREATE TABLE IF NOT EXISTS training_queue (
     created_day INTEGER NOT NULL DEFAULT 1
 );
 
+CREATE TABLE IF NOT EXISTS construction_queue (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
+    building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'INFRA')),
+    progress REAL NOT NULL DEFAULT 0.0,
+    cost REAL NOT NULL DEFAULT 600.0
+);
+
 CREATE INDEX IF NOT EXISTS idx_provinces_owner_id ON provinces(owner_id);
 CREATE INDEX IF NOT EXISTS idx_provinces_controller_id ON provinces(controller_id);
 CREATE INDEX IF NOT EXISTS idx_units_province_id ON units(province_id);
@@ -161,6 +171,7 @@ CREATE INDEX IF NOT EXISTS idx_units_target_province_id ON units(target_province
 CREATE INDEX IF NOT EXISTS idx_units_nation_id ON units(nation_id);
 CREATE INDEX IF NOT EXISTS idx_production_lines_nation_id ON production_lines(nation_id);
 CREATE INDEX IF NOT EXISTS idx_training_queue_nation_id ON training_queue(nation_id);
+CREATE INDEX IF NOT EXISTS idx_construction_queue_nation_id ON construction_queue(nation_id);
 CREATE INDEX IF NOT EXISTS idx_province_neighbors_a ON province_neighbors(province_a_id);
 CREATE INDEX IF NOT EXISTS idx_province_neighbors_b ON province_neighbors(province_b_id);
 CREATE INDEX IF NOT EXISTS idx_event_log_day ON event_log(game_day);
@@ -332,6 +343,23 @@ BEGIN
       );
 
     DELETE FROM training_queue
+    WHERE nation_id = OLD.controller_id
+      AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM provinces cap
+          WHERE cap.id = (SELECT capital_province_id FROM nations WHERE id = OLD.controller_id)
+            AND cap.controller_id = OLD.controller_id
+      )
+      AND (
+          (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) = 0
+          OR (
+              (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id) >= 3
+              AND (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id AND p.controller_id = OLD.controller_id) * 3
+                  <= (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = OLD.controller_id)
+          )
+      );
+
+    DELETE FROM construction_queue
     WHERE nation_id = OLD.controller_id
       AND EXISTS (SELECT 1 FROM provinces p WHERE p.owner_id = OLD.controller_id)
       AND NOT EXISTS (

@@ -207,12 +207,12 @@ int db_exec_file(HoIDB *db, const char *sql_path) {
     return rc;
 }
 
-static void ensure_column_exists(HoIDB *db, const char *table, const char *column, const char *def_sql) {
+static bool ensure_column_exists(HoIDB *db, const char *table, const char *column, const char *def_sql) {
     char pragma[128];
     snprintf(pragma, sizeof(pragma), "PRAGMA table_info(%s);", table);
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, pragma, -1, &stmt, NULL) != SQLITE_OK) {
-        return;
+        return false;
     }
     bool found = false;
     while (sqlite3_step(stmt) == SQLITE_ROW) {
@@ -227,6 +227,43 @@ static void ensure_column_exists(HoIDB *db, const char *table, const char *colum
         char alter[256];
         snprintf(alter, sizeof(alter), "ALTER TABLE %s ADD COLUMN %s %s;", table, column, def_sql);
         exec_simple(db, alter);
+        return true;
+    }
+    return false;
+}
+
+static void ensure_construction_infra_check(HoIDB *db) {
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn,
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='construction_queue';",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return;
+    }
+    bool needs_rebuild = false;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char *sql_txt = sqlite3_column_text(stmt, 0);
+        if (sql_txt && strstr((const char *)sql_txt, "INFRA") == NULL) {
+            needs_rebuild = true;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (needs_rebuild) {
+        exec_simple(db,
+            "BEGIN TRANSACTION;"
+            "ALTER TABLE construction_queue RENAME TO construction_queue_old;"
+            "CREATE TABLE construction_queue ("
+            "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "  nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+            "  province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,"
+            "  building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'INFRA')),"
+            "  progress REAL NOT NULL DEFAULT 0.0,"
+            "  cost REAL NOT NULL DEFAULT 600.0"
+            ");"
+            "INSERT INTO construction_queue (id, nation_id, province_id, building_type, progress, cost) "
+            "SELECT id, nation_id, province_id, building_type, progress, cost FROM construction_queue_old;"
+            "DROP TABLE construction_queue_old;"
+            "CREATE INDEX IF NOT EXISTS idx_construction_queue_nation_id ON construction_queue(nation_id);"
+            "COMMIT;");
     }
 }
 
@@ -239,6 +276,8 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     }
 
     /* Safe migrations for older saved campaign databases */
+    bool added_infra = ensure_column_exists(db, "provinces", "infrastructure", "INTEGER NOT NULL DEFAULT 3");
+    ensure_construction_infra_check(db);
     ensure_column_exists(db, "war_casualties", "inf_kit_lost", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "war_casualties", "trucks_lost", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "war_casualties", "tanks_lost", "INTEGER NOT NULL DEFAULT 0");
@@ -264,6 +303,26 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
 
     if (count == 0) {
         if (db_exec_file(db, seed_path) != 0) {
+            return -1;
+        }
+    }
+
+    /* Seed historical 01.09.1939 infrastructure levels (1..5) on fresh worlds or newly migrated saves */
+    if (count == 0 || added_infra) {
+        const char *sql_infra =
+            "UPDATE provinces SET infrastructure = CASE id "
+            "  WHEN 2 THEN 5 WHEN 8 THEN 5 WHEN 14 THEN 5 WHEN 17 THEN 5 "
+            "  WHEN 1 THEN 4 WHEN 7 THEN 4 WHEN 9 THEN 4 WHEN 10 THEN 4 WHEN 11 THEN 4 WHEN 12 THEN 4 "
+            "  WHEN 15 THEN 4 WHEN 16 THEN 4 WHEN 18 THEN 4 WHEN 19 THEN 4 WHEN 22 THEN 4 WHEN 44 THEN 4 "
+            "  WHEN 5 THEN 3 WHEN 13 THEN 3 WHEN 20 THEN 3 WHEN 23 THEN 3 WHEN 25 THEN 3 WHEN 27 THEN 3 "
+            "  WHEN 31 THEN 3 WHEN 32 THEN 3 WHEN 34 THEN 3 WHEN 36 THEN 3 WHEN 42 THEN 3 WHEN 45 THEN 3 WHEN 46 THEN 3 "
+            "  WHEN 3 THEN 2 WHEN 4 THEN 2 WHEN 6 THEN 2 WHEN 21 THEN 2 WHEN 24 THEN 2 WHEN 28 THEN 2 "
+            "  WHEN 30 THEN 2 WHEN 33 THEN 2 WHEN 35 THEN 2 WHEN 37 THEN 2 WHEN 38 THEN 2 WHEN 39 THEN 2 "
+            "  WHEN 43 THEN 2 WHEN 47 THEN 2 "
+            "  WHEN 26 THEN 1 WHEN 29 THEN 1 WHEN 40 THEN 1 WHEN 41 THEN 1 "
+            "  ELSE 3 "
+            "END;";
+        if (exec_simple(db, sql_infra) != 0) {
             return -1;
         }
     }
@@ -648,7 +707,7 @@ int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_co
     }
     const char *sql =
         "SELECT id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, "
-        "steel, oil, rubber, center_x, center_y, polygon_json "
+        "infrastructure, steel, oil, rubber, center_x, center_y, polygon_json "
         "FROM provinces ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -669,12 +728,13 @@ int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_co
             copy_str(p->terrain, sizeof(p->terrain), sqlite3_column_text(stmt, 4));
             p->factories_civ = sqlite3_column_int(stmt, 5);
             p->factories_mil = sqlite3_column_int(stmt, 6);
-            p->steel = sqlite3_column_int(stmt, 7);
-            p->oil = sqlite3_column_int(stmt, 8);
-            p->rubber = sqlite3_column_int(stmt, 9);
-            p->center_x = sqlite3_column_double(stmt, 10);
-            p->center_y = sqlite3_column_double(stmt, 11);
-            copy_str(p->polygon_json, sizeof(p->polygon_json), sqlite3_column_text(stmt, 12));
+            p->infrastructure = sqlite3_column_int(stmt, 7);
+            p->steel = sqlite3_column_int(stmt, 8);
+            p->oil = sqlite3_column_int(stmt, 9);
+            p->rubber = sqlite3_column_int(stmt, 10);
+            p->center_x = sqlite3_column_double(stmt, 11);
+            p->center_y = sqlite3_column_double(stmt, 12);
+            copy_str(p->polygon_json, sizeof(p->polygon_json), sqlite3_column_text(stmt, 13));
             count++;
         }
     }
@@ -1368,6 +1428,57 @@ int db_load_training_queue(HoIDB *db, int nation_id, DbTrainingItem *out_arr, in
             it->req_tank = sqlite3_column_int(stmt, 10);
             it->training_progress = sqlite3_column_double(stmt, 11);
             it->created_day = sqlite3_column_int(stmt, 12);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_construction_queue(HoIDB *db, int nation_id, DbConstructionItem *out_arr, int max_count, int *out_count) {
+    if (!db || nation_id <= 0 || !out_arr || !out_count) return -1;
+
+    DbNationEconomy econ = {0};
+    int civ_left = 0;
+    if (db_get_nation_economy(db, nation_id, &econ) == 0) {
+        civ_left = econ.factories_civ;
+    }
+
+    const char *sql =
+        "SELECT cq.id, cq.nation_id, cq.province_id, p.name, cq.building_type, cq.progress, cq.cost, p.infrastructure "
+        "FROM construction_queue cq "
+        "JOIN provinces p ON p.id = cq.province_id "
+        "WHERE cq.nation_id = ?1 "
+        "ORDER BY cq.id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbConstructionItem *it = &out_arr[count];
+            memset(it, 0, sizeof(*it));
+            it->id = sqlite3_column_int(stmt, 0);
+            it->nation_id = sqlite3_column_int(stmt, 1);
+            it->province_id = sqlite3_column_int(stmt, 2);
+            copy_str(it->province_name, sizeof(it->province_name), sqlite3_column_text(stmt, 3));
+            copy_str(it->building_type, sizeof(it->building_type), sqlite3_column_text(stmt, 4));
+            it->progress = sqlite3_column_double(stmt, 5);
+            it->cost = sqlite3_column_double(stmt, 6);
+            it->province_infra = sqlite3_column_int(stmt, 7);
+            int take = civ_left >= 10 ? 10 : (civ_left > 0 ? civ_left : 0);
+            it->assigned_civ = take;
+            civ_left -= take;
             count++;
         }
     }

@@ -60,6 +60,8 @@ typedef struct {
     int equip_prod_count;
     DbTrainingItem training_queue[64];
     int training_count;
+    DbConstructionItem construction_queue[64];
+    int construction_count;
     int game_day;
     char game_date[32];
 } WorldSnapshot;

@@ -161,14 +161,59 @@ int main(void) {
     }
     assert(krakow_ctrl == ger.id);
 
-    /* Advance 10 more days and build +1 MIL factory in Brandenburg (17) */
+    /* Advance 10 more days and test Stage 4 CIV construction queue (0 PP, 0 resources) */
     for (int d = 0; d < 10; d++) {
         assert(engine_step_day(db) == 0);
     }
     assert(db_get_game_date(db, &day, date_str, sizeof(date_str)) == 0);
     assert(day == 21);
     assert(strcmp(date_str, "21.09.39") == 0);
+
+    DbNation ger_c0 = {0}, ger_c1 = {0};
+    assert(db_get_nation_by_tag(db, "GER", &ger_c0) == 0);
+    int mil_before = 0;
+    assert(db_load_provinces(db, provs, 64, &pcount) == 0);
+    for (int i = 0; i < pcount; i++) if (provs[i].id == 17) mil_before = provs[i].factories_mil;
+
     assert(engine_build_factory(db, ger.id, 17, true, msg, sizeof(msg)) == 0);
+    assert(db_get_nation_by_tag(db, "GER", &ger_c1) == 0);
+    assert(ger_c1.political_power == ger_c0.political_power); /* 0 PP cost! */
+
+    DbConstructionItem cq[16];
+    int cq_cnt = 0;
+    assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
+    assert(cq_cnt == 1);
+    assert(cq[0].assigned_civ == 10); /* max 10 CIV per slot */
+
+    /* Queue and cancel a second CIV project */
+    assert(engine_queue_construction(db, ger.id, 17, "CIV", msg, sizeof(msg)) == 0);
+    assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
+    assert(cq_cnt == 2);
+    assert(engine_cancel_construction(db, ger.id, cq[1].id, msg, sizeof(msg)) == 0);
+
+    /* Brandenburg starts at infra 5 -> cannot queue INFRA past level 5 */
+    assert(engine_queue_construction(db, ger.id, 17, "INFRA", msg, sizeof(msg)) != 0);
+
+    /* Queue INFRA upgrade in Bavaria (id=16, infra=4) in parallel with Brandenburg MIL */
+    int bav_infra_before = 0;
+    for (int i = 0; i < pcount; i++) if (provs[i].id == 16) bav_infra_before = provs[i].infrastructure;
+    assert(bav_infra_before == 4);
+    assert(engine_queue_construction(db, ger.id, 16, "INFRA", msg, sizeof(msg)) == 0);
+
+    /* MIL costs 600 at infra 5 (10 * 1.5 = 15/day) -> 40 days; Bavaria INFRA costs 300 at infra 4 (14/day) -> 22 days */
+    for (int d = 0; d < 40; d++) {
+        assert(engine_step_day(db) == 0);
+    }
+    assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
+    assert(cq_cnt == 0);
+    assert(db_load_provinces(db, provs, 64, &pcount) == 0);
+    int mil_after = 0, bav_infra_after = 0;
+    for (int i = 0; i < pcount; i++) {
+        if (provs[i].id == 17) mil_after = provs[i].factories_mil;
+        if (provs[i].id == 16) bav_infra_after = provs[i].infrastructure;
+    }
+    assert(mil_after == mil_before + 1);
+    assert(bav_infra_after == 5);
 
     /* War summary & equipment casualties check */
     DbWarParticipant side_a[16], side_b[16];

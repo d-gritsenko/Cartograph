@@ -26,6 +26,7 @@ typedef struct {
     int provinces_controlled;
     int factories_civ;
     int factories_mil;
+    int infrastructure;
     int steel;
     int oil;
     int rubber;
@@ -103,12 +104,25 @@ typedef struct {
 
 typedef struct {
     int id;
+    int nation_id;
+    int province_id;
+    char province_name[64];
+    char building_type[8]; /* CIV, MIL, INFRA */
+    double progress;
+    double cost;
+    int assigned_civ; /* computed at load time for UI display */
+    int province_infra;
+} DbConstructionItem;
+
+typedef struct {
+    int id;
     char name[64];
     int owner_id;
     int controller_id;
     char terrain[16];
     int factories_civ;
     int factories_mil;
+    int infrastructure;
     int steel;
     int oil;
     int rubber;
@@ -279,6 +293,7 @@ double db_equip_output_per_factory(const char *equip_type);
 int db_get_equipment_stock(HoIDB *db, int nation_id, DbEquipmentStock *out_stock);
 int db_load_equip_production(HoIDB *db, int nation_id, DbEquipProduction *out_arr, int max_count, int *out_count);
 int db_load_training_queue(HoIDB *db, int nation_id, DbTrainingItem *out_arr, int max_count, int *out_count);
+int db_load_construction_queue(HoIDB *db, int nation_id, DbConstructionItem *out_arr, int max_count, int *out_count);
 int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl);
 
 #endif

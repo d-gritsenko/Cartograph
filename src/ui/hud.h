@@ -10,7 +10,8 @@ typedef enum {
     HUD_DRAWER_DIPLOMACY,
     HUD_DRAWER_PRODUCTION,
     HUD_DRAWER_ARMY,
-    HUD_DRAWER_RESOURCES
+    HUD_DRAWER_RESOURCES,
+    HUD_DRAWER_CONSTRUCTION
 } HudDrawerTab;
 
 typedef enum {
@@ -48,6 +49,7 @@ typedef struct {
     int army_scroll;
     int army_subtab;          /* 0 = Divisions, 1 = Training Queue, 2 = Templates */
     int training_scroll;
+    int construction_scroll;
     int selected_template_id;
 
     char status_msg[96];

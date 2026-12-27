@@ -93,6 +93,19 @@ int engine_build_factory(HoIDB *db,
                          char *out_msg,
                          size_t msg_sz);
 
+int engine_queue_construction(HoIDB *db,
+                              int nation_id,
+                              int province_id,
+                              const char *building_type,
+                              char *out_msg,
+                              size_t msg_sz);
+
+int engine_cancel_construction(HoIDB *db,
+                               int nation_id,
+                               int queue_id,
+                               char *out_msg,
+                               size_t msg_sz);
+
 int engine_step_day(HoIDB *db);
 
 #endif

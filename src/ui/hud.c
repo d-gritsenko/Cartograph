@@ -10,7 +10,7 @@
 #define HUD_TOP_H      (ui_s(52))
 #define HUD_SUB_H      (ui_s(30))
 #define HUD_BAR_TOTAL  (HUD_TOP_H + HUD_SUB_H)
-#define INSP_W         (ui_s(390))
+#define INSP_W         (ui_s(414))
 #define INSP_H         (ui_s(296))
 #define DRAWER_W       (ui_s(446))
 #define ESC_W          (ui_s(420))
@@ -245,11 +245,10 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
                    i18n_t("Civilian Factories: Budget & industry",
                           "Гражданские заводы: бюджет и экономика"), 54);
 
-    snprintf(buf, sizeof(buf), "%d/%d", world->player_econ.assigned_mil_factories,
-             world->player_econ.factories_mil);
+    snprintf(buf, sizeof(buf), "%d", world->player_econ.factories_mil);
     draw_stat_pill(&px, ui_s(12), ICON_MIL_FACTORY, buf,
-                   i18n_t("Military Factories (Assigned / Total)",
-                          "Военные заводы (занято / всего)"), 72);
+                   i18n_t("Military Factories (see Production tab for assigned)",
+                          "Военные заводы (занятость — во вкладке Производство)"), 54);
 
     /* Right side: Date + Speed (+ subtle close [X] button when in true fullscreen) */
     bool is_fs = IsWindowFullscreen();
@@ -305,13 +304,14 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         const char *ru;
         int w;
     } tabs[] = {
-        {HUD_DRAWER_DIPLOMACY,  "Diplomacy",  "Дипломатия",  104},
-        {HUD_DRAWER_PRODUCTION, "Production", "Производство",118},
-        {HUD_DRAWER_ARMY,       "Army",       "Армия",        88},
-        {HUD_DRAWER_RESOURCES,  "Resources",  "Ресурсы",      98}
+        {HUD_DRAWER_DIPLOMACY,    "Diplomacy",    "Дипломатия",   104},
+        {HUD_DRAWER_PRODUCTION,   "Production",   "Производство", 118},
+        {HUD_DRAWER_ARMY,         "Army",         "Армия",         88},
+        {HUD_DRAWER_RESOURCES,    "Resources",    "Ресурсы",       98},
+        {HUD_DRAWER_CONSTRUCTION, "Construction", "Стройка",       92}
     };
     float tx = (float)ui_s(10);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         float bw = (float)ui_s(tabs[i].w);
         if (ui_button((Rectangle){tx, (float)(HUD_TOP_H + ui_s(4)), bw, (float)ui_s(22)},
                       i18n_t(tabs[i].en, tabs[i].ru), hud->active_drawer == tabs[i].tab)) {
@@ -604,38 +604,48 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
     float isz = (float)ui_s(13);
     draw_hud_icon(ICON_CIV_FACTORY, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", prov->factories_civ);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT); ix += ui_s(32);
+    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT); ix += ui_s(30);
 
     draw_hud_icon(ICON_MIL_FACTORY, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", prov->factories_mil);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT); ix += ui_s(32);
+    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT); ix += ui_s(30);
 
     draw_hud_icon(ICON_RAW_MATERIALS, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", prov->steel + prov->rubber);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(36);
+    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(33);
 
     draw_hud_icon(ICON_FUEL, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", prov->oil);
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(32);
+    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(29);
 
     draw_hud_icon(ICON_FOOD, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "%d", db_province_food_yield(prov->terrain));
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(30);
+    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(28);
 
     draw_hud_icon(ICON_BUDGET, (float)ix, (float)y, isz);
     snprintf(vbuf, sizeof(vbuf), "+%d", db_province_budget_yield(prov->factories_civ, prov->terrain));
-    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM);
+    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT_DIM); ix += ui_s(36);
+
+    draw_hud_icon(ICON_INFRA, (float)ix, (float)y, isz);
+    snprintf(vbuf, sizeof(vbuf), "%d/5", prov->infrastructure);
+    ui_draw_text(vbuf, ix + ui_s(15), y, 11, COL_TEXT);
 
     if (prov->controller_id == world->player_nation.id) {
-        if (ui_button((Rectangle){(float)(x + w - ui_s(102)), (float)(y - ui_s(2)), (float)ui_s(48), (float)ui_s(17)}, "+CIV", false)) {
-            engine_build_factory(db, world->player_nation.id, prov->id, false,
-                                 hud->status_msg, sizeof(hud->status_msg));
+        if (ui_button((Rectangle){(float)(x + w - ui_s(134)), (float)(y - ui_s(2)), (float)ui_s(42), (float)ui_s(17)}, "+CIV", false)) {
+            engine_queue_construction(db, world->player_nation.id, prov->id, "CIV",
+                                      hud->status_msg, sizeof(hud->status_msg));
             hud->status_timer = 3.0f;
             dirty = true;
         }
-        if (ui_button((Rectangle){(float)(x + w - ui_s(50)), (float)(y - ui_s(2)), (float)ui_s(50), (float)ui_s(17)}, "+MIL", false)) {
-            engine_build_factory(db, world->player_nation.id, prov->id, true,
-                                 hud->status_msg, sizeof(hud->status_msg));
+        if (ui_button((Rectangle){(float)(x + w - ui_s(89)), (float)(y - ui_s(2)), (float)ui_s(42), (float)ui_s(17)}, "+MIL", false)) {
+            engine_queue_construction(db, world->player_nation.id, prov->id, "MIL",
+                                      hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.0f;
+            dirty = true;
+        }
+        if (ui_button((Rectangle){(float)(x + w - ui_s(44)), (float)(y - ui_s(2)), (float)ui_s(44), (float)ui_s(17)}, "+INF", false)) {
+            engine_queue_construction(db, world->player_nation.id, prov->id, "INFRA",
+                                      hud->status_msg, sizeof(hud->status_msg));
             hud->status_timer = 3.0f;
             dirty = true;
         }
@@ -644,11 +654,34 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
 
     DrawLine(x, y, x + w, y, COL_BORDER);
     y += ui_s(7);
-    ui_draw_text(i18n_t("Divisions (click to select):", "Дивизии (клик для выбора):"),
-                 x, y, 11, COL_TEXT_DIM);
-    if (ui_button((Rectangle){(float)(x + w - ui_s(82)), (float)(y - ui_s(2)), (float)ui_s(82), (float)ui_s(16)},
-                  i18n_t("Select All", "Выбрать все"), false)) {
-        hud_select_province_units(hud, world, prov->id);
+
+    int mine_here = 0, sel_here = 0;
+    for (int i = 0; i < world->unit_count; i++) {
+        if (world->units[i].province_id == prov->id &&
+            world->units[i].nation_id == world->player_nation.id) {
+            mine_here++;
+            if (is_unit_selected(hud, world->units[i].id)) sel_here++;
+        }
+    }
+    char div_hdr[96];
+    if (mine_here > 0) {
+        snprintf(div_hdr, sizeof(div_hdr),
+                 i18n_t("Divisions (%d/%d selected):", "Дивизии (выбрано %d/%d):"),
+                 sel_here, mine_here);
+    } else {
+        snprintf(div_hdr, sizeof(div_hdr), "%s",
+                 i18n_t("Divisions:", "Дивизии:"));
+    }
+    ui_draw_text(div_hdr, x, y, 11, COL_TEXT_DIM);
+    if (mine_here > 0) {
+        if (ui_button((Rectangle){(float)(x + w - ui_s(110)), (float)(y - ui_s(2)), (float)ui_s(50), (float)ui_s(16)},
+                      i18n_t("All", "Все"), false)) {
+            hud_select_province_units(hud, world, prov->id);
+        }
+        if (ui_button((Rectangle){(float)(x + w - ui_s(56)), (float)(y - ui_s(2)), (float)ui_s(56), (float)ui_s(16)},
+                      i18n_t("Clear", "Снять"), false)) {
+            hud->selected_unit_count = 0;
+        }
     }
     y += ui_s(20);
 
@@ -675,8 +708,28 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
             DrawRectangleRec(row, (Color){44, 52, 62, 180});
         }
         if (row_hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            hud->selected_unit_ids[0] = u->id;
-            hud->selected_unit_count = 1;
+            /* Toggle individual division in selection so players can pick any subset in a province */
+            int found_idx = -1;
+            for (int k = 0; k < hud->selected_unit_count; k++) {
+                if (hud->selected_unit_ids[k] == u->id) { found_idx = k; break; }
+            }
+            if (found_idx >= 0) {
+                for (int k = found_idx; k < hud->selected_unit_count - 1; k++) {
+                    hud->selected_unit_ids[k] = hud->selected_unit_ids[k + 1];
+                }
+                hud->selected_unit_count--;
+            } else if (hud->selected_unit_count < 64) {
+                hud->selected_unit_ids[hud->selected_unit_count++] = u->id;
+            }
+            sel = (found_idx < 0);
+        }
+
+        int text_x = x;
+        if (mine) {
+            Rectangle cb = {(float)x, (float)(y + ui_s(2)), (float)ui_s(11), (float)ui_s(11)};
+            DrawRectangleRec(cb, sel ? COL_GREEN : (Color){22, 26, 32, 255});
+            DrawRectangleLinesEx(cb, 1.0f, sel ? COL_GREEN : COL_BORDER);
+            text_x = x + ui_s(16);
         }
 
         const DbProvince *tgt = u->target_province_id > 0
@@ -693,7 +746,7 @@ static bool draw_province_inspector(HudState *hud, HoIDB *db, const WorldSnapsho
                      u->hp, u->org,
                      u->is_encircled ? i18n_t(" [ENC]", " [КОТЁЛ]") : "");
         }
-        ui_draw_text(uline, x, y + ui_s(1), 10, u->is_encircled ? COL_RED : (sel ? COL_GREEN : COL_TEXT));
+        ui_draw_text(uline, text_x, y + ui_s(1), 10, u->is_encircled ? COL_RED : (sel ? COL_GREEN : COL_TEXT));
         y += ui_s(18);
         shown++;
     }
@@ -772,6 +825,10 @@ static bool draw_side_drawer(HudState *hud,
             break;
         case HUD_DRAWER_RESOURCES:
             title = i18n_t("National Resources", "Ресурсы державы");
+            break;
+        case HUD_DRAWER_CONSTRUCTION:
+            title = i18n_t("Construction Queue (0 PP, 0 Resources)",
+                           "Очередь строительства (0 ПВ, без ресурсов)");
             break;
         default: break;
     }
@@ -1363,6 +1420,124 @@ static bool draw_side_drawer(HudState *hud,
                            main_v, detail,
                            bud_net >= 0 ? i18n_t("PROFIT", "ПРОФИЦИТ") : i18n_t("DEFICIT", "ДЕФИЦИТ"),
                            bud_net >= 0 ? COL_ACCENT : COL_RED);
+    } else if (hud->active_drawer == HUD_DRAWER_CONSTRUCTION) {
+        char hdr[128];
+        snprintf(hdr, sizeof(hdr),
+                 i18n_t("Civilian Factories: %d  (max 10 CIV / project)",
+                        "Гражданские фабрики: %d  (до 10 ГЗ на объект)"),
+                 world->player_econ.factories_civ);
+        ui_draw_text(hdr, x, y, 12, COL_ACCENT);
+        y += ui_s(24);
+
+        const DbProvince *sp = *selected_province_id > 0
+                                   ? world_find_province(world, *selected_province_id)
+                                   : NULL;
+        bool can_build_here = (sp && sp->controller_id == world->player_nation.id);
+        if (can_build_here) {
+            char plbl[128];
+            snprintf(plbl, sizeof(plbl), "%s  (%s: %d/5)",
+                     i18n_province_name(sp->name), i18n_t("Inf", "Инф"), sp->infrastructure);
+            ui_draw_text(plbl, x, y + ui_s(1), 12, COL_TEXT);
+            y += ui_s(22);
+
+            float bw3 = ((float)w - (float)ui_s(12)) / 3.0f;
+            if (ui_button((Rectangle){(float)x, (float)y, bw3, (float)ui_s(22)},
+                          i18n_t("+CIV (900)", "+ГЗ (900)"), false)) {
+                engine_queue_construction(db, world->player_nation.id, sp->id, "CIV",
+                                          hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            if (ui_button((Rectangle){(float)x + bw3 + (float)ui_s(6), (float)y, bw3, (float)ui_s(22)},
+                          i18n_t("+MIL (600)", "+ВЗ (600)"), false)) {
+                engine_queue_construction(db, world->player_nation.id, sp->id, "MIL",
+                                          hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            if (ui_button((Rectangle){(float)x + (bw3 + (float)ui_s(6)) * 2.0f, (float)y, bw3, (float)ui_s(22)},
+                          i18n_t("+INF (300)", "+ИНФ (300)"), false)) {
+                engine_queue_construction(db, world->player_nation.id, sp->id, "INFRA",
+                                          hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            y += ui_s(28);
+        } else {
+            ui_draw_text(i18n_t("Select one of your provinces on the map to build.",
+                                "Выберите свою провинцию на карте для стройки."),
+                         x, y + ui_s(3), 11, COL_TEXT_DIM);
+            y += ui_s(26);
+        }
+        DrawLine(x, y, x + w, y, COL_BORDER);
+        y += ui_s(8);
+
+        if (world->construction_count == 0) {
+            ui_draw_text(i18n_t("Queue is empty. Use +CIV / +MIL / +INF above or in inspector.",
+                                "Очередь пуста. Жмите +ГЗ / +ВЗ / +ИНФ выше или в инспекторе."),
+                         x, y + ui_s(10), 11, COL_TEXT_DIM);
+        } else {
+            int card_h = ui_s(58);
+            int step_c = card_h + ui_s(8);
+            int vis = (max_y - y) / (step_c > 1 ? step_c : 1);
+            if (vis < 1) vis = 1;
+            if (wheel != 0.0f) hud->construction_scroll -= (int)wheel;
+            int max_sc = world->construction_count > vis ? world->construction_count - vis : 0;
+            if (hud->construction_scroll < 0) hud->construction_scroll = 0;
+            if (hud->construction_scroll > max_sc) hud->construction_scroll = max_sc;
+
+            for (int i = hud->construction_scroll; i < world->construction_count && y + card_h <= max_y; i++) {
+                const DbConstructionItem *it = &world->construction_queue[i];
+                bool is_infra = (strcmp(it->building_type, "INFRA") == 0);
+                bool is_mil   = (strcmp(it->building_type, "MIL") == 0);
+                Color bcol = is_infra ? COL_BLUE : (is_mil ? COL_GREEN : COL_ACCENT);
+
+                Rectangle card = {(float)x, (float)y, (float)w, (float)card_h};
+                DrawRectangleRec(card, COL_BG_CARD);
+                DrawRectangleLinesEx(card, 1.0f, COL_BORDER);
+                DrawRectangle(x, y, ui_s(4), card_h, bcol);
+
+                draw_hud_icon(is_infra ? ICON_INFRA : (is_mil ? ICON_MIL_FACTORY : ICON_CIV_FACTORY),
+                              (float)(x + ui_s(10)), (float)(y + ui_s(7)), (float)ui_s(16));
+
+                char title_ln[128];
+                snprintf(title_ln, sizeof(title_ln), "%s  —  %s",
+                         i18n_province_name(it->province_name),
+                         is_infra ? i18n_t("Infrastructure", "Инфраструктура")
+                                  : (is_mil ? i18n_t("MIL Factory", "Военный завод")
+                                            : i18n_t("CIV Factory", "Гражд. фабрика")));
+                ui_draw_text(title_ln, x + ui_s(32), y + ui_s(8), 12, COL_TEXT);
+
+                char info_ln[64];
+                if (it->assigned_civ > 0) {
+                    double rate = (double)it->assigned_civ * (1.0 + (double)it->province_infra * 0.1);
+                    double rem = it->cost - it->progress;
+                    int days_left = rem > 0.0 ? (int)((rem + rate - 0.001) / rate) : 0;
+                    if (days_left < 1) days_left = 1;
+                    snprintf(info_ln, sizeof(info_ln),
+                             i18n_t("%d CIV • ~%dd", "%d ГЗ • ~%d дн."),
+                             it->assigned_civ, days_left);
+                } else {
+                    snprintf(info_ln, sizeof(info_ln), "%s", i18n_t("Queued", "В очереди"));
+                }
+                int iw = ui_measure_text(info_ln, 10);
+                ui_draw_text(info_ln, x + w - iw - ui_s(36), y + ui_s(9), 10,
+                             it->assigned_civ > 0 ? bcol : COL_TEXT_DIM);
+
+                draw_progress_bar((Rectangle){(float)(x + ui_s(10)), (float)(y + ui_s(34)),
+                                              (float)(w - ui_s(48)), (float)ui_s(11)},
+                                  it->progress, it->cost, bcol);
+
+                if (ui_button((Rectangle){(float)(x + w - ui_s(32)), (float)(y + ui_s(28)),
+                                          (float)ui_s(24), (float)ui_s(20)}, "X", false)) {
+                    engine_cancel_construction(db, world->player_nation.id, it->id,
+                                               hud->status_msg, sizeof(hud->status_msg));
+                    hud->status_timer = 2.0f;
+                    dirty = true;
+                }
+                y += step_c;
+            }
+        }
     }
     return dirty;
 }

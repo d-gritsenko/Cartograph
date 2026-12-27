@@ -175,5 +175,17 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
                        (Vector2){x + size * 0.92f, y + size * 0.36f}, size * 0.10f, hull);
             break;
         }
+        case ICON_INFRA: {
+            /* Minimal highway / railway perspective bars */
+            Color road = (Color){168, 178, 192, 255};
+            Color mark = (Color){229, 192, 123, 255};
+            DrawTriangle(
+                (Vector2){x + size * 0.12f, y + size * 0.88f},
+                (Vector2){x + size * 0.88f, y + size * 0.88f},
+                (Vector2){cx, y + size * 0.12f}, road);
+            DrawLineEx((Vector2){cx, y + size * 0.24f}, (Vector2){cx, y + size * 0.42f}, 1.5f, mark);
+            DrawLineEx((Vector2){cx, y + size * 0.56f}, (Vector2){cx, y + size * 0.80f}, 2.0f, mark);
+            break;
+        }
     }
 }

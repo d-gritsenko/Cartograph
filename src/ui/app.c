@@ -73,6 +73,8 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
                                  world->equip_prod, 8, &world->equip_prod_count) != 0 ||
         db_load_training_queue(db, world->player_nation.id,
                                world->training_queue, 64, &world->training_count) != 0 ||
+        db_load_construction_queue(db, world->player_nation.id,
+                                   world->construction_queue, 64, &world->construction_count) != 0 ||
         db_get_supplied_provinces(db, world->player_nation.id,
                                   world->supplied_ids, MAP_MAX_PROVINCES,
                                   &world->supplied_count) != 0) {
