@@ -670,6 +670,139 @@ void map_render_world(const MapGeometry *geo,
     (void)selected_unit_count;
 }
 
+static double unit_combat_factor(const DbUnit *u) {
+    double eq = u->equip_ratio > 0.1 ? u->equip_ratio : 0.1;
+    double org_f = (u->max_org > 0.0) ? (u->org / u->max_org) : 0.0;
+    if (org_f < 0.0) org_f = 0.0;
+    if (org_f > 1.0) org_f = 1.0;
+    double hp_f = (u->max_hp > 0.0) ? (0.5 + 0.5 * (u->hp / u->max_hp)) : 0.5;
+    if (hp_f < 0.5) hp_f = 0.5;
+    if (hp_f > 1.0) hp_f = 1.0;
+    return eq * org_f * hp_f;
+}
+
+typedef struct {
+    int from_id;
+    int to_id;
+    int atk_nation_id;
+    double atk_power;
+} BattleEdge;
+
+static void draw_battle_bubbles(const WorldSnapshot *world, const Camera2D *camera) {
+    BattleEdge edges[128];
+    int edge_count = 0;
+
+    for (int u = 0; u < world->unit_count; u++) {
+        const DbUnit *unit = &world->units[u];
+        if (unit->target_province_id <= 0) {
+            continue;
+        }
+        int from_intel = world_province_intel(world, unit->province_id);
+        int to_intel = world_province_intel(world, unit->target_province_id);
+        if (!world_is_friendly_nation(world, unit->nation_id) &&
+            from_intel < 1 && to_intel < 2) {
+            continue;
+        }
+        const DbProvince *to = world_find_province(world, unit->target_province_id);
+        if (!to || to->controller_id == unit->nation_id) {
+            continue;
+        }
+
+        double pwr = unit->attack * unit_combat_factor(unit);
+        int idx = -1;
+        for (int e = 0; e < edge_count; e++) {
+            if (edges[e].from_id == unit->province_id &&
+                edges[e].to_id == unit->target_province_id) {
+                idx = e;
+                break;
+            }
+        }
+        if (idx >= 0) {
+            edges[idx].atk_power += pwr;
+        } else if (edge_count < 128) {
+            edges[edge_count].from_id = unit->province_id;
+            edges[edge_count].to_id = unit->target_province_id;
+            edges[edge_count].atk_nation_id = unit->nation_id;
+            edges[edge_count].atk_power = pwr;
+            edge_count++;
+        }
+    }
+
+    int sw = GetScreenWidth();
+    int sh = GetScreenHeight();
+    int fs = camera->zoom >= 1.35f ? 11 : 10;
+    float r = (float)ui_s(fs + 4);
+    if (r < 11.0f) r = 11.0f;
+
+    for (int e = 0; e < edge_count; e++) {
+        const BattleEdge *edge = &edges[e];
+        const DbProvince *from = world_find_province(world, edge->from_id);
+        const DbProvince *to = world_find_province(world, edge->to_id);
+        if (!from || !to) {
+            continue;
+        }
+
+        int def_count = 0;
+        double def_power = 0.0;
+        bool player_is_def = false;
+        for (int u = 0; u < world->unit_count; u++) {
+            const DbUnit *du = &world->units[u];
+            if (du->province_id != edge->to_id) {
+                continue;
+            }
+            if (du->nation_id == edge->atk_nation_id) {
+                continue;
+            }
+            def_count++;
+            def_power += du->defense * unit_combat_factor(du);
+            if (world->player_nation.id > 0 && du->nation_id == world->player_nation.id) {
+                player_is_def = true;
+            }
+        }
+        if (def_count == 0) {
+            continue;
+        }
+
+        double total = edge->atk_power + def_power;
+        int pct = (total > 0.0) ? (int)(100.0 * edge->atk_power / total + 0.5) : 50;
+        if (pct < 1) pct = 1;
+        if (pct > 99) pct = 99;
+        if (player_is_def) {
+            pct = 100 - pct;
+        }
+
+        Vector2 mid_w = {
+            (float)((from->center_x + to->center_x) * 0.5),
+            (float)((from->center_y + to->center_y) * 0.5)
+        };
+        Vector2 sc = GetWorldToScreen2D(mid_w, *camera);
+        if (sc.x < -40.0f || sc.x > (float)sw + 40.0f ||
+            sc.y < -40.0f || sc.y > (float)sh + 40.0f) {
+            continue;
+        }
+
+        Color ring_col;
+        if (pct < 35) {
+            ring_col = (Color){215, 78, 78, 255};
+        } else if (pct < 65) {
+            ring_col = (Color){229, 178, 86, 255};
+        } else {
+            ring_col = (Color){96, 200, 122, 255};
+        }
+
+        DrawCircleV(sc, r + 2.0f, ring_col);
+        DrawCircleV(sc, r - 0.5f, (Color){18, 22, 28, 245});
+        DrawCircleLinesV(sc, r + 2.0f, (Color){12, 14, 18, 220});
+
+        char buf[8];
+        snprintf(buf, sizeof(buf), "%d", pct);
+        int tw = ui_measure_text(buf, fs);
+        int tx = (int)(sc.x - (float)tw * 0.5f);
+        int ty = (int)(sc.y - (float)ui_s(fs) * 0.5f);
+        ui_draw_text(buf, tx, ty, fs, ring_col);
+    }
+}
+
 void map_render_labels(const WorldSnapshot *world,
                        const Camera2D *camera,
                        const int *selected_unit_ids,
@@ -807,4 +940,6 @@ void map_render_labels(const WorldSnapshot *world,
             ui_draw_text(pname, tx, ty, prov_fs, (Color){222, 228, 238, 230});
         }
     }
+
+    draw_battle_bubbles(world, camera);
 }
