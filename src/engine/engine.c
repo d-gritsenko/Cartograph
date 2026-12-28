@@ -2051,6 +2051,208 @@ static int step_ai_orders(HoIDB *db,
     return 0;
 }
 
+static int are_neighbors_in_list(const DbNeighbor *neighbors, int neighbor_count, int a, int b) {
+    for (int i = 0; i < neighbor_count; i++) {
+        if ((neighbors[i].province_a_id == a && neighbors[i].province_b_id == b) ||
+            (neighbors[i].province_a_id == b && neighbors[i].province_b_id == a)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int find_first_step_bfs(const DbProvince *provs,
+                               int prov_count,
+                               const DbNeighbor *neighbors,
+                               int neighbor_count,
+                               int nation_id,
+                               int start_prov_id,
+                               int goal_prov_id,
+                               bool own_only) {
+    int start_idx = find_province_idx(provs, prov_count, start_prov_id);
+    int goal_idx = find_province_idx(provs, prov_count, goal_prov_id);
+    if (start_idx < 0 || goal_idx < 0 || start_idx == goal_idx) {
+        return 0;
+    }
+
+    int queue[128];
+    int parent[128];
+    bool visited[128];
+    for (int i = 0; i < prov_count; i++) {
+        parent[i] = -1;
+        visited[i] = false;
+    }
+
+    int head = 0;
+    int tail = 0;
+    queue[tail++] = start_idx;
+    visited[start_idx] = true;
+
+    bool found = false;
+    while (head < tail) {
+        int cur_idx = queue[head++];
+        int cur_id = provs[cur_idx].id;
+        if (cur_idx == goal_idx) {
+            found = true;
+            break;
+        }
+        for (int i = 0; i < neighbor_count; i++) {
+            int next_id = 0;
+            if (neighbors[i].province_a_id == cur_id) next_id = neighbors[i].province_b_id;
+            else if (neighbors[i].province_b_id == cur_id) next_id = neighbors[i].province_a_id;
+            if (next_id <= 0) continue;
+
+            int next_idx = find_province_idx(provs, prov_count, next_id);
+            if (next_idx < 0 || visited[next_idx]) continue;
+            if (own_only && next_idx != goal_idx && provs[next_idx].controller_id != nation_id) {
+                continue;
+            }
+            visited[next_idx] = true;
+            parent[next_idx] = cur_idx;
+            queue[tail++] = next_idx;
+        }
+    }
+
+    if (!found) {
+        return 0;
+    }
+
+    int step = goal_idx;
+    while (parent[step] != -1 && parent[step] != start_idx) {
+        step = parent[step];
+    }
+    return provs[step].id;
+}
+
+int engine_distribute_army_to_frontline(HoIDB *db,
+                                        int nation_id,
+                                        int army_id,
+                                        int target_nation_id,
+                                        char *msg,
+                                        int msg_len) {
+    if (!db || nation_id <= 0 || army_id <= 0 || target_nation_id <= 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Invalid frontline parameters", "Неверные параметры линии фронта"));
+        }
+        return -1;
+    }
+
+    DbProvince provs[128];
+    int prov_count = 0;
+    DbNeighbor neighbors[512];
+    int neighbor_count = 0;
+    DbUnit units[512];
+    int unit_count = 0;
+    if (db_load_provinces(db, provs, 128, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0 ||
+        db_load_units(db, units, 512, &unit_count) != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Failed to load map data", "Ошибка загрузки данных карты"));
+        }
+        return -1;
+    }
+
+    int front_provs[128];
+    int front_count = 0;
+    for (int i = 0; i < neighbor_count; i++) {
+        int pa = find_province_idx(provs, prov_count, neighbors[i].province_a_id);
+        int pb = find_province_idx(provs, prov_count, neighbors[i].province_b_id);
+        if (pa < 0 || pb < 0) continue;
+
+        int cand = 0;
+        if (provs[pa].controller_id == nation_id && provs[pb].controller_id == target_nation_id) {
+            cand = provs[pa].id;
+        } else if (provs[pb].controller_id == nation_id && provs[pa].controller_id == target_nation_id) {
+            cand = provs[pb].id;
+        }
+        if (cand <= 0) continue;
+
+        bool dup = false;
+        for (int k = 0; k < front_count; k++) {
+            if (front_provs[k] == cand) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup && front_count < 128) {
+            front_provs[front_count++] = cand;
+        }
+    }
+
+    if (front_count == 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("No shared border with target nation", "Нет общей границы с выбранной страной"));
+        }
+        return -1;
+    }
+
+    int army_unit_ids[512];
+    int army_unit_provs[512];
+    int army_unit_count = 0;
+    for (int i = 0; i < unit_count; i++) {
+        if (units[i].nation_id == nation_id && units[i].army_id == army_id && army_unit_count < 512) {
+            army_unit_ids[army_unit_count] = units[i].id;
+            army_unit_provs[army_unit_count] = units[i].province_id;
+            army_unit_count++;
+        }
+    }
+
+    if (army_unit_count == 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("No divisions in this army", "В этой армии нет дивизий"));
+        }
+        return 0;
+    }
+
+    int ordered = 0;
+    int holding = 0;
+    for (int i = 0; i < army_unit_count; i++) {
+        int uid = army_unit_ids[i];
+        int src_prov = army_unit_provs[i];
+        int dst_prov = front_provs[i % front_count];
+
+        if (src_prov == dst_prov) {
+            holding++;
+            continue;
+        }
+
+        int step_prov = 0;
+        if (are_neighbors_in_list(neighbors, neighbor_count, src_prov, dst_prov)) {
+            step_prov = dst_prov;
+        } else {
+            step_prov = find_first_step_bfs(provs, prov_count, neighbors, neighbor_count,
+                                            nation_id, src_prov, dst_prov, true);
+            if (step_prov <= 0) {
+                step_prov = find_first_step_bfs(provs, prov_count, neighbors, neighbor_count,
+                                                nation_id, src_prov, dst_prov, false);
+            }
+        }
+
+        if (step_prov > 0 && engine_issue_move_order(db, nation_id, &uid, 1, step_prov, NULL, 0) == 0) {
+            ordered++;
+        }
+    }
+
+    if (msg && msg_len > 0) {
+        if (ordered > 0 && holding > 0) {
+            snprintf(msg, (size_t)msg_len,
+                     et("Frontline: %d moving, %d holding (%d prov)", "Фронт: %d выдвиг., %d на месте (%d пров.)"),
+                     ordered, holding, front_count);
+        } else if (ordered > 0) {
+            snprintf(msg, (size_t)msg_len,
+                     et("Frontline: %d div moving (%d prov)", "Фронт: %d див. выдвигаются (%d пров.)"),
+                     ordered, front_count);
+        } else if (holding > 0) {
+            snprintf(msg, (size_t)msg_len,
+                     et("Frontline: %d div on border (%d prov)", "Фронт: %d див. на границе (%d пров.)"),
+                     holding, front_count);
+        } else {
+            snprintf(msg, (size_t)msg_len, "%s", et("Frontline: no valid path", "Фронт: нет пути для выдвижения"));
+        }
+    }
+    return 0;
+}
+
 int engine_step_day(HoIDB *db) {
     if (!db) {
         return -1;

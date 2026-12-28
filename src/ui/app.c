@@ -121,6 +121,13 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         return -1;
     }
 
+    if (!world->at_war ||
+        db_load_frontline(db, world->player_nation.id,
+                          world->frontline, MAP_MAX_NEIGHBORS,
+                          &world->frontline_count) != 0) {
+        world->frontline_count = 0;
+    }
+
     world->ally_count = 0;
     world->enemy_count = 0;
     for (int i = 0; i < hud->diplomacy_count; i++) {
@@ -492,7 +499,9 @@ int app_run(const char *db_path) {
                 reset_camera_to_world(&camera, geo.world_bounds);
             }
             if (IsKeyPressed(KEY_ESCAPE)) {
-                if (hud.active_build_type[0] != '\0') {
+                if (hud.frontline_pick_army_id > 0) {
+                    hud.frontline_pick_army_id = 0;
+                } else if (hud.active_build_type[0] != '\0') {
                     hud.active_build_type[0] = '\0';
                 } else if (hud.war_open) {
                     hud.war_open = false;
@@ -513,7 +522,20 @@ int app_run(const char *db_path) {
             Vector2 world_mouse = GetScreenToWorld2D(mouse, camera);
             hovered_province_id = map_pick_province(&geo, world_mouse);
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                if (hud.active_build_type[0] != '\0' && hovered_province_id > 0) {
+                if (hud.frontline_pick_army_id > 0 && hovered_province_id > 0) {
+                    const DbProvince *hp = world_find_province(&world, hovered_province_id);
+                    if (hp && hp->controller_id > 0 && hp->controller_id != world.player_nation.id) {
+                        int army_id = hud.frontline_pick_army_id;
+                        hud_set_army_frontline(army_id, hp->controller_id);
+                        hud.frontline_pick_army_id = 0;
+                        engine_distribute_army_to_frontline(db, world.player_nation.id,
+                                                            army_id, hp->controller_id,
+                                                            hud.status_msg, (int)sizeof(hud.status_msg));
+                        hud.status_timer = 3.0f;
+                        load_world_snapshot(db, &world, &hud);
+                        hud_sync_events(&hud, &world, false);
+                    }
+                } else if (hud.active_build_type[0] != '\0' && hovered_province_id > 0) {
                     engine_queue_construction(db, world.player_nation.id,
                                               hovered_province_id,
                                               hud.active_build_type,

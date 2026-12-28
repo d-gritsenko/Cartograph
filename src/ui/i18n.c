@@ -1,5 +1,6 @@
 #include "ui/i18n.h"
 
+#include "ui/map_render.h"
 #include "ui/saves.h"
 #include <stdio.h>
 #include <string.h>
@@ -480,11 +481,11 @@ const char *i18n_region_name(const char *code) {
 
 const char *i18n_map_mode_name(int mode) {
     switch (mode) {
-        case 0:  return i18n_t("Political", "Политич.");
-        case 1:  return i18n_t("Supply", "Снабжение");
-        case 2:  return i18n_t("Escalation", "Эскалац.");
-        case 3:  return i18n_t("Resources", "Ресурсы");
-        default: return i18n_t("Political", "Политич.");
+        case MAP_MODE_POLITICAL:  return i18n_t("Political", "Политич.");
+        case MAP_MODE_SUPPLY:     return i18n_t("Supply", "Снабжение");
+        case MAP_MODE_ESCALATION: return i18n_t("Escalation", "Эскалац.");
+        case MAP_MODE_RESOURCES:  return i18n_t("Resources", "Ресурсы");
+        default:                  return i18n_t("Political", "Политич.");
     }
 }
 

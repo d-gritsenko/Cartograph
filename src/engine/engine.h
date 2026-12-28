@@ -117,6 +117,13 @@ int engine_province_slot_limit(sqlite3 *db, int nation_id, const char *terrain);
 
 int engine_start_research(sqlite3 *db, int nation_id, const char *tech_code, char *msg, int msg_len);
 
+int engine_distribute_army_to_frontline(HoIDB *db,
+                                        int nation_id,
+                                        int army_id,
+                                        int target_nation_id,
+                                        char *msg,
+                                        int msg_len);
+
 int engine_step_day(HoIDB *db);
 
 #endif

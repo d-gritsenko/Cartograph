@@ -525,6 +525,46 @@ int main(void) {
     assert(plain_prog > 0.0 && boosted_prog > plain_prog);
     db_close(cmd_db);
 
+    HoIDB *fl_db = NULL;
+    assert(db_open(&fl_db, ":memory:") == 0);
+    assert(db_init_world(fl_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation fl_ger = {0}, fl_pol = {0}, fl_swe = {0};
+    assert(db_get_nation_by_tag(fl_db, "GER", &fl_ger) == 0);
+    assert(db_get_nation_by_tag(fl_db, "POL", &fl_pol) == 0);
+    assert(db_get_nation_by_tag(fl_db, "SWE", &fl_swe) == 0);
+    sqlite3 *fl_conn = db_raw_handle(fl_db);
+    assert(sqlite3_exec(fl_conn,
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    DbUnit fl_units[16];
+    int fl_ucnt = 0;
+    assert(db_load_units(fl_db, fl_units, 16, &fl_ucnt) == 0);
+    assert(fl_ucnt == 4);
+    int fl_uids[4];
+    for (int i = 0; i < 4; i++) fl_uids[i] = fl_units[i].id;
+    int fl_army_id = 0;
+    int empty_army_id = 0;
+    assert(db_create_army(fl_conn, fl_ger.id, "East Front", "#C94A38", &fl_army_id) == 0);
+    assert(db_create_army(fl_conn, fl_ger.id, "Empty Army", "#888888", &empty_army_id) == 0);
+    assert(db_assign_units_to_army(fl_conn, fl_ger.id, fl_uids, 4, fl_army_id) == 0);
+    assert(engine_distribute_army_to_frontline(fl_db, fl_ger.id, fl_army_id, fl_swe.id, msg, (int)sizeof(msg)) == -1);
+    assert(engine_distribute_army_to_frontline(fl_db, fl_ger.id, empty_army_id, fl_pol.id, msg, (int)sizeof(msg)) == 0);
+    assert(engine_distribute_army_to_frontline(fl_db, fl_ger.id, fl_army_id, fl_pol.id, msg, (int)sizeof(msg)) == 0);
+    assert(db_load_units(fl_db, fl_units, 16, &fl_ucnt) == 0);
+    int fl_moving = 0;
+    for (int i = 0; i < fl_ucnt; i++) {
+        if (fl_units[i].army_id == fl_army_id && fl_units[i].target_province_id > 0) {
+            fl_moving++;
+        }
+    }
+    assert(fl_moving == 4);
+    db_close(fl_db);
+
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",
            date_str, side_a[0].manpower_lost, ca, cb);

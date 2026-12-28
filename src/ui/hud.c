@@ -37,6 +37,7 @@ static char g_tooltip_text[256] = {0};
 
 #define HUD_MAX_ARMIES 16
 #define HUD_MAX_COMMANDERS 16
+#define HUD_MAX_FRONTLINES 32
 
 static const char *const ARMY_PALETTE[8] = {
     "#D4A843", "#5B9BD5", "#70AD47", "#C55A5A",
@@ -47,11 +48,58 @@ static DbArmy g_armies[HUD_MAX_ARMIES];
 static int g_army_count = 0;
 static DbCommander g_commanders[HUD_MAX_COMMANDERS];
 static int g_commander_count = 0;
+static ArmyFrontline g_army_frontlines[HUD_MAX_FRONTLINES];
+static int g_army_frontline_count = 0;
 static int g_army_nation_id = 0;
 static int g_army_list_scroll = 0;
 static int g_cmdr_popup_army_id = 0;
 static int g_cmdr_popup_anchor_x = 0;
 static int g_cmdr_popup_scroll = 0;
+
+static int find_army_frontline_idx(int army_id) {
+    for (int i = 0; i < g_army_frontline_count; i++) {
+        if (g_army_frontlines[i].army_id == army_id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static const char *army_color_hex_for_id(int army_id) {
+    for (int i = 0; i < g_army_count; i++) {
+        if (g_armies[i].id == army_id) {
+            return g_armies[i].color_hex;
+        }
+    }
+    return "#D4A843";
+}
+
+void hud_set_army_frontline(int army_id, int target_nation_id) {
+    if (army_id <= 0) return;
+    int idx = find_army_frontline_idx(army_id);
+    if (target_nation_id <= 0) {
+        if (idx >= 0) {
+            for (int i = idx; i < g_army_frontline_count - 1; i++) {
+                g_army_frontlines[i] = g_army_frontlines[i + 1];
+            }
+            g_army_frontline_count--;
+        }
+        return;
+    }
+    const char *hex = army_color_hex_for_id(army_id);
+    if (idx >= 0) {
+        g_army_frontlines[idx].target_nation_id = target_nation_id;
+        snprintf(g_army_frontlines[idx].color_hex,
+                 sizeof(g_army_frontlines[idx].color_hex), "%s", hex);
+        return;
+    }
+    if (g_army_frontline_count < HUD_MAX_FRONTLINES) {
+        ArmyFrontline *fl = &g_army_frontlines[g_army_frontline_count++];
+        fl->army_id = army_id;
+        fl->target_nation_id = target_nation_id;
+        snprintf(fl->color_hex, sizeof(fl->color_hex), "%s", hex);
+    }
+}
 
 static void refresh_army_cache(HoIDB *db, int nation_id) {
     g_army_count = 0;
@@ -59,6 +107,7 @@ static void refresh_army_cache(HoIDB *db, int nation_id) {
     if (g_army_nation_id != nation_id) {
         g_cmdr_popup_army_id = 0;
         g_cmdr_popup_scroll = 0;
+        g_army_frontline_count = 0;
     }
     g_army_nation_id = nation_id;
     if (!db || nation_id <= 0) return;
@@ -66,6 +115,11 @@ static void refresh_army_cache(HoIDB *db, int nation_id) {
     if (!raw) return;
     db_load_armies(raw, nation_id, g_armies, HUD_MAX_ARMIES, &g_army_count);
     db_load_commanders(raw, nation_id, g_commanders, HUD_MAX_COMMANDERS, &g_commander_count);
+    for (int i = 0; i < g_army_frontline_count; i++) {
+        const char *hex = army_color_hex_for_id(g_army_frontlines[i].army_id);
+        snprintf(g_army_frontlines[i].color_hex,
+                 sizeof(g_army_frontlines[i].color_hex), "%s", hex);
+    }
 }
 
 static const char *commander_short_name(const char *full_name) {
@@ -204,11 +258,11 @@ static Rectangle army_strip_rect(const HudState *hud, int screen_w, int screen_h
     if (g_army_count <= 0 && (!hud || hud->selected_unit_count <= 0)) {
         return (Rectangle){0.0f, 0.0f, 0.0f, 0.0f};
     }
-    int chip_w = ui_s(154);
-    int plus_w = ui_s(36);
+    int chip_w = ui_s(182);
+    int plus_w = ui_s(54);
     int gap = ui_s(6);
     int pad = ui_s(6);
-    int h = ui_s(48);
+    int h = ui_s(54);
     int y = screen_h - ui_s(34) - h;
     int min_x = selected_province_id > 0 ? (ui_s(12) + INSP_W + ui_s(12)) : ui_s(12);
     int max_x = screen_w - ui_s(38) - ui_s(24);
@@ -348,8 +402,10 @@ void hud_init(HudState *hud) {
     hud->active_drawer = HUD_DRAWER_NONE;
     hud->escalation_open = false;
     hud->escalation_tab = ESC_TAB_REGIONS;
+    hud->frontline_pick_army_id = 0;
     g_cmdr_popup_army_id = 0;
     g_cmdr_popup_scroll = 0;
+    g_army_frontline_count = 0;
 }
 
 void hud_select_province_units(HudState *hud, const WorldSnapshot *world, int province_id) {
@@ -2415,6 +2471,11 @@ static void draw_status_banner(const HudState *hud, int screen_w) {
     if (hud->status_timer > 0.0f && hud->status_msg[0] != '\0') {
         snprintf(banner, sizeof(banner), "%s", hud->status_msg);
         col = COL_ACCENT;
+    } else if (hud->frontline_pick_army_id > 0) {
+        snprintf(banner, sizeof(banner), "%s",
+                 i18n_t("Frontline mode: click a foreign province (Esc to cancel)",
+                        "Линия фронта: кликните по чужой провинции (Esc — отмена)"));
+        col = COL_ACCENT;
     } else if (hud->selected_unit_count > 0) {
         snprintf(banner, sizeof(banner), i18n_t(
             "Selected %d division(s) — Right-click adjacent province to move/attack",
@@ -2585,13 +2646,13 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
     int chip_h = (int)bar.height - pad * 2 + ui_s(2);
     int chip_y = (int)bar.y + ((int)bar.height - chip_h) / 2;
     int chip_x = (int)bar.x + pad;
-    int plus_w = ui_s(36);
+    int plus_w = ui_s(54);
     int max_x = (int)(bar.x + bar.width) - pad - plus_w - (g_army_count > 0 ? gap : 0);
-    int chip_w = ui_s(154);
+    int chip_w = ui_s(182);
     Vector2 m = GetMousePosition();
 
     for (int i = 0; i < g_army_count; i++) {
-        if (chip_x + ui_s(84) > max_x) break;
+        if (chip_x + ui_s(100) > max_x) break;
         int w = chip_w;
         if (chip_x + w > max_x) w = max_x - chip_x;
 
@@ -2599,41 +2660,51 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
         Color acol = map_parse_hex_color(army->color_hex);
         bool all_sel = army_has_all_units_selected(hud, world, army->id);
         bool popup_open_here = (g_cmdr_popup_army_id == army->id);
+        int fl_idx = find_army_frontline_idx(army->id);
+        bool fl_has = (fl_idx >= 0);
+        bool fl_picking = (hud->frontline_pick_army_id == army->id);
         Rectangle chip = {(float)chip_x, (float)chip_y, (float)w, (float)chip_h};
         bool chip_hov = !g_modal_block && CheckCollisionPointRec(m, chip);
 
         DrawRectangleRec(chip, all_sel ? (Color){38, 56, 44, 242} : (chip_hov ? COL_BG_BTN_HOV : COL_BG_CARD));
-        DrawRectangleLinesEx(chip, (all_sel || popup_open_here) ? 1.5f : 1.0f,
-                             popup_open_here ? COL_ACCENT : (all_sel ? COL_GREEN : (chip_hov ? COL_ACCENT : COL_BORDER)));
+        DrawRectangleLinesEx(chip, (all_sel || popup_open_here || fl_picking) ? 1.5f : 1.0f,
+                             (popup_open_here || fl_picking) ? COL_ACCENT : (all_sel ? COL_GREEN : (chip_hov ? COL_ACCENT : COL_BORDER)));
         DrawRectangle(chip_x, chip_y, ui_s(5), chip_h, acol);
 
         bool show_add = (hud->selected_unit_count > 0);
-        int right_reserve = show_add ? ui_s(26) : ui_s(5);
+        int add_w = ui_s(30);
+        int right_reserve = show_add ? (add_w + ui_s(6)) : ui_s(5);
 
-        Rectangle add_r = {(float)(chip_x + w - ui_s(23)), (float)(chip_y + ui_s(3)),
-                           (float)ui_s(20), (float)(chip_h - ui_s(6))};
+        Rectangle add_r = {(float)(chip_x + w - add_w - ui_s(3)), (float)(chip_y + ui_s(3)),
+                           (float)add_w, (float)(chip_h - ui_s(6))};
         bool add_hov = show_add && !g_modal_block && CheckCollisionPointRec(m, add_r);
         if (show_add) {
             DrawRectangleRec(add_r, add_hov ? (Color){54, 92, 62, 255} : (Color){34, 52, 40, 240});
-            DrawRectangleLinesEx(add_r, 1.0f, add_hov ? COL_ACCENT : COL_GREEN);
-            int pw = ui_measure_text("+", 12);
+            DrawRectangleLinesEx(add_r, add_hov ? 1.5f : 1.0f, add_hov ? COL_ACCENT : COL_GREEN);
+            int pw = ui_measure_text("+", 18);
             ui_draw_text("+", (int)(add_r.x + (add_r.width - (float)pw) * 0.5f),
-                         (int)(add_r.y + (add_r.height - (float)ui_s(12)) * 0.5f), 12, COL_GREEN);
+                         (int)(add_r.y + (add_r.height - (float)ui_s(18)) * 0.5f), 18,
+                         add_hov ? COL_ACCENT : COL_GREEN);
         }
 
         char top[80];
         snprintf(top, sizeof(top), "%s", army->name);
-        ui_draw_text(top, chip_x + ui_s(9), chip_y + ui_s(3), 10, all_sel ? COL_GREEN : COL_TEXT);
+        ui_draw_text(top, chip_x + ui_s(9), chip_y + ui_s(4), 10, all_sel ? COL_GREEN : COL_TEXT);
 
         char cbuf[16];
         snprintf(cbuf, sizeof(cbuf), "%d", army->unit_count);
         int cw = ui_measure_text(cbuf, 10);
-        ui_draw_text(cbuf, chip_x + w - cw - right_reserve, chip_y + ui_s(3), 10, COL_ACCENT);
+        ui_draw_text(cbuf, chip_x + w - cw - right_reserve, chip_y + ui_s(4), 10, COL_ACCENT);
 
-        int gen_w = w - ui_s(12) - right_reserve;
-        if (gen_w < ui_s(36)) gen_w = ui_s(36);
-        Rectangle gen_r = {(float)(chip_x + ui_s(8)), (float)(chip_y + ui_s(17)),
-                           (float)gen_w, (float)ui_s(18)};
+        int btn_y = chip_y + ui_s(20);
+        int btn_h = ui_s(20);
+        int fl_w = ui_s(26);
+        int fl_gap = ui_s(4);
+        int gen_w = w - ui_s(12) - right_reserve - fl_w - fl_gap;
+        if (gen_w < ui_s(32)) gen_w = ui_s(32);
+
+        Rectangle gen_r = {(float)(chip_x + ui_s(8)), (float)btn_y,
+                           (float)gen_w, (float)btn_h};
         bool gen_hov = !g_modal_block && CheckCollisionPointRec(m, gen_r);
         DrawRectangleRec(gen_r, popup_open_here ? COL_BG_BTN_ACT : (gen_hov ? COL_BG_BTN_HOV : COL_BG_BTN));
         DrawRectangleLinesEx(gen_r, 1.0f, popup_open_here ? COL_ACCENT : (gen_hov ? COL_ACCENT : COL_BORDER));
@@ -2644,8 +2715,22 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
         int gw = ui_measure_text(gen_lbl, 9);
         int gx = (int)(gen_r.x + (gen_r.width - (float)gw) * 0.5f);
         if (gx < (int)gen_r.x + ui_s(3)) gx = (int)gen_r.x + ui_s(3);
-        ui_draw_text(gen_lbl, gx, (int)gen_r.y + (ui_s(18) - ui_s(9)) / 2, 9,
+        ui_draw_text(gen_lbl, gx, (int)gen_r.y + (btn_h - ui_s(9)) / 2, 9,
                      army->commander_id > 0 ? COL_ACCENT : COL_TEXT_DIM);
+
+        Rectangle fl_r = {gen_r.x + gen_r.width + (float)fl_gap, (float)btn_y,
+                          (float)fl_w, (float)btn_h};
+        bool fl_hov = !g_modal_block && CheckCollisionPointRec(m, fl_r);
+        Color fl_bg = fl_picking ? COL_BG_BTN_ACT
+                    : (fl_has ? (Color){(unsigned char)(acol.r / 4), (unsigned char)(acol.g / 4), (unsigned char)(acol.b / 4), 245}
+                              : (fl_hov ? COL_BG_BTN_HOV : COL_BG_BTN));
+        Color fl_bdr = (fl_picking || fl_hov) ? COL_ACCENT : (fl_has ? acol : COL_BORDER);
+        Color fl_fg = fl_picking ? COL_ACCENT : (fl_has ? acol : COL_TEXT_DIM);
+        DrawRectangleRec(fl_r, fl_bg);
+        DrawRectangleLinesEx(fl_r, (fl_picking || fl_has) ? 1.5f : 1.0f, fl_bdr);
+        int flw = ui_measure_text("FL", 9);
+        ui_draw_text("FL", (int)(fl_r.x + (fl_r.width - (float)flw) * 0.5f),
+                     (int)fl_r.y + (btn_h - ui_s(9)) / 2, 9, fl_fg);
 
         if (add_hov) {
             snprintf(g_tooltip_text, sizeof(g_tooltip_text),
@@ -2663,6 +2748,37 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
                     hud->status_timer = 2.5f;
                     dirty = true;
                 }
+            }
+        } else if (fl_hov) {
+            if (fl_has) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Frontline | LMB: redraw | RMB: clear",
+                                "Линия фронта | ЛКМ: перерисовать | ПКМ: снять"));
+            } else {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Frontline | LMB: click enemy province",
+                                "Линия фронта | ЛКМ: кликните по врагу"));
+            }
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (hud->frontline_pick_army_id == army->id) {
+                    hud->frontline_pick_army_id = 0;
+                } else {
+                    hud->frontline_pick_army_id = army->id;
+                    snprintf(hud->status_msg, sizeof(hud->status_msg),
+                             i18n_t("Click a foreign province for %s frontline",
+                                    "Кликните по чужой провинции для фронта %s"),
+                             army->name);
+                    hud->status_timer = 3.0f;
+                }
+            } else if (fl_has && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+                hud_set_army_frontline(army->id, 0);
+                if (hud->frontline_pick_army_id == army->id) {
+                    hud->frontline_pick_army_id = 0;
+                }
+                snprintf(hud->status_msg, sizeof(hud->status_msg),
+                         i18n_t("Cleared frontline for %s", "Линия фронта %s снята"),
+                         army->name);
+                hud->status_timer = 2.0f;
             }
         } else if (gen_hov) {
             if (army->commander_id > 0) {
@@ -2729,10 +2845,10 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
                         (float)chip_y, (float)plus_w, (float)chip_h};
     bool plus_hov = !g_modal_block && CheckCollisionPointRec(m, plus_r);
     DrawRectangleRec(plus_r, plus_hov ? (Color){54, 92, 62, 255} : COL_BG_BTN);
-    DrawRectangleLinesEx(plus_r, 1.0f, plus_hov ? COL_ACCENT : COL_GREEN);
-    int pw = ui_measure_text("+", 18);
+    DrawRectangleLinesEx(plus_r, plus_hov ? 1.5f : 1.0f, plus_hov ? COL_ACCENT : COL_GREEN);
+    int pw = ui_measure_text("+", 24);
     ui_draw_text("+", (int)(plus_r.x + (plus_r.width - (float)pw) * 0.5f),
-                 (int)(plus_r.y + (plus_r.height - (float)ui_s(18)) * 0.5f), 18,
+                 (int)(plus_r.y + (plus_r.height - (float)ui_s(24)) * 0.5f), 24,
                  plus_hov ? COL_ACCENT : COL_GREEN);
     if (plus_hov) {
         if (hud->selected_unit_count > 0) {
@@ -3030,6 +3146,7 @@ bool hud_update_and_draw(HudState *hud,
         refresh_army_cache(db, world->player_nation.id);
     }
     map_render_set_build_mode(hud->active_build_type);
+    map_render_set_army_frontlines(g_army_frontlines, g_army_frontline_count);
     draw_top_bars(hud, world, sw);
     draw_status_banner(hud, sw);
     draw_event_toasts(hud, sw);

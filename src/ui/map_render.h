@@ -21,6 +21,12 @@ typedef enum {
 } MapMode;
 
 typedef struct {
+    int army_id;
+    int target_nation_id;
+    char color_hex[16];
+} ArmyFrontline;
+
+typedef struct {
     int province_id;
     Vector2 verts[MAP_MAX_VERTS];
     int vert_count;
@@ -60,6 +66,8 @@ typedef struct {
     int ally_count;
     int enemy_ids[MAP_MAX_NATIONS];
     int enemy_count;
+    DbFrontlineEdge frontline[MAP_MAX_NEIGHBORS];
+    int frontline_count;
     DbNation player_nation;
     DbNationEconomy player_econ;
     DbEquipmentStock player_equip;
@@ -83,6 +91,7 @@ int map_geometry_build(MapGeometry *geo, const DbProvince *provinces, int provin
 int map_pick_province(const MapGeometry *geo, Vector2 world_pos);
 
 void map_render_set_build_mode(const char *build_type);
+void map_render_set_army_frontlines(const ArmyFrontline *items, int count);
 
 void map_render_world(const MapGeometry *geo,
                       const WorldSnapshot *world,

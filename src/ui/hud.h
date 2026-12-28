@@ -45,6 +45,7 @@ typedef struct {
 
     int selected_unit_ids[64];
     int selected_unit_count;
+    int frontline_pick_army_id;
 
     int diplo_scroll;
     int army_scroll;
@@ -78,6 +79,7 @@ void hud_init(HudState *hud);
 bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int screen_h,
                      int selected_province_id);
 void hud_select_province_units(HudState *hud, const WorldSnapshot *world, int province_id);
+void hud_set_army_frontline(int army_id, int target_nation_id);
 void hud_sync_events(HudState *hud, const WorldSnapshot *world, bool initial_load);
 bool hud_update_and_draw(HudState *hud,
                          HoIDB *db,

@@ -335,8 +335,12 @@ int map_pick_province(const MapGeometry *geo, Vector2 world_pos) {
     return 0;
 }
 
+#define MAP_MAX_ARMY_FRONTLINES 32
+
 static MapMode g_last_map_mode = MAP_MODE_POLITICAL;
 static char g_build_mode[16] = {0};
+static ArmyFrontline g_army_frontlines[MAP_MAX_ARMY_FRONTLINES];
+static int g_army_frontline_count = 0;
 
 void map_render_set_build_mode(const char *build_type) {
     if (!build_type || build_type[0] == '\0') {
@@ -344,6 +348,16 @@ void map_render_set_build_mode(const char *build_type) {
         return;
     }
     snprintf(g_build_mode, sizeof(g_build_mode), "%s", build_type);
+}
+
+void map_render_set_army_frontlines(const ArmyFrontline *items, int count) {
+    if (!items || count <= 0) {
+        g_army_frontline_count = 0;
+        return;
+    }
+    int n = count < MAP_MAX_ARMY_FRONTLINES ? count : MAP_MAX_ARMY_FRONTLINES;
+    memcpy(g_army_frontlines, items, (size_t)n * sizeof(ArmyFrontline));
+    g_army_frontline_count = n;
 }
 
 static int build_mode_slot_limit(const DbProvince *prov) {
@@ -410,6 +424,166 @@ static Color resource_mode_color(const DbProvince *prov) {
         return adjust_color(base, 10);
     }
     return adjust_color(base, -6);
+}
+
+static const MapProvinceGeo *find_province_geo(const MapGeometry *geo, int province_id) {
+    for (int i = 0; i < geo->geo_count; i++) {
+        if (geo->geos[i].province_id == province_id) {
+            return &geo->geos[i];
+        }
+    }
+    return NULL;
+}
+
+static bool pts_close(Vector2 a, Vector2 b, float eps_sq) {
+    float dx = a.x - b.x;
+    float dy = a.y - b.y;
+    return (dx * dx + dy * dy) <= eps_sq;
+}
+
+static bool pair_seen(const int (*pairs)[2], int pair_count, int a, int b) {
+    int lo = a < b ? a : b;
+    int hi = a < b ? b : a;
+    for (int i = 0; i < pair_count; i++) {
+        if (pairs[i][0] == lo && pairs[i][1] == hi) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void draw_offset_front_seg(Vector2 a, Vector2 b, Vector2 player_center,
+                                  float offset, float thick, float inv_zoom, Color col) {
+    Vector2 d = {b.x - a.x, b.y - a.y};
+    float len = hypotf(d.x, d.y);
+    if (len < 0.5f) {
+        return;
+    }
+    Vector2 n = {-d.y / len, d.x / len};
+    Vector2 mid = {(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
+    if ((player_center.x - mid.x) * n.x + (player_center.y - mid.y) * n.y < 0.0f) {
+        n.x = -n.x;
+        n.y = -n.y;
+    }
+    Vector2 sa = {a.x + n.x * offset, a.y + n.y * offset};
+    Vector2 sb = {b.x + n.x * offset, b.y + n.y * offset};
+    DrawLineEx(sa, sb, thick + 2.6f * inv_zoom, (Color){12, 16, 22, 235});
+    DrawLineEx(sa, sb, thick, col);
+}
+
+static void draw_army_frontlines(const MapGeometry *geo,
+                                 const WorldSnapshot *world,
+                                 float inv_zoom) {
+    if (g_army_frontline_count <= 0 || world->player_nation.id <= 0) {
+        return;
+    }
+
+    float line_thick = 3.8f * inv_zoom;
+    if (line_thick < 2.2f) line_thick = 2.2f;
+    if (line_thick > 6.5f) line_thick = 6.5f;
+
+    float base_offset = 2.2f * inv_zoom;
+    if (base_offset < 1.2f) base_offset = 1.2f;
+    if (base_offset > 4.0f) base_offset = 4.0f;
+
+    float step_offset = 3.8f * inv_zoom;
+    if (step_offset < 2.0f) step_offset = 2.0f;
+    if (step_offset > 6.5f) step_offset = 6.5f;
+
+    const float eps_sq = 9.0f;
+
+    for (int f = 0; f < g_army_frontline_count; f++) {
+        const ArmyFrontline *fl = &g_army_frontlines[f];
+        if (fl->target_nation_id <= 0 || fl->target_nation_id == world->player_nation.id) {
+            continue;
+        }
+
+        int same_target_rank = 0;
+        for (int prev = 0; prev < f; prev++) {
+            if (g_army_frontlines[prev].target_nation_id == fl->target_nation_id) {
+                same_target_rank++;
+            }
+        }
+        float offset = base_offset + (float)same_target_rank * step_offset;
+        Color col = map_parse_hex_color(fl->color_hex);
+
+        int seen_pairs[MAP_MAX_NEIGHBORS][2];
+        int seen_count = 0;
+
+        for (int i = 0; i < world->neighbor_count; i++) {
+            const DbNeighbor *nb = &world->neighbors[i];
+            const DbProvince *pa = world_find_province(world, nb->province_a_id);
+            const DbProvince *pb = world_find_province(world, nb->province_b_id);
+            if (!pa || !pb) {
+                continue;
+            }
+
+            const DbProvince *p_player = NULL;
+            const DbProvince *p_target = NULL;
+            if (pa->controller_id == world->player_nation.id &&
+                pb->controller_id == fl->target_nation_id) {
+                p_player = pa;
+                p_target = pb;
+            } else if (pb->controller_id == world->player_nation.id &&
+                       pa->controller_id == fl->target_nation_id) {
+                p_player = pb;
+                p_target = pa;
+            } else {
+                continue;
+            }
+
+            if (pair_seen(seen_pairs, seen_count, p_player->id, p_target->id)) {
+                continue;
+            }
+            if (seen_count < MAP_MAX_NEIGHBORS) {
+                seen_pairs[seen_count][0] = p_player->id < p_target->id ? p_player->id : p_target->id;
+                seen_pairs[seen_count][1] = p_player->id < p_target->id ? p_target->id : p_player->id;
+                seen_count++;
+            }
+
+            const MapProvinceGeo *gp = find_province_geo(geo, p_player->id);
+            const MapProvinceGeo *gt = find_province_geo(geo, p_target->id);
+            Vector2 pc = {(float)p_player->center_x, (float)p_player->center_y};
+            Vector2 tc = {(float)p_target->center_x, (float)p_target->center_y};
+
+            int shared_segs = 0;
+            if (gp && gt && gp->vert_count >= 2 && gt->vert_count >= 2) {
+                for (int ei = 0; ei < gp->vert_count; ei++) {
+                    Vector2 a0 = gp->verts[ei];
+                    Vector2 a1 = gp->verts[(ei + 1) % gp->vert_count];
+                    bool matched = false;
+                    for (int ej = 0; ej < gt->vert_count; ej++) {
+                        Vector2 b0 = gt->verts[ej];
+                        Vector2 b1 = gt->verts[(ej + 1) % gt->vert_count];
+                        if ((pts_close(a0, b0, eps_sq) && pts_close(a1, b1, eps_sq)) ||
+                            (pts_close(a0, b1, eps_sq) && pts_close(a1, b0, eps_sq))) {
+                            matched = true;
+                            break;
+                        }
+                    }
+                    if (matched) {
+                        draw_offset_front_seg(a0, a1, pc, offset, line_thick, inv_zoom, col);
+                        shared_segs++;
+                    }
+                }
+            }
+
+            if (shared_segs == 0) {
+                Vector2 diff = {tc.x - pc.x, tc.y - pc.y};
+                float len = hypotf(diff.x, diff.y);
+                if (len > 1.0f) {
+                    Vector2 mid = {(pc.x + tc.x) * 0.5f, (pc.y + tc.y) * 0.5f};
+                    Vector2 perp = {-diff.y / len, diff.x / len};
+                    float half = 16.0f * inv_zoom;
+                    if (half < 10.0f) half = 10.0f;
+                    if (half > 26.0f) half = 26.0f;
+                    Vector2 s0 = {mid.x - perp.x * half, mid.y - perp.y * half};
+                    Vector2 s1 = {mid.x + perp.x * half, mid.y + perp.y * half};
+                    draw_offset_front_seg(s0, s1, pc, offset, line_thick, inv_zoom, col);
+                }
+            }
+        }
+    }
 }
 
 static void draw_grid_backdrop(Rectangle wb) {
@@ -729,6 +903,8 @@ void map_render_world(const MapGeometry *geo,
             DrawPoly(c, 4, hr * 0.45f, 45.0f, (Color){22, 28, 34, 240});
         }
     }
+
+    draw_army_frontlines(geo, world, inv_zoom);
 
     if (selected_province_id > 0) {
         const DbProvince *sel = world_find_province(world, selected_province_id);
