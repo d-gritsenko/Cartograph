@@ -1,5 +1,34 @@
 #include "ui/app.h"
 
+#ifdef __linux__
+#define Font X11Font
+#include <X11/Xlib.h>
+#undef Font
+#include <string.h>
+extern Display *glfwGetX11Display(void);
+static void x11_toggle_fullscreen(void *win_ptr) {
+    if (!win_ptr) return;
+    Display *dpy = glfwGetX11Display();
+    Window win = *(Window *)win_ptr;
+    if (!dpy || !win) return;
+    Atom wm_state = XInternAtom(dpy, "_NET_WM_STATE", False);
+    Atom fs_atom = XInternAtom(dpy, "_NET_WM_STATE_FULLSCREEN", False);
+    XEvent ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = ClientMessage;
+    ev.xclient.window = win;
+    ev.xclient.message_type = wm_state;
+    ev.xclient.format = 32;
+    ev.xclient.data.l[0] = 2;
+    ev.xclient.data.l[1] = (long)fs_atom;
+    ev.xclient.data.l[2] = 0;
+    ev.xclient.data.l[3] = 1;
+    XSendEvent(dpy, DefaultRootWindow(dpy), False,
+               SubstructureRedirectMask | SubstructureNotifyMask, &ev);
+    XFlush(dpy);
+}
+#endif
+
 #include "db/db.h"
 #include "engine/engine.h"
 #include "ui/hud.h"
@@ -10,7 +39,6 @@
 #include "raylib.h"
 #include <math.h>
 #include <stdio.h>
-#include <string.h>
 
 #define WINDOW_INIT_W 1440
 #define WINDOW_INIT_H 900
@@ -276,7 +304,7 @@ static int open_campaign(HoIDB **out_db,
 
 int app_run(const char *db_path) {
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_MAXIMIZED | FLAG_MSAA_4X_HINT);
-    InitWindow(WINDOW_INIT_W, WINDOW_INIT_H, "Cartograph - Europe 1939 (SQLite3 + Raylib)");
+    InitWindow(WINDOW_INIT_W, WINDOW_INIT_H, "Cartograph - Europe 1939");
     SetWindowMinSize(1024, 640);
     SetExitKey(KEY_NULL);
     SetTargetFPS(60);
@@ -308,21 +336,6 @@ int app_run(const char *db_path) {
     char active_save_path[256] = {0};
     int last_autosave_day = 0;
 
-    int mon = GetCurrentMonitor();
-    int mon_w = GetMonitorWidth(mon);
-    int mon_h = GetMonitorHeight(mon);
-    int saved_w = WINDOW_INIT_W;
-    int saved_h = WINDOW_INIT_H;
-    int saved_x = 0;
-    int saved_y = 0;
-    if (mon_w > 0 && saved_w > mon_w - 80) saved_w = mon_w - 80;
-    if (mon_h > 0 && saved_h > mon_h - 80) saved_h = mon_h - 80;
-    if (saved_w < 1024) saved_w = 1024;
-    if (saved_h < 640) saved_h = 640;
-    if (mon_w > saved_w) saved_x = (mon_w - saved_w) / 2;
-    if (mon_h > saved_h) saved_y = (mon_h - saved_h) / 2;
-    bool is_fs = false;
-    bool saved_maximized = false;
     float f11_cooldown = 0.0f;
 
     if (db_path && db_path[0] != '\0') {
@@ -347,37 +360,11 @@ int app_run(const char *db_path) {
 
         if (IsKeyPressed(KEY_F11) && f11_cooldown <= 0.0f) {
             f11_cooldown = 0.25f;
-            if (!is_fs) {
-                saved_maximized = IsWindowState(FLAG_WINDOW_MAXIMIZED);
-                if (!saved_maximized && cur_w >= 1024 && cur_h >= 640) {
-                    saved_w = cur_w;
-                    saved_h = cur_h;
-                    Vector2 pos = GetWindowPosition();
-                    saved_x = (int)pos.x;
-                    saved_y = (int)pos.y;
-                }
-                int cm = GetCurrentMonitor();
-                Vector2 mpos = GetMonitorPosition(cm);
-                int cw = GetMonitorWidth(cm);
-                int ch = GetMonitorHeight(cm);
-                if (saved_maximized) {
-                    ClearWindowState(FLAG_WINDOW_MAXIMIZED);
-                }
-                SetWindowState(FLAG_WINDOW_UNDECORATED);
-                if (cw > 0 && ch > 0) {
-                    SetWindowPosition((int)mpos.x, (int)mpos.y);
-                    SetWindowSize(cw, ch);
-                }
-                is_fs = true;
-            } else {
-                ClearWindowState(FLAG_WINDOW_UNDECORATED);
-                SetWindowSize(saved_w, saved_h);
-                SetWindowPosition(saved_x, saved_y);
-                if (saved_maximized) {
-                    MaximizeWindow();
-                }
-                is_fs = false;
-            }
+#ifdef __linux__
+            x11_toggle_fullscreen(GetWindowHandle());
+#else
+            ToggleBorderlessWindowed();
+#endif
         }
 
         if (!playing) {

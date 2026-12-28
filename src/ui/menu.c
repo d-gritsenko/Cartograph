@@ -114,8 +114,8 @@ static MenuAction draw_title(MenuState *menu, int sw, int sh) {
     int tw = ui_measure_text(title, 38);
     ui_draw_text(title, (int)(cx - (float)tw * 0.5f), (int)(card.y + (float)ui_s(38)), 38, M_ACCENT);
 
-    const char *sub = i18n_t("EUROPE 1939  |  C11 + SQLITE3 + RAYLIB",
-                             "ЕВРОПА 1939  |  C11 + SQLITE3 + RAYLIB");
+    const char *sub = i18n_t("EUROPE 1939",
+                             "ЕВРОПА 1939");
     int sw2 = ui_measure_text(sub, 12);
     ui_draw_text(sub, (int)(cx - (float)sw2 * 0.5f), (int)(card.y + (float)ui_s(84)), 12, M_TEXT_DIM);
 
