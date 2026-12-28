@@ -36,6 +36,7 @@ const char *i18n_relation(const char *rel);
 const char *i18n_template_name(const char *name);
 const char *i18n_event_type(const char *type);
 const char *i18n_region_name(const char *code);
+const char *i18n_map_mode_name(int mode);
 const char *i18n_unit_code(const char *tpl_name);
 void i18n_format_event_desc(const char *raw, char *out, int out_sz);
 

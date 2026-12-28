@@ -335,6 +335,8 @@ int map_pick_province(const MapGeometry *geo, Vector2 world_pos) {
     return 0;
 }
 
+static MapMode g_last_map_mode = MAP_MODE_POLITICAL;
+
 static Color adjust_color(Color c, int delta) {
     int r = (int)c.r + delta;
     int g = (int)c.g + delta;
@@ -351,6 +353,26 @@ static Color terrain_tint(Color base, const char *terrain) {
     if (strcmp(terrain, "URBAN") == 0)    return adjust_color(base, 8);
     if (strcmp(terrain, "MARSH") == 0)    return adjust_color(base, -7);
     return base;
+}
+
+static Color resource_mode_color(const DbProvince *prov) {
+    Color base = (Color){52, 58, 66, 255};
+    if (strcmp(prov->terrain, "PLAINS") == 0) {
+        base = (Color){62, 66, 56, 255};
+    } else if (strcmp(prov->terrain, "FOREST") == 0) {
+        base = (Color){46, 58, 52, 255};
+    } else if (strcmp(prov->terrain, "MOUNTAIN") == 0) {
+        base = (Color){58, 58, 64, 255};
+    } else if (strcmp(prov->terrain, "URBAN") == 0) {
+        base = (Color){66, 68, 76, 255};
+    } else if (strcmp(prov->terrain, "MARSH") == 0) {
+        base = (Color){48, 56, 58, 255};
+    }
+
+    if (prov->oil > 0 || prov->steel > 0 || prov->rubber > 0) {
+        return adjust_color(base, 10);
+    }
+    return adjust_color(base, -6);
 }
 
 static void draw_grid_backdrop(Rectangle wb) {
@@ -379,6 +401,62 @@ static void draw_capital_star(Vector2 pos, float r, Color fill, Color border) {
     DrawCircleV(pos, r + 1.4f, border);
     DrawCircleV(pos, r, fill);
     DrawPoly(pos, 4, r * 0.62f, 45.0f, (Color){20, 23, 28, 255});
+}
+
+typedef enum {
+    MAP_RES_OIL = 0,
+    MAP_RES_STEEL,
+    MAP_RES_RUBBER,
+    MAP_RES_FOOD
+} MapResIcon;
+
+static void draw_map_resource_icon(MapResIcon type, float x, float y, float size) {
+    float cx = x + size * 0.5f;
+    float cy = y + size * 0.5f;
+    float r = size * 0.42f;
+    switch (type) {
+        case MAP_RES_OIL: {
+            Color col = (Color){214, 142, 62, 255};
+            DrawCircle((int)cx, (int)(y + size * 0.62f), size * 0.28f, col);
+            DrawTriangle(
+                (Vector2){cx - size * 0.25f, y + size * 0.56f},
+                (Vector2){cx + size * 0.25f, y + size * 0.56f},
+                (Vector2){cx, y + size * 0.12f}, col);
+            DrawCircle((int)(cx - size * 0.08f), (int)(y + size * 0.60f),
+                       size * 0.07f, (Color){248, 215, 148, 210});
+            break;
+        }
+        case MAP_RES_STEEL: {
+            Color top = (Color){188, 200, 214, 255};
+            Color bot = (Color){118, 132, 148, 255};
+            DrawRectangle((int)(x + size * 0.12f), (int)(y + size * 0.20f),
+                          (int)(size * 0.76f), (int)(size * 0.18f), top);
+            DrawRectangle((int)(x + size * 0.32f), (int)(y + size * 0.38f),
+                          (int)(size * 0.36f), (int)(size * 0.28f), bot);
+            DrawRectangle((int)(x + size * 0.12f), (int)(y + size * 0.66f),
+                          (int)(size * 0.76f), (int)(size * 0.18f), top);
+            break;
+        }
+        case MAP_RES_RUBBER: {
+            Color outer = (Color){78, 178, 118, 255};
+            Color inner = (Color){44, 112, 72, 255};
+            Color hi = (Color){164, 230, 186, 220};
+            DrawPoly((Vector2){cx, cy}, 4, r * 1.02f, 45.0f, outer);
+            DrawPoly((Vector2){cx, cy}, 4, r * 0.58f, 45.0f, inner);
+            DrawCircle((int)(cx - size * 0.08f), (int)(cy - size * 0.08f), size * 0.08f, hi);
+            break;
+        }
+        case MAP_RES_FOOD: {
+            Color col = (Color){222, 198, 108, 255};
+            DrawLineEx((Vector2){cx - size * 0.18f, y + size * 0.86f},
+                       (Vector2){cx + size * 0.22f, y + size * 0.16f}, 2.0f, col);
+            DrawCircle((int)(cx - size * 0.04f), (int)(y + size * 0.60f), size * 0.11f, col);
+            DrawCircle((int)(cx + size * 0.12f), (int)(y + size * 0.44f), size * 0.11f, col);
+            DrawCircle((int)(cx - size * 0.16f), (int)(y + size * 0.44f), size * 0.10f, col);
+            DrawCircle((int)(cx + size * 0.04f), (int)(y + size * 0.26f), size * 0.10f, col);
+            break;
+        }
+    }
 }
 
 static bool unit_is_selected(int unit_id, const int *selected_unit_ids, int selected_unit_count) {
@@ -445,6 +523,8 @@ void map_render_world(const MapGeometry *geo,
         return;
     }
 
+    g_last_map_mode = mode;
+
     draw_grid_backdrop(geo->world_bounds);
 
     float inv_zoom = 1.0f / (camera->zoom > 0.1f ? camera->zoom : 1.0f);
@@ -498,6 +578,8 @@ void map_render_world(const MapGeometry *geo,
             else if (lvl >= 45.0) fill = (Color){152, 92, 48, 255};
             else if (lvl >= 20.0) fill = (Color){114, 108, 58, 255};
             else                  fill = (Color){46, 58, 70, 255};
+        } else if (mode == MAP_MODE_RESOURCES) {
+            fill = resource_mode_color(prov);
         }
 
         if (mode == MAP_MODE_POLITICAL && world->player_nation.id > 0 &&
@@ -794,7 +876,7 @@ static void draw_battle_bubbles(const WorldSnapshot *world, const Camera2D *came
         DrawCircleV(sc, r - 0.5f, (Color){18, 22, 28, 245});
         DrawCircleLinesV(sc, r + 2.0f, (Color){12, 14, 18, 220});
 
-        char buf[8];
+        char buf[16];
         snprintf(buf, sizeof(buf), "%d", pct);
         int tw = ui_measure_text(buf, fs);
         int tx = (int)(sc.x - (float)tw * 0.5f);
@@ -938,6 +1020,33 @@ void map_render_labels(const WorldSnapshot *world,
                                 : (int)(sc.y + (float)ui_s(4));
             ui_draw_text(pname, tx + 1, ty + 1, prov_fs, (Color){12, 14, 18, 225});
             ui_draw_text(pname, tx, ty, prov_fs, (Color){222, 228, 238, 230});
+
+            if (g_last_map_mode == MAP_MODE_RESOURCES) {
+                MapResIcon ricons[4];
+                int rcount = 0;
+                if (p->oil > 0) ricons[rcount++] = MAP_RES_OIL;
+                if (p->steel > 0) ricons[rcount++] = MAP_RES_STEEL;
+                if (p->rubber > 0) ricons[rcount++] = MAP_RES_RUBBER;
+                if (strcmp(p->terrain, "PLAINS") == 0) ricons[rcount++] = MAP_RES_FOOD;
+
+                if (rcount > 0) {
+                    float isz = (float)ui_s(camera->zoom >= 1.35f ? 15 : 13);
+                    float gap = (float)ui_s(3);
+                    float pad_x = (float)ui_s(5);
+                    float pad_y = (float)ui_s(3);
+                    float total_w = (float)rcount * isz + (float)(rcount - 1) * gap;
+                    float rx = sc.x - total_w * 0.5f;
+                    float ry = (float)(ty + ui_s(prov_fs + 4));
+
+                    Rectangle pill = {rx - pad_x, ry - pad_y, total_w + pad_x * 2.0f, isz + pad_y * 2.0f};
+                    DrawRectangleRounded(pill, 0.35f, 4, (Color){16, 20, 26, 215});
+                    DrawRectangleRoundedLinesEx(pill, 0.35f, 4, 1.0f, (Color){82, 92, 108, 170});
+
+                    for (int ri = 0; ri < rcount; ri++) {
+                        draw_map_resource_icon(ricons[ri], rx + (float)ri * (isz + gap), ry, isz);
+                    }
+                }
+            }
         }
     }
 

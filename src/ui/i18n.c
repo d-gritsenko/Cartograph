@@ -477,6 +477,16 @@ const char *i18n_region_name(const char *code) {
     return code;
 }
 
+const char *i18n_map_mode_name(int mode) {
+    switch (mode) {
+        case 0:  return i18n_t("Political", "Политич.");
+        case 1:  return i18n_t("Supply", "Снабжение");
+        case 2:  return i18n_t("Escalation", "Эскалац.");
+        case 3:  return i18n_t("Resources", "Ресурсы");
+        default: return i18n_t("Political", "Политич.");
+    }
+}
+
 const char *i18n_unit_code(const char *tpl_name) {
     if (!tpl_name) return i18n_t("INF", "ПЕХ");
     if (strstr(tpl_name, "Panzer"))    return i18n_t("ARM", "ТНК");

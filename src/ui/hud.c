@@ -373,14 +373,24 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         hud->escalation_open = !hud->escalation_open;
     }
 
-    float mx = esc_btn.x - (float)ui_s(218);
-    if (ui_button((Rectangle){mx, (float)(HUD_TOP_H + ui_s(4)), (float)ui_s(102), (float)ui_s(22)},
-                  i18n_t("Political", "Политич."), hud->map_mode == MAP_MODE_POLITICAL)) {
+    float mm_w = (float)ui_s(78);
+    float mm_gap = (float)ui_s(5);
+    float mx = esc_btn.x - (mm_w * 4.0f + mm_gap * 3.0f + (float)ui_s(8));
+    if (ui_button((Rectangle){mx, (float)(HUD_TOP_H + ui_s(4)), mm_w, (float)ui_s(22)},
+                  i18n_map_mode_name(MAP_MODE_POLITICAL), hud->map_mode == MAP_MODE_POLITICAL)) {
         hud->map_mode = MAP_MODE_POLITICAL;
     }
-    if (ui_button((Rectangle){mx + (float)ui_s(108), (float)(HUD_TOP_H + ui_s(4)), (float)ui_s(102), (float)ui_s(22)},
-                  i18n_t("Supply", "Снабжение"), hud->map_mode == MAP_MODE_SUPPLY)) {
+    if (ui_button((Rectangle){mx + (mm_w + mm_gap), (float)(HUD_TOP_H + ui_s(4)), mm_w, (float)ui_s(22)},
+                  i18n_map_mode_name(MAP_MODE_SUPPLY), hud->map_mode == MAP_MODE_SUPPLY)) {
         hud->map_mode = MAP_MODE_SUPPLY;
+    }
+    if (ui_button((Rectangle){mx + (mm_w + mm_gap) * 2.0f, (float)(HUD_TOP_H + ui_s(4)), mm_w, (float)ui_s(22)},
+                  i18n_map_mode_name(MAP_MODE_ESCALATION), hud->map_mode == MAP_MODE_ESCALATION)) {
+        hud->map_mode = MAP_MODE_ESCALATION;
+    }
+    if (ui_button((Rectangle){mx + (mm_w + mm_gap) * 3.0f, (float)(HUD_TOP_H + ui_s(4)), mm_w, (float)ui_s(22)},
+                  i18n_map_mode_name(MAP_MODE_RESOURCES), hud->map_mode == MAP_MODE_RESOURCES)) {
+        hud->map_mode = MAP_MODE_RESOURCES;
     }
 
     float sx_btn = mx - (float)ui_s(170);

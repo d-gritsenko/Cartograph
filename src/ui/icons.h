@@ -21,7 +21,8 @@ typedef enum {
     ICON_RAIL,
     ICON_HUB,
     ICON_STABILITY,
-    ICON_MORALE
+    ICON_MORALE,
+    ICON_RUBBER
 } HudIconType;
 
 void draw_hud_icon(HudIconType type, float x, float y, float size);

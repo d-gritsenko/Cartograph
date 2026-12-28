@@ -215,5 +215,14 @@ void draw_hud_icon(HudIconType type, float x, float y, float size) {
                 (Vector2){x + size * 0.88f, y + size * 0.36f}, flag);
             break;
         }
+        case ICON_RUBBER: {
+            Color outer = (Color){78, 178, 118, 255};
+            Color inner = (Color){44, 112, 72, 255};
+            Color hi = (Color){164, 230, 186, 220};
+            DrawPoly((Vector2){cx, cy}, 4, r * 1.02f, 45.0f, outer);
+            DrawPoly((Vector2){cx, cy}, 4, r * 0.58f, 45.0f, inner);
+            DrawCircle((int)(cx - size * 0.08f), (int)(cy - size * 0.08f), size * 0.08f, hi);
+            break;
+        }
     }
 }
