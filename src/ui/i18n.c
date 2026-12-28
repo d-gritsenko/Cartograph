@@ -420,6 +420,9 @@ static const RuEntry EVENT_TYPE_RU[] = {
     {"BUILD", "СТРОЙКА"},
     {"RESEARCH", "ИССЛЕДОВАНИЯ"},
     {"MORALE", "ДУХ"},
+    {"EMBARGO", "ЭМБАРГО"},
+    {"TRADE", "ТОРГОВЛЯ"},
+    {"DECISION", "РЕШЕНИЕ"},
 };
 
 static const RuEntry REGION_RU[] = {

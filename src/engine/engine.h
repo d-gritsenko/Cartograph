@@ -139,6 +139,27 @@ int engine_advance_army_frontline(HoIDB *db,
                                   char *msg,
                                   int msg_len);
 
+int engine_set_trade_contract(HoIDB *db,
+                              int buyer_id,
+                              int seller_id,
+                              const char *resource_type,
+                              int amount,
+                              char *msg,
+                              int msg_len);
+
+int engine_set_embargo(HoIDB *db,
+                       int issuer_id,
+                       int target_id,
+                       int active,
+                       char *msg,
+                       int msg_len);
+
+int engine_enact_decision(HoIDB *db,
+                          int nation_id,
+                          const char *decision_code,
+                          char *msg,
+                          int msg_len);
+
 int engine_step_day(HoIDB *db);
 
 #endif

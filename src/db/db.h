@@ -382,4 +382,41 @@ int db_pop_unit_waypoint(sqlite3 *db, int unit_id, int *out_province_id);
 int db_load_unit_waypoints(sqlite3 *db, int unit_id, int *out_province_ids, int max_count, int *out_count);
 int db_load_all_waypoints(sqlite3 *db, DbUnitWaypoint *out, int max_count, int *out_count);
 
+typedef struct {
+    int id;
+    int buyer_id;
+    int seller_id;
+    char resource_type[16];
+    int amount;
+    double price_per_unit;
+} DbTradeContract;
+
+typedef struct {
+    int issuer_id;
+    int target_id;
+} DbTradeEmbargo;
+
+int db_load_trade_contracts(sqlite3 *db, DbTradeContract *out, int max_count, int *out_count);
+int db_upsert_trade_contract(sqlite3 *db, int buyer_id, int seller_id, const char *resource_type, int amount, double price_per_unit);
+int db_delete_trade_contract(sqlite3 *db, int buyer_id, int seller_id, const char *resource_type);
+int db_delete_trade_between(sqlite3 *db, int nation_a, int nation_b);
+int db_is_embargoed(sqlite3 *db, int nation_a, int nation_b);
+int db_set_embargo(sqlite3 *db, int issuer_id, int target_id, int active);
+int db_load_embargoes(sqlite3 *db, DbTradeEmbargo *out, int max_count, int *out_count);
+
+int db_get_nation_decision_active(sqlite3 *db, int nation_id, const char *code);
+int db_set_nation_decision(sqlite3 *db, int nation_id, const char *code, int active);
+int db_get_nation_trade_surplus(sqlite3 *db, int nation_id, const char *resource_type, int *out_surplus);
+
+typedef struct {
+    int army_id;
+    int nation_id;
+    int target_nation_id;
+    int autoplan;
+} DbArmyFrontline;
+
+int db_load_army_frontlines(sqlite3 *db, int nation_id, DbArmyFrontline *out, int max_count, int *out_count);
+int db_upsert_army_frontline(sqlite3 *db, int nation_id, int army_id, int target_nation_id, int autoplan);
+int db_delete_army_frontline(sqlite3 *db, int army_id);
+
 #endif

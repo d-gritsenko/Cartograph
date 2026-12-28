@@ -358,6 +358,10 @@ int main(void) {
         "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
         "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
         "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
         "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0);",
         NULL, NULL, NULL) == SQLITE_OK);
 
@@ -636,6 +640,206 @@ int main(void) {
     }
     db_close(adv_db);
 
+    {
+        HoIDB *t1_db = NULL;
+        assert(db_open(&t1_db, ":memory:") == 0);
+        assert(db_init_world(t1_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+        DbNation t1_ger = {0}, t1_pol = {0};
+        assert(db_get_nation_by_tag(t1_db, "GER", &t1_ger) == 0);
+        assert(db_get_nation_by_tag(t1_db, "POL", &t1_pol) == 0);
+        sqlite3 *t1_conn = db_raw_handle(t1_db);
+        assert(sqlite3_exec(t1_conn,
+            "DELETE FROM province_neighbors;"
+            "INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES "
+            "(16, 17, 0),(17, 16, 0),(17, 18, 0),(18, 17, 0),(18, 30, 0),(30, 18, 0);"
+            "DELETE FROM units;"
+            "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+            "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+            NULL, NULL, NULL) == SQLITE_OK);
+        DbUnit t1_u[4];
+        int t1_ucnt = 0;
+        assert(db_load_units(t1_db, t1_u, 4, &t1_ucnt) == 0);
+        assert(t1_ucnt == 1);
+        int t1_uid = t1_u[0].id;
+        int t1_army = 0;
+        assert(db_create_army(t1_conn, t1_ger.id, "Chain Army", "#C94A38", &t1_army) == 0);
+        assert(db_assign_units_to_army(t1_conn, t1_ger.id, &t1_uid, 1, t1_army) == 0);
+        assert(engine_distribute_army_to_frontline(t1_db, t1_ger.id, t1_army, t1_pol.id, msg, (int)sizeof(msg)) == 0);
+        assert(db_load_units(t1_db, t1_u, 4, &t1_ucnt) == 0);
+        assert(t1_u[0].target_province_id == 17);
+        int t1_wps[8];
+        int t1_wp_cnt = 0;
+        assert(db_load_unit_waypoints(t1_conn, t1_uid, t1_wps, 8, &t1_wp_cnt) == 0);
+        assert(t1_wp_cnt == 1);
+        assert(t1_wps[0] == 18);
+
+        assert(sqlite3_exec(t1_conn,
+            "DELETE FROM unit_waypoints;"
+            "UPDATE units SET province_id = 16, target_province_id = NULL, move_progress = 0.0 WHERE id = (SELECT id FROM units LIMIT 1);",
+            NULL, NULL, NULL) == SQLITE_OK);
+        assert(engine_advance_army_frontline(t1_db, t1_ger.id, t1_army, t1_pol.id, msg, (int)sizeof(msg)) == 1);
+        assert(db_load_units(t1_db, t1_u, 4, &t1_ucnt) == 0);
+        assert(t1_u[0].target_province_id == 17);
+        assert(db_load_unit_waypoints(t1_conn, t1_uid, t1_wps, 8, &t1_wp_cnt) == 0);
+        assert(t1_wp_cnt == 1);
+        assert(t1_wps[0] == 18);
+        db_close(t1_db);
+
+        HoIDB *t2_db = NULL;
+        assert(db_open(&t2_db, ":memory:") == 0);
+        assert(db_init_world(t2_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+        DbNation t2_ger = {0}, t2_pol = {0};
+        assert(db_get_nation_by_tag(t2_db, "GER", &t2_ger) == 0);
+        assert(db_get_nation_by_tag(t2_db, "POL", &t2_pol) == 0);
+        sqlite3 *t2_conn = db_raw_handle(t2_db);
+        assert(sqlite3_exec(t2_conn,
+            "DELETE FROM province_neighbors;"
+            "INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES "
+            "(16, 17, 0),(17, 16, 0),(17, 18, 0),(18, 17, 0),(18, 30, 0),(30, 18, 0);"
+            "DELETE FROM units;"
+            "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+            "(1, 1, 18, 30, 0.5, 60.0, 100.0, 1.0, 0);",
+            NULL, NULL, NULL) == SQLITE_OK);
+        DbUnit t2_u[4];
+        int t2_ucnt = 0;
+        assert(db_load_units(t2_db, t2_u, 4, &t2_ucnt) == 0);
+        assert(t2_ucnt == 1);
+        int t2_uid = t2_u[0].id;
+        assert(db_push_unit_waypoint(t2_conn, t2_uid, 31) == 0);
+        int t2_army = 0;
+        assert(db_create_army(t2_conn, t2_ger.id, "Hold Army", "#C94A38", &t2_army) == 0);
+        assert(db_assign_units_to_army(t2_conn, t2_ger.id, &t2_uid, 1, t2_army) == 0);
+        assert(engine_distribute_army_to_frontline(t2_db, t2_ger.id, t2_army, t2_pol.id, msg, (int)sizeof(msg)) == 0);
+        assert(db_load_units(t2_db, t2_u, 4, &t2_ucnt) == 0);
+        assert(t2_u[0].target_province_id == 0);
+        assert(t2_u[0].move_progress == 0.0);
+        int t2_wps[8];
+        int t2_wp_cnt = 0;
+        assert(db_load_unit_waypoints(t2_conn, t2_uid, t2_wps, 8, &t2_wp_cnt) == 0);
+        assert(t2_wp_cnt == 0);
+        db_close(t2_db);
+
+        HoIDB *t3_db = NULL;
+        assert(db_open(&t3_db, ":memory:") == 0);
+        assert(db_init_world(t3_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+        DbNation t3_ger = {0}, t3_pol = {0}, t3_ita = {0}, t3_swi = {0};
+        assert(db_get_nation_by_tag(t3_db, "GER", &t3_ger) == 0);
+        assert(db_get_nation_by_tag(t3_db, "POL", &t3_pol) == 0);
+        assert(db_get_nation_by_tag(t3_db, "ITA", &t3_ita) == 0);
+        assert(db_get_nation_by_tag(t3_db, "SWI", &t3_swi) == 0);
+        sqlite3 *t3_conn = db_raw_handle(t3_db);
+        assert(sqlite3_exec(t3_conn,
+            "DELETE FROM province_neighbors;"
+            "INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES "
+            "(16, 15, 0),(15, 16, 0),(15, 18, 0),(18, 15, 0),"
+            "(16, 19, 0),(19, 16, 0),(19, 20, 0),(20, 19, 0),(20, 18, 0),(18, 20, 0),"
+            "(18, 30, 0),(30, 18, 0);"
+            "DELETE FROM units;"
+            "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+            "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+            NULL, NULL, NULL) == SQLITE_OK);
+        sqlite3_stmt *t3_st = NULL;
+        assert(sqlite3_prepare_v2(t3_conn, "UPDATE provinces SET controller_id = ?1 WHERE id = ?2;", -1, &t3_st, NULL) == SQLITE_OK);
+        sqlite3_bind_int(t3_st, 1, t3_swi.id);
+        sqlite3_bind_int(t3_st, 2, 15);
+        assert(sqlite3_step(t3_st) == SQLITE_DONE);
+        sqlite3_reset(t3_st);
+        sqlite3_bind_int(t3_st, 1, t3_ita.id);
+        sqlite3_bind_int(t3_st, 2, 19);
+        assert(sqlite3_step(t3_st) == SQLITE_DONE);
+        sqlite3_reset(t3_st);
+        sqlite3_bind_int(t3_st, 1, t3_ita.id);
+        sqlite3_bind_int(t3_st, 2, 20);
+        assert(sqlite3_step(t3_st) == SQLITE_DONE);
+        sqlite3_finalize(t3_st);
+        assert(sqlite3_exec(t3_conn, "UPDATE nations SET political_power = 200.0 WHERE id = 1;", NULL, NULL, NULL) == SQLITE_OK);
+        assert(engine_set_diplomacy(t3_db, t3_ger.id, t3_ita.id, "ALLIANCE", msg, sizeof(msg)) == 0);
+        char t3_swi_rel[16] = {0};
+        assert(db_get_diplomacy_relation(t3_db, t3_ger.id, t3_swi.id, t3_swi_rel, sizeof(t3_swi_rel)) == 0);
+        assert(strcmp(t3_swi_rel, "NEUTRAL") == 0);
+        DbUnit t3_u[4];
+        int t3_ucnt = 0;
+        assert(db_load_units(t3_db, t3_u, 4, &t3_ucnt) == 0);
+        assert(t3_ucnt == 1);
+        int t3_uid = t3_u[0].id;
+        int t3_army = 0;
+        assert(db_create_army(t3_conn, t3_ger.id, "Detour Army", "#C94A38", &t3_army) == 0);
+        assert(db_assign_units_to_army(t3_conn, t3_ger.id, &t3_uid, 1, t3_army) == 0);
+        assert(engine_distribute_army_to_frontline(t3_db, t3_ger.id, t3_army, t3_pol.id, msg, (int)sizeof(msg)) == 0);
+        assert(db_load_units(t3_db, t3_u, 4, &t3_ucnt) == 0);
+        assert(t3_u[0].target_province_id == 19);
+        int t3_wps[8];
+        int t3_wp_cnt = 0;
+        assert(db_load_unit_waypoints(t3_conn, t3_uid, t3_wps, 8, &t3_wp_cnt) == 0);
+        assert(t3_wp_cnt == 2);
+        assert(t3_wps[0] == 20);
+        assert(t3_wps[1] == 18);
+        db_close(t3_db);
+
+        HoIDB *t4_db = NULL;
+        assert(db_open(&t4_db, ":memory:") == 0);
+        assert(db_init_world(t4_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+        DbNation t4_ger = {0}, t4_pol = {0}, t4_fra = {0};
+        assert(db_get_nation_by_tag(t4_db, "GER", &t4_ger) == 0);
+        assert(db_get_nation_by_tag(t4_db, "POL", &t4_pol) == 0);
+        assert(db_get_nation_by_tag(t4_db, "FRA", &t4_fra) == 0);
+        sqlite3 *t4_conn = db_raw_handle(t4_db);
+        char t4_pol_rel[16] = {0}, t4_fra_rel[16] = {0};
+        assert(sqlite3_exec(t4_conn, "UPDATE nations SET political_power = 200.0 WHERE id = 1;", NULL, NULL, NULL) == SQLITE_OK);
+        if (db_get_diplomacy_relation(t4_db, t4_ger.id, t4_pol.id, t4_pol_rel, sizeof(t4_pol_rel)) != 0 ||
+            strcmp(t4_pol_rel, "WAR") != 0) {
+            assert(engine_set_diplomacy(t4_db, t4_ger.id, t4_pol.id, "WAR", msg, sizeof(msg)) == 0);
+        }
+        if (db_get_diplomacy_relation(t4_db, t4_ger.id, t4_fra.id, t4_fra_rel, sizeof(t4_fra_rel)) != 0 ||
+            strcmp(t4_fra_rel, "WAR") != 0) {
+            assert(engine_set_diplomacy(t4_db, t4_ger.id, t4_fra.id, "WAR", msg, sizeof(msg)) == 0);
+        }
+        assert(sqlite3_exec(t4_conn,
+            "DELETE FROM province_neighbors;"
+            "INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES "
+            "(18, 30, 0),(30, 18, 0),(18, 31, 0),(31, 18, 0);"
+            "DELETE FROM units;"
+            "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+            "(1, 1, 18, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(6, 1, 31, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+            "(3, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+            NULL, NULL, NULL) == SQLITE_OK);
+        DbUnit t4_u[16];
+        int t4_ucnt = 0;
+        assert(db_load_units(t4_db, t4_u, 16, &t4_ucnt) == 0);
+        int t4_uid = 0;
+        for (int i = 0; i < t4_ucnt; i++) {
+            if (t4_u[i].nation_id == t4_ger.id) {
+                t4_uid = t4_u[i].id;
+                break;
+            }
+        }
+        assert(t4_uid > 0);
+        int t4_army = 0;
+        assert(db_create_army(t4_conn, t4_ger.id, "Coalition Test", "#C94A38", &t4_army) == 0);
+        assert(db_assign_units_to_army(t4_conn, t4_ger.id, &t4_uid, 1, t4_army) == 0);
+        assert(engine_advance_army_frontline(t4_db, t4_ger.id, t4_army, t4_pol.id, msg, (int)sizeof(msg)) == 1);
+        assert(db_load_units(t4_db, t4_u, 16, &t4_ucnt) == 0);
+        int t4_target = 0;
+        for (int i = 0; i < t4_ucnt; i++) {
+            if (t4_u[i].id == t4_uid) {
+                t4_target = t4_u[i].target_province_id;
+                break;
+            }
+        }
+        assert(t4_target == 31);
+        db_close(t4_db);
+    }
+
     HoIDB *ad_db = NULL;
     assert(db_open(&ad_db, ":memory:") == 0);
     assert(db_init_world(ad_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
@@ -811,6 +1015,185 @@ int main(void) {
     assert(c2_def_hp < c1_def_hp);
     db_close(cmb1_db);
     db_close(cmb2_db);
+
+    HoIDB *tr_db = NULL;
+    HoIDB *tr_base = NULL;
+    assert(db_open(&tr_db, ":memory:") == 0);
+    assert(db_init_world(tr_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(db_open(&tr_base, ":memory:") == 0);
+    assert(db_init_world(tr_base, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation tr_swe = {0}, tr_den = {0}, tr_rom = {0};
+    assert(db_get_nation_by_tag(tr_db, "SWE", &tr_swe) == 0);
+    assert(db_get_nation_by_tag(tr_db, "DEN", &tr_den) == 0);
+    assert(db_get_nation_by_tag(tr_db, "ROM", &tr_rom) == 0);
+    sqlite3 *tr_conn = db_raw_handle(tr_db);
+
+    assert(engine_set_trade_contract(tr_db, tr_swe.id, tr_swe.id, "RAW", 5, msg, (int)sizeof(msg)) == -1);
+    assert(engine_set_trade_contract(tr_db, tr_swe.id, tr_den.id, "STEEL", 5, msg, (int)sizeof(msg)) == -1);
+    assert(engine_set_trade_contract(tr_db, tr_swe.id, tr_den.id, "RAW", 5, msg, (int)sizeof(msg)) == -1);
+    int swe_raw_surp = 0;
+    assert(db_get_nation_trade_surplus(tr_conn, tr_swe.id, "RAW", &swe_raw_surp) == 0);
+    assert(swe_raw_surp >= 10);
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_swe.id, "RAW", swe_raw_surp + 1, msg, (int)sizeof(msg)) == -1);
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_swe.id, "RAW", 10, msg, (int)sizeof(msg)) == 0);
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_swe.id, "RAW", 10, msg, (int)sizeof(msg)) == 0);
+    int swe_food_surp = 0;
+    assert(db_get_nation_trade_surplus(tr_conn, tr_swe.id, "FOOD", &swe_food_surp) == 0);
+    assert(swe_food_surp >= 2);
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_swe.id, "FOOD", 2, msg, (int)sizeof(msg)) == 0);
+
+    assert(engine_step_day(tr_db) == 0);
+    assert(engine_step_day(tr_base) == 0);
+    DbNationEconomy tr_swe_e = {0}, tr_den_e = {0}, tb_swe_e = {0}, tb_den_e = {0};
+    assert(db_get_nation_economy(tr_db, tr_swe.id, &tr_swe_e) == 0);
+    assert(db_get_nation_economy(tr_db, tr_den.id, &tr_den_e) == 0);
+    assert(db_get_nation_economy(tr_base, tr_swe.id, &tb_swe_e) == 0);
+    assert(db_get_nation_economy(tr_base, tr_den.id, &tb_den_e) == 0);
+    assert(tb_den_e.budget_treasury - tr_den_e.budget_treasury > 11.59);
+    assert(tb_den_e.budget_treasury - tr_den_e.budget_treasury < 11.61);
+    assert(tr_swe_e.budget_treasury - tb_swe_e.budget_treasury > 11.59);
+    assert(tr_swe_e.budget_treasury - tb_swe_e.budget_treasury < 11.61);
+    assert(tr_den_e.food_stock - tb_den_e.food_stock > 0.49);
+    assert(tb_swe_e.food_stock - tr_swe_e.food_stock > 0.49);
+
+    DbTradeContract tr_list[16];
+    int tr_cnt = 0;
+    int rom_fuel_surp = 0;
+    assert(db_get_nation_trade_surplus(tr_conn, tr_rom.id, "FUEL", &rom_fuel_surp) == 0);
+    assert(rom_fuel_surp >= 2);
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_rom.id, "FUEL", 2, msg, (int)sizeof(msg)) == 0);
+    assert(sqlite3_exec(tr_conn,
+        "UPDATE nation_resources SET budget_treasury = 0.0 WHERE nation_id = (SELECT id FROM nations WHERE tag = 'DEN');",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_step_day(tr_db) == 0);
+    assert(db_load_trade_contracts(tr_conn, tr_list, 16, &tr_cnt) == 0);
+    assert(tr_cnt == 0);
+
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_swe.id, "RAW", 2, msg, (int)sizeof(msg)) == 0);
+    assert(engine_set_embargo(tr_db, tr_swe.id, tr_den.id, 1, msg, (int)sizeof(msg)) == 0);
+    assert(db_is_embargoed(tr_conn, tr_swe.id, tr_den.id) == 1);
+    assert(db_load_trade_contracts(tr_conn, tr_list, 16, &tr_cnt) == 0);
+    assert(tr_cnt == 0);
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_swe.id, "RAW", 2, msg, (int)sizeof(msg)) == -1);
+    DbEvent tr_ev[128];
+    int tr_ev_cnt = 0;
+    assert(db_load_events(tr_db, tr_ev, 128, &tr_ev_cnt) == 0);
+    bool found_emb_ev = false;
+    for (int i = 0; i < tr_ev_cnt; i++) {
+        if (strcmp(tr_ev[i].event_type, "EMBARGO") == 0) found_emb_ev = true;
+    }
+    assert(found_emb_ev);
+
+    assert(engine_set_embargo(tr_db, tr_swe.id, tr_den.id, 0, msg, (int)sizeof(msg)) == 0);
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_swe.id, "RAW", 2, msg, (int)sizeof(msg)) == 0);
+    assert(sqlite3_exec(tr_conn, "UPDATE nations SET political_power = 100.0 WHERE tag = 'SWE';", NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_set_diplomacy(tr_db, tr_swe.id, tr_den.id, "WAR", msg, sizeof(msg)) == 0);
+    assert(engine_set_trade_contract(tr_db, tr_den.id, tr_swe.id, "RAW", 2, msg, (int)sizeof(msg)) == -1);
+    assert(engine_step_day(tr_db) == 0);
+    assert(db_load_trade_contracts(tr_conn, tr_list, 16, &tr_cnt) == 0);
+    assert(tr_cnt == 0);
+    db_close(tr_db);
+    db_close(tr_base);
+
+    HoIDB *dec_a = NULL;
+    HoIDB *dec_b = NULL;
+    assert(db_open(&dec_a, ":memory:") == 0);
+    assert(db_init_world(dec_a, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(db_open(&dec_b, ":memory:") == 0);
+    assert(db_init_world(dec_b, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation dec_ger0 = {0}, dec_ger1 = {0};
+    assert(db_get_nation_by_tag(dec_a, "GER", &dec_ger0) == 0);
+    assert(engine_enact_decision(dec_a, dec_ger0.id, "UNKNOWN", msg, (int)sizeof(msg)) == -1);
+    assert(sqlite3_exec(db_raw_handle(dec_a),
+        "UPDATE nations SET political_power = 100.0, stability = 70.0 WHERE tag = 'GER';",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(sqlite3_exec(db_raw_handle(dec_b),
+        "UPDATE nations SET political_power = 100.0, stability = 70.0 WHERE tag = 'GER';",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_enact_decision(dec_a, dec_ger0.id, "CIVILIAN_RATION", msg, (int)sizeof(msg)) == 0);
+    assert(db_get_nation_by_tag(dec_a, "GER", &dec_ger1) == 0);
+    assert(dec_ger1.political_power > 49.99 && dec_ger1.political_power < 50.01);
+    assert(dec_ger1.stability > 59.99 && dec_ger1.stability < 60.01);
+    assert(db_get_nation_decision_active(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 1);
+    assert(engine_enact_decision(dec_a, dec_ger0.id, "CIVILIAN_RATION", msg, (int)sizeof(msg)) == -1);
+    DbEvent dec_ev[128];
+    int dec_ev_cnt = 0;
+    assert(db_load_events(dec_a, dec_ev, 128, &dec_ev_cnt) == 0);
+    bool found_dec_ev = false;
+    for (int i = 0; i < dec_ev_cnt; i++) {
+        if (strcmp(dec_ev[i].event_type, "DECISION") == 0) found_dec_ev = true;
+    }
+    assert(found_dec_ev);
+    assert(engine_step_day(dec_a) == 0);
+    assert(engine_step_day(dec_b) == 0);
+    DbNationEconomy dec_ea = {0}, dec_eb = {0};
+    assert(db_get_nation_economy(dec_a, dec_ger0.id, &dec_ea) == 0);
+    assert(db_get_nation_economy(dec_b, dec_ger0.id, &dec_eb) == 0);
+    assert(dec_ea.food_stock > dec_eb.food_stock + 0.01);
+    db_close(dec_a);
+    db_close(dec_b);
+
+    HoIDB *stv_fed = NULL;
+    HoIDB *stv_low = NULL;
+    assert(db_open(&stv_fed, ":memory:") == 0);
+    assert(db_init_world(stv_fed, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(db_open(&stv_low, ":memory:") == 0);
+    assert(db_init_world(stv_low, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(sqlite3_exec(db_raw_handle(stv_fed),
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 21, 30, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(6, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(sqlite3_exec(db_raw_handle(stv_low),
+        "DELETE FROM units;"
+        "UPDATE nation_resources SET food_stock = 0.0 WHERE nation_id = 1;"
+        "UPDATE nations SET initial_manpower = 10000000 WHERE id = 1;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 21, 30, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(6, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_step_day(stv_fed) == 0);
+    assert(engine_step_day(stv_low) == 0);
+    DbUnit sf_u[8], sl_u[8];
+    int sf_c = 0, sl_c = 0;
+    assert(db_load_units(stv_fed, sf_u, 8, &sf_c) == 0);
+    assert(db_load_units(stv_low, sl_u, 8, &sl_c) == 0);
+    double sf_def_org = 0.0, sl_def_org = 0.0;
+    for (int i = 0; i < sf_c; i++) if (sf_u[i].nation_id == 6) sf_def_org = sf_u[i].org;
+    for (int i = 0; i < sl_c; i++) if (sl_u[i].nation_id == 6) sl_def_org = sl_u[i].org;
+    assert(sl_def_org > sf_def_org);
+    db_close(stv_fed);
+    db_close(stv_low);
+
+    HoIDB *ae_db = NULL;
+    assert(db_open(&ae_db, ":memory:") == 0);
+    assert(db_init_world(ae_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation ae_ger = {0};
+    assert(db_get_nation_by_tag(ae_db, "GER", &ae_ger) == 0);
+    sqlite3 *ae_conn = db_raw_handle(ae_db);
+    assert(sqlite3_exec(ae_conn,
+        "UPDATE nation_threat SET threat_level = 0.0;"
+        "DELETE FROM diplomacy WHERE relation_type = 'WAR';"
+        "DELETE FROM trade_embargoes;",
+        NULL, NULL, NULL) == SQLITE_OK);
+    sqlite3_stmt *ae_st = NULL;
+    assert(sqlite3_prepare_v2(ae_conn,
+        "INSERT INTO nation_threat (nation_id, threat_level, threat_delta) VALUES (?1, 65.0, 0.0) "
+        "ON CONFLICT(nation_id) DO UPDATE SET threat_level = 65.0;",
+        -1, &ae_st, NULL) == SQLITE_OK);
+    sqlite3_bind_int(ae_st, 1, ae_ger.id);
+    assert(sqlite3_step(ae_st) == SQLITE_DONE);
+    sqlite3_finalize(ae_st);
+    assert(db_set_game_day(ae_db, 14) == 0);
+    assert(engine_step_day(ae_db) == 0);
+    DbTradeEmbargo ae_emb[16];
+    int ae_emb_cnt = 0;
+    assert(db_load_embargoes(ae_conn, ae_emb, 16, &ae_emb_cnt) == 0);
+    assert(ae_emb_cnt == 1);
+    assert(ae_emb[0].target_id == ae_ger.id);
+    assert(ae_emb[0].issuer_id != ae_ger.id);
+    db_close(ae_db);
 
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",

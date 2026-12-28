@@ -58,11 +58,26 @@ static int prepare_cached_statements(HoIDB *db) {
         "    WHERE n.capital_province_id IS NOT NULL "
         "      AND p.controller_id = n.id "
         "    UNION "
+        "    SELECT n.id, ally.capital_province_id "
+        "    FROM nations n "
+        "    JOIN diplomacy d ON (d.nation_a_id = n.id OR d.nation_b_id = n.id) "
+        "                    AND d.relation_type = 'ALLIANCE' "
+        "    JOIN nations ally ON ally.id = CASE WHEN d.nation_a_id = n.id THEN d.nation_b_id ELSE d.nation_a_id END "
+        "    JOIN provinces ap ON ap.id = ally.capital_province_id "
+        "    WHERE ally.capital_province_id IS NOT NULL "
+        "      AND ap.controller_id = ally.id "
+        "    UNION "
         "    SELECT s.nation_id, pn.province_b_id "
         "    FROM supply_net s "
         "    JOIN province_neighbors pn ON pn.province_a_id = s.province_id "
         "    JOIN provinces p ON p.id = pn.province_b_id "
-        "    WHERE p.controller_id = s.nation_id"
+        "    WHERE p.controller_id = s.nation_id "
+        "       OR EXISTS ("
+        "           SELECT 1 FROM diplomacy d "
+        "           WHERE d.relation_type = 'ALLIANCE' "
+        "             AND ((d.nation_a_id = s.nation_id AND d.nation_b_id = p.controller_id) "
+        "               OR (d.nation_b_id = s.nation_id AND d.nation_a_id = p.controller_id))"
+        "       )"
         ") "
         "UPDATE units "
         "SET is_encircled = CASE "
@@ -83,11 +98,26 @@ static int prepare_cached_statements(HoIDB *db) {
         "      AND n.capital_province_id IS NOT NULL "
         "      AND p.controller_id = n.id "
         "    UNION "
+        "    SELECT ally.capital_province_id "
+        "    FROM diplomacy d "
+        "    JOIN nations ally ON ally.id = CASE WHEN d.nation_a_id = ?1 THEN d.nation_b_id ELSE d.nation_a_id END "
+        "    JOIN provinces ap ON ap.id = ally.capital_province_id "
+        "    WHERE (d.nation_a_id = ?1 OR d.nation_b_id = ?1) "
+        "      AND d.relation_type = 'ALLIANCE' "
+        "      AND ally.capital_province_id IS NOT NULL "
+        "      AND ap.controller_id = ally.id "
+        "    UNION "
         "    SELECT pn.province_b_id "
         "    FROM supply_net s "
         "    JOIN province_neighbors pn ON pn.province_a_id = s.province_id "
         "    JOIN provinces p ON p.id = pn.province_b_id "
-        "    WHERE p.controller_id = ?1"
+        "    WHERE p.controller_id = ?1 "
+        "       OR EXISTS ("
+        "           SELECT 1 FROM diplomacy d "
+        "           WHERE d.relation_type = 'ALLIANCE' "
+        "             AND ((d.nation_a_id = ?1 AND d.nation_b_id = p.controller_id) "
+        "               OR (d.nation_b_id = ?1 AND d.nation_a_id = p.controller_id))"
+        "       )"
         ") "
         "SELECT province_id FROM supply_net ORDER BY province_id;";
 
@@ -269,6 +299,39 @@ static void ensure_construction_infra_check(HoIDB *db) {
     }
 }
 
+static void ensure_trade_contracts_check(HoIDB *db) {
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn,
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='trade_contracts';",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return;
+    }
+    bool needs_rebuild = false;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        const unsigned char *sql_txt = sqlite3_column_text(stmt, 0);
+        if (sql_txt && (strstr((const char *)sql_txt, "STEEL") != NULL ||
+                        strstr((const char *)sql_txt, "RAW") == NULL)) {
+            needs_rebuild = true;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (needs_rebuild) {
+        exec_simple(db,
+            "BEGIN TRANSACTION;"
+            "DROP TABLE IF EXISTS trade_contracts;"
+            "CREATE TABLE trade_contracts ("
+            "    id INTEGER PRIMARY KEY AUTOINCREMENT,"
+            "    buyer_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+            "    seller_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+            "    resource_type TEXT NOT NULL CHECK (resource_type IN ('RAW', 'FUEL', 'FOOD')),"
+            "    amount INTEGER NOT NULL CHECK (amount > 0),"
+            "    price_per_unit REAL NOT NULL DEFAULT 1.0,"
+            "    UNIQUE(buyer_id, seller_id, resource_type)"
+            ");"
+            "COMMIT;");
+    }
+}
+
 static int backfill_nation_leaders(HoIDB *db) {
     static const struct {
         const char *tag;
@@ -393,7 +456,34 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "    step_order INTEGER NOT NULL,"
         "    province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,"
         "    PRIMARY KEY (unit_id, step_order)"
+        ");"
+        "CREATE TABLE IF NOT EXISTS trade_contracts ("
+        "    id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "    buyer_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    seller_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    resource_type TEXT NOT NULL CHECK (resource_type IN ('RAW', 'FUEL', 'FOOD')),"
+        "    amount INTEGER NOT NULL CHECK (amount > 0),"
+        "    price_per_unit REAL NOT NULL DEFAULT 1.0,"
+        "    UNIQUE(buyer_id, seller_id, resource_type)"
+        ");"
+        "CREATE TABLE IF NOT EXISTS trade_embargoes ("
+        "    issuer_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    target_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    PRIMARY KEY (issuer_id, target_id)"
+        ");"
+        "CREATE TABLE IF NOT EXISTS nation_decisions ("
+        "    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    decision_code TEXT NOT NULL,"
+        "    active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),"
+        "    PRIMARY KEY (nation_id, decision_code)"
+        ");"
+        "CREATE TABLE IF NOT EXISTS army_frontlines ("
+        "    army_id INTEGER PRIMARY KEY REFERENCES armies(id) ON DELETE CASCADE,"
+        "    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    target_nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    autoplan INTEGER NOT NULL DEFAULT 0 CHECK (autoplan IN (0, 1))"
         ");");
+    ensure_trade_contracts_check(db);
 
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, "SELECT COUNT(*) FROM nations;", -1, &stmt, NULL) != SQLITE_OK) {
@@ -2299,6 +2389,19 @@ int db_assign_army_commander(sqlite3 *db, int nation_id, int army_id, int comman
         if (!found) {
             return -1;
         }
+        if (sqlite3_prepare_v2(db,
+                "SELECT 1 FROM armies WHERE nation_id = ?1 AND commander_id = ?2 AND id != ?3;",
+                -1, &stmt, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_int(stmt, 1, nation_id);
+        sqlite3_bind_int(stmt, 2, commander_id);
+        sqlite3_bind_int(stmt, 3, army_id);
+        int taken = (sqlite3_step(stmt) == SQLITE_ROW);
+        sqlite3_finalize(stmt);
+        if (taken) {
+            return -1;
+        }
     }
     const char *sql = "UPDATE armies SET commander_id = ?1 WHERE id = ?2 AND nation_id = ?3;";
     if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -2505,4 +2608,415 @@ int db_load_all_waypoints(sqlite3 *db, DbUnitWaypoint *out, int max_count, int *
     }
     *out_count = count;
     return 0;
+}
+
+int db_load_trade_contracts(sqlite3 *db, DbTradeContract *out, int max_count, int *out_count) {
+    if (!db || !out_count || max_count < 0 || (max_count > 0 && !out)) {
+        return -1;
+    }
+    *out_count = 0;
+    if (max_count == 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT id, buyer_id, seller_id, resource_type, amount, price_per_unit "
+        "FROM trade_contracts ORDER BY id ASC;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbTradeContract *c = &out[count++];
+            memset(c, 0, sizeof(*c));
+            c->id = sqlite3_column_int(stmt, 0);
+            c->buyer_id = sqlite3_column_int(stmt, 1);
+            c->seller_id = sqlite3_column_int(stmt, 2);
+            copy_str(c->resource_type, sizeof(c->resource_type), sqlite3_column_text(stmt, 3));
+            c->amount = sqlite3_column_int(stmt, 4);
+            c->price_per_unit = sqlite3_column_double(stmt, 5);
+        } else {
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_upsert_trade_contract(sqlite3 *db, int buyer_id, int seller_id, const char *resource_type, int amount, double price_per_unit) {
+    if (!db || buyer_id <= 0 || seller_id <= 0 || buyer_id == seller_id || !resource_type || resource_type[0] == '\0' || amount <= 0) {
+        return -1;
+    }
+    const char *sql =
+        "INSERT INTO trade_contracts (buyer_id, seller_id, resource_type, amount, price_per_unit) "
+        "VALUES (?1, ?2, ?3, ?4, ?5) "
+        "ON CONFLICT(buyer_id, seller_id, resource_type) DO UPDATE SET "
+        "amount = excluded.amount, price_per_unit = excluded.price_per_unit;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, buyer_id);
+    sqlite3_bind_int(stmt, 2, seller_id);
+    sqlite3_bind_text(stmt, 3, resource_type, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 4, amount);
+    sqlite3_bind_double(stmt, 5, price_per_unit);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_delete_trade_contract(sqlite3 *db, int buyer_id, int seller_id, const char *resource_type) {
+    if (!db || buyer_id <= 0 || seller_id <= 0 || !resource_type || resource_type[0] == '\0') {
+        return -1;
+    }
+    const char *sql =
+        "DELETE FROM trade_contracts "
+        "WHERE buyer_id = ?1 AND seller_id = ?2 AND resource_type = ?3;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, buyer_id);
+    sqlite3_bind_int(stmt, 2, seller_id);
+    sqlite3_bind_text(stmt, 3, resource_type, -1, SQLITE_STATIC);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_delete_trade_between(sqlite3 *db, int nation_a, int nation_b) {
+    if (!db || nation_a <= 0 || nation_b <= 0) {
+        return -1;
+    }
+    const char *sql =
+        "DELETE FROM trade_contracts "
+        "WHERE (buyer_id = ?1 AND seller_id = ?2) OR (buyer_id = ?2 AND seller_id = ?1);";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_a);
+    sqlite3_bind_int(stmt, 2, nation_b);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_is_embargoed(sqlite3 *db, int nation_a, int nation_b) {
+    if (!db || nation_a <= 0 || nation_b <= 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT 1 FROM trade_embargoes "
+        "WHERE (issuer_id = ?1 AND target_id = ?2) OR (issuer_id = ?2 AND target_id = ?1) "
+        "LIMIT 1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_int(stmt, 1, nation_a);
+    sqlite3_bind_int(stmt, 2, nation_b);
+    int found = (sqlite3_step(stmt) == SQLITE_ROW) ? 1 : 0;
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+int db_set_embargo(sqlite3 *db, int issuer_id, int target_id, int active) {
+    if (!db || issuer_id <= 0 || target_id <= 0 || issuer_id == target_id) {
+        return -1;
+    }
+    const char *sql = active
+        ? "INSERT OR IGNORE INTO trade_embargoes (issuer_id, target_id) VALUES (?1, ?2);"
+        : "DELETE FROM trade_embargoes WHERE issuer_id = ?1 AND target_id = ?2;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, issuer_id);
+    sqlite3_bind_int(stmt, 2, target_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_load_embargoes(sqlite3 *db, DbTradeEmbargo *out, int max_count, int *out_count) {
+    if (!db || !out_count || max_count < 0 || (max_count > 0 && !out)) {
+        return -1;
+    }
+    *out_count = 0;
+    if (max_count == 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT issuer_id, target_id FROM trade_embargoes "
+        "ORDER BY issuer_id ASC, target_id ASC;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbTradeEmbargo *e = &out[count++];
+            e->issuer_id = sqlite3_column_int(stmt, 0);
+            e->target_id = sqlite3_column_int(stmt, 1);
+        } else {
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_get_nation_decision_active(sqlite3 *db, int nation_id, const char *code) {
+    if (!db || nation_id <= 0 || !code || code[0] == '\0') {
+        return 0;
+    }
+    const char *sql =
+        "SELECT active FROM nation_decisions "
+        "WHERE nation_id = ?1 AND decision_code = ?2 LIMIT 1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, code, -1, SQLITE_STATIC);
+    int active = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        active = sqlite3_column_int(stmt, 0) != 0 ? 1 : 0;
+    }
+    sqlite3_finalize(stmt);
+    return active;
+}
+
+int db_set_nation_decision(sqlite3 *db, int nation_id, const char *code, int active) {
+    if (!db || nation_id <= 0 || !code || code[0] == '\0') {
+        return -1;
+    }
+    const char *sql =
+        "INSERT INTO nation_decisions (nation_id, decision_code, active) "
+        "VALUES (?1, ?2, ?3) "
+        "ON CONFLICT(nation_id, decision_code) DO UPDATE SET active = excluded.active;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, code, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 3, active ? 1 : 0);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_get_nation_trade_surplus(sqlite3 *db, int nation_id, const char *resource_type, int *out_surplus) {
+    if (!db || nation_id <= 0 || !resource_type || !out_surplus) {
+        return -1;
+    }
+    *out_surplus = 0;
+    int is_raw = (strcmp(resource_type, "RAW") == 0);
+    int is_fuel = (strcmp(resource_type, "FUEL") == 0);
+    int is_food = (strcmp(resource_type, "FOOD") == 0);
+    if (!is_raw && !is_fuel && !is_food) {
+        return -1;
+    }
+
+    int exports = 0;
+    sqlite3_stmt *stmt = NULL;
+    const char *sql_exp =
+        "SELECT COALESCE(SUM(amount), 0) FROM trade_contracts "
+        "WHERE seller_id = ?1 AND resource_type = ?2;";
+    if (sqlite3_prepare_v2(db, sql_exp, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, resource_type, -1, SQLITE_STATIC);
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        exports = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+
+    int unit_count = 0;
+    if (is_fuel || is_food) {
+        const char *sql_units = "SELECT COUNT(*) FROM units WHERE nation_id = ?1;";
+        if (sqlite3_prepare_v2(db, sql_units, -1, &stmt, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_int(stmt, 1, nation_id);
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            unit_count = sqlite3_column_int(stmt, 0);
+        }
+        sqlite3_finalize(stmt);
+    }
+
+    if (is_raw) {
+        const char *sql_raw =
+            "SELECT COALESCE(SUM(steel + rubber), 0), COALESCE(SUM(factories_mil), 0) "
+            "FROM provinces WHERE controller_id = ?1;";
+        if (sqlite3_prepare_v2(db, sql_raw, -1, &stmt, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_int(stmt, 1, nation_id);
+        int raw = 0;
+        int mil = 0;
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            raw = sqlite3_column_int(stmt, 0);
+            mil = sqlite3_column_int(stmt, 1);
+        }
+        sqlite3_finalize(stmt);
+        int surplus = raw - mil - exports;
+        *out_surplus = surplus > 0 ? surplus : 0;
+        return 0;
+    }
+
+    if (is_fuel) {
+        const char *sql_fuel =
+            "SELECT COALESCE(SUM(oil), 0) FROM provinces WHERE controller_id = ?1;";
+        if (sqlite3_prepare_v2(db, sql_fuel, -1, &stmt, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_int(stmt, 1, nation_id);
+        int oil = 0;
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            oil = sqlite3_column_int(stmt, 0);
+        }
+        sqlite3_finalize(stmt);
+        int surplus = oil - unit_count - exports;
+        *out_surplus = surplus > 0 ? surplus : 0;
+        return 0;
+    }
+
+    const char *sql_food =
+        "SELECT "
+        "  COALESCE(SUM(CASE WHEN terrain = 'PLAINS' THEN 1 ELSE 0 END), 0), "
+        "  COALESCE(SUM(CASE WHEN terrain = 'FOREST' THEN 1 ELSE 0 END), 0), "
+        "  COUNT(*) "
+        "FROM provinces WHERE controller_id = ?1;";
+    if (sqlite3_prepare_v2(db, sql_food, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    int plains_count = 0;
+    int forest_count = 0;
+    int prov_count = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        plains_count = sqlite3_column_int(stmt, 0);
+        forest_count = sqlite3_column_int(stmt, 1);
+        prov_count = sqlite3_column_int(stmt, 2);
+    }
+    sqlite3_finalize(stmt);
+
+    int initial_manpower = 0;
+    const char *sql_mp =
+        "SELECT CASE WHEN initial_manpower > 0 THEN initial_manpower ELSE manpower END "
+        "FROM nations WHERE id = ?1;";
+    if (sqlite3_prepare_v2(db, sql_mp, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        initial_manpower = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+
+    int farm_base = prov_count * 2;
+    double food_prod = (double)(plains_count * 4 + forest_count * 1 + farm_base);
+    double civ_food_use = (double)initial_manpower / 100000.0;
+    if (db_get_nation_decision_active(db, nation_id, "CIVILIAN_RATION")) {
+        civ_food_use *= 0.65;
+    }
+    double army_food_use = (double)unit_count * 0.5;
+    int surplus = (int)(food_prod - civ_food_use - army_food_use - (double)exports);
+    *out_surplus = surplus > 0 ? surplus : 0;
+    return 0;
+}
+
+int db_load_army_frontlines(sqlite3 *db, int nation_id, DbArmyFrontline *out, int max_count, int *out_count) {
+    if (!db || nation_id <= 0 || !out_count || max_count < 0 || (max_count > 0 && !out)) {
+        return -1;
+    }
+    *out_count = 0;
+    if (max_count == 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT army_id, nation_id, target_nation_id, autoplan "
+        "FROM army_frontlines "
+        "WHERE nation_id = ?1 "
+        "ORDER BY army_id ASC;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbArmyFrontline *fl = &out[count++];
+            fl->army_id = sqlite3_column_int(stmt, 0);
+            fl->nation_id = sqlite3_column_int(stmt, 1);
+            fl->target_nation_id = sqlite3_column_int(stmt, 2);
+            fl->autoplan = sqlite3_column_int(stmt, 3) != 0 ? 1 : 0;
+        } else {
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_upsert_army_frontline(sqlite3 *db, int nation_id, int army_id, int target_nation_id, int autoplan) {
+    if (!db || nation_id <= 0 || army_id <= 0 || target_nation_id <= 0) {
+        return -1;
+    }
+    const char *sql =
+        "INSERT INTO army_frontlines (army_id, nation_id, target_nation_id, autoplan) "
+        "VALUES (?1, ?2, ?3, ?4) "
+        "ON CONFLICT(army_id) DO UPDATE SET "
+        "nation_id = excluded.nation_id, "
+        "target_nation_id = excluded.target_nation_id, "
+        "autoplan = excluded.autoplan;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, army_id);
+    sqlite3_bind_int(stmt, 2, nation_id);
+    sqlite3_bind_int(stmt, 3, target_nation_id);
+    sqlite3_bind_int(stmt, 4, autoplan ? 1 : 0);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_delete_army_frontline(sqlite3 *db, int army_id) {
+    if (!db || army_id <= 0) {
+        return -1;
+    }
+    const char *sql = "DELETE FROM army_frontlines WHERE army_id = ?1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, army_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
 }

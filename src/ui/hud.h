@@ -7,6 +7,8 @@
 
 typedef enum {
     HUD_DRAWER_NONE = 0,
+    HUD_DRAWER_DECISIONS,
+    HUD_DRAWER_MARKET,
     HUD_DRAWER_DIPLOMACY,
     HUD_DRAWER_PRODUCTION,
     HUD_DRAWER_ARMY,
@@ -48,6 +50,8 @@ typedef struct {
     int frontline_pick_army_id;
 
     int diplo_scroll;
+    int market_scroll;
+    int market_resource;
     int army_scroll;
     int army_subtab;
     int training_scroll;
@@ -68,6 +72,8 @@ typedef struct {
     bool return_to_menu;
     bool save_requested;
     bool quit_requested;
+    bool observer_mode;
+    bool capitulation_prompted;
 
     DbDiplomacy diplomacy[32];
     int diplomacy_count;

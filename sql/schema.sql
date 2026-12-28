@@ -212,6 +212,36 @@ CREATE TABLE IF NOT EXISTS nation_tech (
     PRIMARY KEY (nation_id, tech_code)
 );
 
+CREATE TABLE IF NOT EXISTS trade_contracts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    buyer_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    seller_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    resource_type TEXT NOT NULL CHECK (resource_type IN ('RAW', 'FUEL', 'FOOD')),
+    amount INTEGER NOT NULL CHECK (amount > 0),
+    price_per_unit REAL NOT NULL DEFAULT 1.0,
+    UNIQUE(buyer_id, seller_id, resource_type)
+);
+
+CREATE TABLE IF NOT EXISTS trade_embargoes (
+    issuer_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    target_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    PRIMARY KEY (issuer_id, target_id)
+);
+
+CREATE TABLE IF NOT EXISTS nation_decisions (
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    decision_code TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
+    PRIMARY KEY (nation_id, decision_code)
+);
+
+CREATE TABLE IF NOT EXISTS army_frontlines (
+    army_id INTEGER PRIMARY KEY REFERENCES armies(id) ON DELETE CASCADE,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    target_nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    autoplan INTEGER NOT NULL DEFAULT 0 CHECK (autoplan IN (0, 1))
+);
+
 CREATE INDEX IF NOT EXISTS idx_provinces_owner_id ON provinces(owner_id);
 CREATE INDEX IF NOT EXISTS idx_provinces_controller_id ON provinces(controller_id);
 CREATE INDEX IF NOT EXISTS idx_commanders_nation_id ON commanders(nation_id);

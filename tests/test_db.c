@@ -378,6 +378,77 @@ int main(void) {
         if (units[i].id == ger_uids[1]) assert(units[i].army_id == 0);
     }
 
+    DbNation swe = {0}, den = {0};
+    assert(db_get_nation_by_tag(db, "SWE", &swe) == 0);
+    assert(db_get_nation_by_tag(db, "DEN", &den) == 0);
+
+    DbTradeContract tc[16];
+    int tc_cnt = 0;
+    assert(db_load_trade_contracts(conn, tc, 16, &tc_cnt) == 0);
+    assert(tc_cnt == 0);
+
+    assert(db_upsert_trade_contract(conn, swe.id, den.id, "RAW", 5, 1.0) == 0);
+    assert(db_upsert_trade_contract(conn, swe.id, den.id, "FUEL", 3, 1.5) == 0);
+    assert(db_load_trade_contracts(conn, tc, 16, &tc_cnt) == 0);
+    assert(tc_cnt == 2);
+
+    assert(db_upsert_trade_contract(conn, swe.id, den.id, "RAW", 12, 1.0) == 0);
+    assert(db_load_trade_contracts(conn, tc, 16, &tc_cnt) == 0);
+    assert(tc_cnt == 2);
+    int found_raw = 0;
+    for (int i = 0; i < tc_cnt; i++) {
+        if (strcmp(tc[i].resource_type, "RAW") == 0) {
+            assert(tc[i].buyer_id == swe.id && tc[i].seller_id == den.id);
+            assert(tc[i].amount == 12);
+            found_raw = 1;
+        }
+    }
+    assert(found_raw == 1);
+
+    assert(db_delete_trade_contract(conn, swe.id, den.id, "RAW") == 0);
+    assert(db_load_trade_contracts(conn, tc, 16, &tc_cnt) == 0);
+    assert(tc_cnt == 1);
+    assert(strcmp(tc[0].resource_type, "FUEL") == 0);
+
+    assert(db_upsert_trade_contract(conn, den.id, swe.id, "FOOD", 4, 0.8) == 0);
+    assert(db_load_trade_contracts(conn, tc, 16, &tc_cnt) == 0);
+    assert(tc_cnt == 2);
+    assert(db_delete_trade_between(conn, swe.id, den.id) == 0);
+    assert(db_load_trade_contracts(conn, tc, 16, &tc_cnt) == 0);
+    assert(tc_cnt == 0);
+
+    assert(db_get_nation_decision_active(conn, swe.id, "CIVILIAN_RATION") == 0);
+    assert(db_set_nation_decision(conn, swe.id, "CIVILIAN_RATION", 1) == 0);
+    assert(db_get_nation_decision_active(conn, swe.id, "CIVILIAN_RATION") == 1);
+    assert(db_set_nation_decision(conn, swe.id, "CIVILIAN_RATION", 0) == 0);
+    assert(db_get_nation_decision_active(conn, swe.id, "CIVILIAN_RATION") == 0);
+
+    int raw_s = -1, fuel_s = -1, food_s = -1;
+    assert(db_get_nation_trade_surplus(conn, swe.id, "RAW", &raw_s) == 0);
+    assert(db_get_nation_trade_surplus(conn, swe.id, "FUEL", &fuel_s) == 0);
+    assert(db_get_nation_trade_surplus(conn, swe.id, "FOOD", &food_s) == 0);
+    assert(raw_s > 0 && fuel_s >= 0 && food_s >= 0);
+    assert(db_get_nation_trade_surplus(conn, swe.id, "STEEL", &raw_s) == -1);
+
+    DbTradeEmbargo emb[16];
+    int emb_cnt = 0;
+    assert(db_load_embargoes(conn, emb, 16, &emb_cnt) == 0);
+    assert(emb_cnt == 0);
+    assert(db_is_embargoed(conn, swe.id, den.id) == 0);
+    assert(db_is_embargoed(conn, den.id, swe.id) == 0);
+
+    assert(db_set_embargo(conn, swe.id, den.id, 1) == 0);
+    assert(db_is_embargoed(conn, swe.id, den.id) == 1);
+    assert(db_is_embargoed(conn, den.id, swe.id) == 1);
+    assert(db_load_embargoes(conn, emb, 16, &emb_cnt) == 0);
+    assert(emb_cnt == 1);
+    assert(emb[0].issuer_id == swe.id && emb[0].target_id == den.id);
+
+    assert(db_set_embargo(conn, swe.id, den.id, 0) == 0);
+    assert(db_is_embargoed(conn, swe.id, den.id) == 0);
+    assert(db_load_embargoes(conn, emb, 16, &emb_cnt) == 0);
+    assert(emb_cnt == 0);
+
     db_close(db);
     printf("DB tests passed: 65 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
     return 0;

@@ -70,6 +70,7 @@ static void sync_army_frontline_after_assign(HoIDB *db, int nation_id, int army_
     }
 }
 static int g_army_nation_id = 0;
+static HoIDB *g_last_db = NULL;
 static int g_army_list_scroll = 0;
 static int g_cmdr_popup_army_id = 0;
 static int g_cmdr_popup_anchor_x = 0;
@@ -95,6 +96,7 @@ static const char *army_color_hex_for_id(int army_id) {
 
 void hud_set_army_frontline(int army_id, int target_nation_id) {
     if (army_id <= 0) return;
+    sqlite3 *raw = g_last_db ? db_raw_handle(g_last_db) : NULL;
     int idx = find_army_frontline_idx(army_id);
     if (target_nation_id <= 0) {
         if (idx >= 0) {
@@ -104,6 +106,9 @@ void hud_set_army_frontline(int army_id, int target_nation_id) {
             }
             g_army_frontline_count--;
             g_army_autoplan[g_army_frontline_count] = 0;
+        }
+        if (raw) {
+            db_delete_army_frontline(raw, army_id);
         }
         return;
     }
@@ -115,6 +120,10 @@ void hud_set_army_frontline(int army_id, int target_nation_id) {
         g_army_frontlines[idx].target_nation_id = target_nation_id;
         snprintf(g_army_frontlines[idx].color_hex,
                  sizeof(g_army_frontlines[idx].color_hex), "%s", hex);
+        if (raw && g_army_nation_id > 0) {
+            db_upsert_army_frontline(raw, g_army_nation_id, army_id,
+                                     target_nation_id, g_army_autoplan[idx]);
+        }
         return;
     }
     if (g_army_frontline_count < HUD_MAX_FRONTLINES) {
@@ -124,11 +133,17 @@ void hud_set_army_frontline(int army_id, int target_nation_id) {
         fl->army_id = army_id;
         fl->target_nation_id = target_nation_id;
         snprintf(fl->color_hex, sizeof(fl->color_hex), "%s", hex);
+        if (raw && g_army_nation_id > 0) {
+            db_upsert_army_frontline(raw, g_army_nation_id, army_id,
+                                     target_nation_id, 0);
+        }
     }
 }
 
 void hud_step_army_autoplans(HoIDB *db, int nation_id, HudState *hud) {
     if (!db || nation_id <= 0) return;
+    g_last_db = db;
+    sqlite3 *raw = db_raw_handle(db);
     for (int i = 0; i < g_army_frontline_count; i++) {
         if (!g_army_autoplan[i]) continue;
         char msg[96] = {0};
@@ -139,6 +154,11 @@ void hud_step_army_autoplans(HoIDB *db, int nation_id, HudState *hud) {
             msg, (int)sizeof(msg));
         if (res == -1) {
             g_army_autoplan[i] = 0;
+            if (raw) {
+                db_upsert_army_frontline(raw, nation_id,
+                                         g_army_frontlines[i].army_id,
+                                         g_army_frontlines[i].target_nation_id, 0);
+            }
             if (hud && msg[0] != '\0') {
                 snprintf(hud->status_msg, sizeof(hud->status_msg), "%s", msg);
                 hud->status_timer = 2.5f;
@@ -150,6 +170,7 @@ void hud_step_army_autoplans(HoIDB *db, int nation_id, HudState *hud) {
 static void refresh_army_cache(HoIDB *db, int nation_id) {
     g_army_count = 0;
     g_commander_count = 0;
+    g_last_db = db;
     if (g_army_nation_id != nation_id) {
         g_cmdr_popup_army_id = 0;
         g_cmdr_popup_scroll = 0;
@@ -162,10 +183,26 @@ static void refresh_army_cache(HoIDB *db, int nation_id) {
     if (!raw) return;
     db_load_armies(raw, nation_id, g_armies, HUD_MAX_ARMIES, &g_army_count);
     db_load_commanders(raw, nation_id, g_commanders, HUD_MAX_COMMANDERS, &g_commander_count);
-    for (int i = 0; i < g_army_frontline_count; i++) {
-        const char *hex = army_color_hex_for_id(g_army_frontlines[i].army_id);
-        snprintf(g_army_frontlines[i].color_hex,
-                 sizeof(g_army_frontlines[i].color_hex), "%s", hex);
+    DbArmyFrontline rows[HUD_MAX_FRONTLINES];
+    int row_count = 0;
+    if (db_load_army_frontlines(raw, nation_id, rows, HUD_MAX_FRONTLINES, &row_count) == 0) {
+        g_army_frontline_count = 0;
+        memset(g_army_autoplan, 0, sizeof(g_army_autoplan));
+        for (int i = 0; i < row_count && g_army_frontline_count < HUD_MAX_FRONTLINES; i++) {
+            ArmyFrontline *fl = &g_army_frontlines[g_army_frontline_count];
+            fl->army_id = rows[i].army_id;
+            fl->target_nation_id = rows[i].target_nation_id;
+            const char *hex = army_color_hex_for_id(rows[i].army_id);
+            snprintf(fl->color_hex, sizeof(fl->color_hex), "%s", hex);
+            g_army_autoplan[g_army_frontline_count] = rows[i].autoplan ? 1 : 0;
+            g_army_frontline_count++;
+        }
+    } else {
+        for (int i = 0; i < g_army_frontline_count; i++) {
+            const char *hex = army_color_hex_for_id(g_army_frontlines[i].army_id);
+            snprintf(g_army_frontlines[i].color_hex,
+                     sizeof(g_army_frontlines[i].color_hex), "%s", hex);
+        }
     }
 }
 
@@ -450,8 +487,12 @@ void hud_init(HudState *hud) {
     hud->escalation_open = false;
     hud->escalation_tab = ESC_TAB_REGIONS;
     hud->frontline_pick_army_id = 0;
+    hud->observer_mode = false;
+    hud->capitulation_prompted = false;
     g_cmdr_popup_army_id = 0;
     g_cmdr_popup_scroll = 0;
+    g_army_nation_id = 0;
+    g_last_db = NULL;
     g_army_frontline_count = 0;
     memset(g_army_autoplan, 0, sizeof(g_army_autoplan));
 }
@@ -723,14 +764,16 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         const char *ru;
         int w;
     } tabs[] = {
-        {HUD_DRAWER_RESEARCH,     "Research",     "Исследования", 108},
-        {HUD_DRAWER_RESOURCES,    "Resources",    "Ресурсы",       98},
-        {HUD_DRAWER_CONSTRUCTION, "Construction", "Стройка",       92},
-        {HUD_DRAWER_PRODUCTION,   "Production",   "Производство", 118},
-        {HUD_DRAWER_ARMY,         "Army",         "Армия",         88}
+        {HUD_DRAWER_DECISIONS,    "Decisions",    "Решения",       84},
+        {HUD_DRAWER_MARKET,       "Market",       "Рынок",         74},
+        {HUD_DRAWER_RESEARCH,     "Research",     "Исследования", 106},
+        {HUD_DRAWER_RESOURCES,    "Resources",    "Ресурсы",       88},
+        {HUD_DRAWER_CONSTRUCTION, "Construction", "Стройка",       86},
+        {HUD_DRAWER_PRODUCTION,   "Production",   "Производство", 112},
+        {HUD_DRAWER_ARMY,         "Army",         "Армия",         74}
     };
     float tx = (float)ui_s(10);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 7; i++) {
         float bw = (float)ui_s(tabs[i].w);
         if (ui_button((Rectangle){tx, (float)(HUD_TOP_H + ui_s(4)), bw, (float)ui_s(22)},
                       i18n_t(tabs[i].en, tabs[i].ru), hud->active_drawer == tabs[i].tab)) {
@@ -1369,6 +1412,12 @@ static bool draw_side_drawer(HudState *hud,
 
     const char *title = "";
     switch (hud->active_drawer) {
+        case HUD_DRAWER_DECISIONS:
+            title = i18n_t("National Decisions", "Политические решения");
+            break;
+        case HUD_DRAWER_MARKET:
+            title = i18n_t("Resource Market & Trade", "Рынок ресурсов и торговля");
+            break;
         case HUD_DRAWER_DIPLOMACY:
             title = i18n_t("Leader & Diplomacy", "Правитель и дипломатия");
             break;
@@ -1395,7 +1444,293 @@ static bool draw_side_drawer(HudState *hud,
     DrawLine(x, y, x + w, y, COL_BORDER);
     y += ui_s(10);
 
-    if (hud->active_drawer == HUD_DRAWER_DIPLOMACY) {
+    if (hud->active_drawer == HUD_DRAWER_DECISIONS) {
+        sqlite3 *raw = db_raw_handle(db);
+        bool active = (raw && db_get_nation_decision_active(raw, world->player_nation.id, "CIVILIAN_RATION") != 0);
+        bool can_afford = (world->player_nation.political_power >= 50.0);
+
+        char hdr[128];
+        snprintf(hdr, sizeof(hdr),
+                 i18n_t("Political Power: %.0f  |  Stability: %.0f%%",
+                        "Полит. власть: %.0f  |  Стабильность: %.0f%%"),
+                 world->player_nation.political_power,
+                 world->player_nation.stability);
+        ui_draw_text(hdr, x, y, 11, COL_TEXT_DIM);
+        y += ui_s(22);
+
+        int ch = ui_s(76);
+        Rectangle card = {(float)x, (float)y, (float)w, (float)ch};
+        DrawRectangleRec(card, COL_BG_CARD);
+        DrawRectangleLinesEx(card, 1.0f, active ? COL_GREEN : COL_BORDER);
+        DrawRectangle(x, y, ui_s(4), ch, active ? COL_GREEN : COL_ACCENT);
+
+        ui_draw_text(i18n_t("Civilian Rationing", "Голодомор гражданских"),
+                     x + ui_s(12), y + ui_s(10), 12, COL_TEXT);
+        ui_draw_text(i18n_t("-10% stability | -35% civilian food use",
+                            "-10% стабильность | -35% расход еды гражданскими"),
+                     x + ui_s(12), y + ui_s(30), 10, COL_TEXT_DIM);
+        ui_draw_text(i18n_t("Cost: 50 PP", "Цена: 50 ПВ"),
+                     x + ui_s(12), y + ui_s(50), 10,
+                     active ? COL_TEXT_DIM : (can_afford ? COL_ACCENT : COL_RED));
+
+        Rectangle act_r = {(float)(x + w - ui_s(98)), (float)(y + ui_s(25)),
+                           (float)ui_s(88), (float)ui_s(26)};
+        if (active) {
+            DrawRectangleRec(act_r, (Color){38, 62, 42, 255});
+            DrawRectangleLinesEx(act_r, 1.0f, COL_GREEN);
+            const char *lbl = i18n_t("Active", "Активно");
+            int lw = ui_measure_text(lbl, 11);
+            ui_draw_text(lbl, (int)(act_r.x + (act_r.width - (float)lw) * 0.5f),
+                         (int)(act_r.y + (act_r.height - (float)ui_s(11)) * 0.5f),
+                         11, COL_GREEN);
+        } else {
+            if (ui_button(act_r, i18n_t("Enact", "Принять"), false)) {
+                engine_enact_decision(db, world->player_nation.id, "CIVILIAN_RATION",
+                                      hud->status_msg, (int)sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+        }
+        y += ch + ui_s(10);
+    } else if (hud->active_drawer == HUD_DRAWER_MARKET) {
+        sqlite3 *raw = db_raw_handle(db);
+        DbTradeContract contracts[64];
+        int contract_count = 0;
+        DbTradeEmbargo embargoes[64];
+        int embargo_count = 0;
+        if (raw) {
+            db_load_trade_contracts(raw, contracts, 64, &contract_count);
+            db_load_embargoes(raw, embargoes, 64, &embargo_count);
+        }
+
+        char thdr[160];
+        snprintf(thdr, sizeof(thdr),
+                 i18n_t("Treasury: %.0f  |  RAW 1.0  •  FUEL 1.5  •  FOOD 0.8",
+                        "Казна: %.0f  |  СЫРЬЁ 1.0  •  ТОПЛИВО 1.5  •  ЕДА 0.8"),
+                 world->player_econ.budget_treasury);
+        ui_draw_text(thdr, x, y, 11, COL_TEXT_DIM);
+        y += ui_s(20);
+
+        ui_draw_text(i18n_t("Active Contracts:", "Активные контракты:"), x, y, 11, COL_ACCENT);
+        y += ui_s(17);
+
+        int my_contracts[32];
+        int my_contract_count = 0;
+        for (int i = 0; i < contract_count && my_contract_count < 32; i++) {
+            if (contracts[i].buyer_id == world->player_nation.id ||
+                contracts[i].seller_id == world->player_nation.id) {
+                my_contracts[my_contract_count++] = i;
+            }
+        }
+        if (my_contract_count == 0) {
+            ui_draw_text(i18n_t("No active trade contracts.", "Нет активных контрактов."),
+                         x, y, 10, COL_TEXT_DIM);
+            y += ui_s(18);
+        } else {
+            int shown = 0;
+            for (int k = 0; k < my_contract_count && shown < 4; k++) {
+                const DbTradeContract *c = &contracts[my_contracts[k]];
+                bool is_buy = (c->buyer_id == world->player_nation.id);
+                int other_id = is_buy ? c->seller_id : c->buyer_id;
+                const DbNation *on = world_find_nation(world, other_id);
+                const char *rname = strcmp(c->resource_type, "RAW") == 0
+                                        ? i18n_t("RAW", "СЫРЬЁ")
+                                        : (strcmp(c->resource_type, "FUEL") == 0
+                                               ? i18n_t("FUEL", "ТОПЛИВО")
+                                               : i18n_t("FOOD", "ЕДА"));
+                Rectangle crow = {(float)x, (float)y, (float)w, (float)ui_s(21)};
+                DrawRectangleRec(crow, COL_BG_CARD);
+                DrawRectangleLinesEx(crow, 1.0f, COL_BORDER);
+                DrawRectangle(x, y, ui_s(3), ui_s(21), is_buy ? COL_GREEN : COL_BLUE);
+
+                char cln[128];
+                snprintf(cln, sizeof(cln), "%s %s: %d %s (%.1f/d)",
+                         is_buy ? i18n_t("BUY", "ИМПОРТ") : i18n_t("SELL", "ЭКСПОРТ"),
+                         on ? i18n_nation_short(on->tag) : "?",
+                         c->amount, rname,
+                         (double)c->amount * c->price_per_unit);
+                ui_draw_text(cln, x + ui_s(8), y + ui_s(5), 10, COL_TEXT);
+
+                if (ui_button((Rectangle){(float)(x + w - ui_s(22)), (float)(y + ui_s(2)),
+                                          (float)ui_s(20), (float)ui_s(17)}, "X", false)) {
+                    engine_set_trade_contract(db, c->buyer_id, c->seller_id, c->resource_type, 0,
+                                              hud->status_msg, (int)sizeof(hud->status_msg));
+                    hud->status_timer = 2.5f;
+                    dirty = true;
+                }
+                y += ui_s(24);
+                shown++;
+            }
+            if (my_contract_count > shown) {
+                char more[48];
+                snprintf(more, sizeof(more), i18n_t("+%d more...", "и ещё %d..."),
+                         my_contract_count - shown);
+                ui_draw_text(more, x, y, 10, COL_TEXT_DIM);
+                y += ui_s(14);
+            }
+        }
+
+        DrawLine(x, y + ui_s(2), x + w, y + ui_s(2), COL_BORDER);
+        y += ui_s(8);
+
+        const char *res_codes[3] = {"RAW", "FUEL", "FOOD"};
+        const char *res_en[3] = {"Raw", "Fuel", "Food"};
+        const char *res_ru[3] = {"Сырьё", "Топливо", "Продовольствие"};
+        int sel_res = hud->market_resource;
+        if (sel_res < 0 || sel_res > 2) sel_res = 0;
+
+        float rgap = (float)ui_s(6);
+        float rw = ((float)w - rgap * 2.0f) / 3.0f;
+        for (int rt = 0; rt < 3; rt++) {
+            if (ui_button((Rectangle){(float)x + (float)rt * (rw + rgap),
+                                      (float)y, rw, (float)ui_s(22)},
+                          i18n_t(res_en[rt], res_ru[rt]), sel_res == rt)) {
+                hud->market_resource = rt;
+                hud->market_scroll = 0;
+                sel_res = rt;
+            }
+        }
+        y += ui_s(28);
+
+        const char *res_code = res_codes[sel_res];
+        int sup_indices[32];
+        int sup_surplus[32];
+        int sup_cur_amt[32];
+        int sup_count = 0;
+        for (int i = 0; i < world->nation_count && sup_count < 32; i++) {
+            const DbNation *n = &world->nations[i];
+            if (n->id == world->player_nation.id) continue;
+            if (count_controlled_provinces(world, n->id) <= 0) continue;
+
+            int cur_amt = 0;
+            for (int c = 0; c < contract_count; c++) {
+                if (contracts[c].buyer_id == world->player_nation.id &&
+                    contracts[c].seller_id == n->id &&
+                    strcmp(contracts[c].resource_type, res_code) == 0) {
+                    cur_amt = contracts[c].amount;
+                    break;
+                }
+            }
+
+            int surplus = 0;
+            if (raw) {
+                db_get_nation_trade_surplus(raw, n->id, res_code, &surplus);
+            }
+            if (surplus <= 0 && cur_amt <= 0) continue;
+
+            sup_indices[sup_count] = i;
+            sup_surplus[sup_count] = surplus;
+            sup_cur_amt[sup_count] = cur_amt;
+            sup_count++;
+        }
+
+        if (sup_count == 0) {
+            ui_draw_text(i18n_t("No nations have a surplus of this resource.",
+                                "Нет стран с профицитом этого ресурса."),
+                         x, y + ui_s(4), 10, COL_TEXT_DIM);
+        }
+
+        int step_y = ui_s(30);
+        if (wheel != 0.0f) hud->market_scroll -= (int)wheel * 2;
+        int vis = (max_y - y) / (step_y > 1 ? step_y : 1);
+        if (vis < 1) vis = 1;
+        int max_sc = sup_count > vis ? sup_count - vis : 0;
+        if (hud->market_scroll < 0) hud->market_scroll = 0;
+        if (hud->market_scroll > max_sc) hud->market_scroll = max_sc;
+
+        for (int idx = hud->market_scroll; idx < sup_count && y + ui_s(26) <= max_y; idx++) {
+            const DbNation *n = &world->nations[sup_indices[idx]];
+            int surplus = sup_surplus[idx];
+            int cur_amt = sup_cur_amt[idx];
+            const char *rel = "NEUTRAL";
+            int op = 0;
+            lookup_diplomacy_for(hud, world, n->id, &rel, &op);
+            bool is_war = (strcmp(rel, "WAR") == 0);
+
+            bool player_embargo = false;
+            bool target_embargo = false;
+            for (int e = 0; e < embargo_count; e++) {
+                if (embargoes[e].issuer_id == world->player_nation.id &&
+                    embargoes[e].target_id == n->id) {
+                    player_embargo = true;
+                }
+                if (embargoes[e].issuer_id == n->id &&
+                    embargoes[e].target_id == world->player_nation.id) {
+                    target_embargo = true;
+                }
+            }
+            bool is_embargo = (player_embargo || target_embargo);
+
+            Rectangle row = {(float)x, (float)y, (float)w, (float)ui_s(25)};
+            DrawRectangleRec(row, COL_BG_CARD);
+            DrawRectangleLinesEx(row, 1.0f, is_war ? COL_RED : (is_embargo ? COL_ORANGE : COL_BORDER));
+
+            Color sw = map_parse_hex_color(n->color_hex);
+            DrawRectangle(x + ui_s(4), y + ui_s(5), ui_s(6), ui_s(15), sw);
+            char nlbl[64];
+            snprintf(nlbl, sizeof(nlbl), i18n_t("%s  Surp.: %d", "%s  Проф.: %d"),
+                     i18n_nation_short(n->tag), surplus);
+            ui_draw_text(nlbl, x + ui_s(14), y + ui_s(6), 11, COL_TEXT);
+
+            Rectangle emb_btn = {(float)(x + w - ui_s(52)), (float)(y + ui_s(3)),
+                                 (float)ui_s(48), (float)ui_s(19)};
+            if (ui_button(emb_btn, i18n_t("Emb.", "Эмб."), player_embargo)) {
+                engine_set_embargo(db, world->player_nation.id, n->id,
+                                   player_embargo ? 0 : 1,
+                                   hud->status_msg, (int)sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+
+            int ctrl_right = x + w - ui_s(58);
+            if (is_war) {
+                const char *wt = i18n_t("WAR", "ВОЙНА");
+                int wtw = ui_measure_text(wt, 10);
+                ui_draw_text(wt, ctrl_right - wtw, y + ui_s(7), 10, COL_RED);
+            } else if (is_embargo) {
+                const char *et = target_embargo && !player_embargo
+                                     ? i18n_t("EMBARGOED", "ПОД ЭМБАРГО")
+                                     : i18n_t("EMBARGO", "ЭМБАРГО");
+                int etw = ui_measure_text(et, 10);
+                ui_draw_text(et, ctrl_right - etw, y + ui_s(7), 10, COL_ORANGE);
+            } else {
+                Rectangle plus_r = {(float)(ctrl_right - ui_s(22)), (float)(y + ui_s(3)),
+                                    (float)ui_s(22), (float)ui_s(19)};
+                if (surplus > 0) {
+                    if (ui_button(plus_r, "+", false)) {
+                        engine_set_trade_contract(db, world->player_nation.id, n->id,
+                                                  res_code, cur_amt + 1,
+                                                  hud->status_msg, (int)sizeof(hud->status_msg));
+                        hud->status_timer = 2.5f;
+                        dirty = true;
+                    }
+                } else {
+                    DrawRectangleRec(plus_r, COL_BG_DARK);
+                    DrawRectangleLinesEx(plus_r, 1.0f, COL_BORDER);
+                    int pw = ui_measure_text("+", 11);
+                    ui_draw_text("+", (int)(plus_r.x + (plus_r.width - (float)pw) * 0.5f),
+                                 (int)(plus_r.y + (plus_r.height - (float)ui_s(11)) * 0.5f),
+                                 11, COL_TEXT_DIM);
+                }
+                char abuf[16];
+                snprintf(abuf, sizeof(abuf), "%d", cur_amt);
+                int aw = ui_measure_text(abuf, 11);
+                ui_draw_text(abuf, (int)plus_r.x - ui_s(18) - aw / 2, y + ui_s(6), 11,
+                             cur_amt > 0 ? COL_GREEN : COL_TEXT_DIM);
+                float minus_x = plus_r.x - (float)ui_s(58);
+                if (ui_button((Rectangle){minus_x, (float)(y + ui_s(3)),
+                                          (float)ui_s(22), (float)ui_s(19)}, "-", cur_amt > 0) &&
+                    cur_amt > 0) {
+                    engine_set_trade_contract(db, world->player_nation.id, n->id,
+                                              res_code, cur_amt - 1,
+                                              hud->status_msg, (int)sizeof(hud->status_msg));
+                    hud->status_timer = 2.5f;
+                    dirty = true;
+                }
+            }
+            y += step_y;
+        }
+    } else if (hud->active_drawer == HUD_DRAWER_DIPLOMACY) {
         Rectangle card = {(float)x, (float)y, (float)w, (float)ui_s(70)};
         DrawRectangleRec(card, COL_BG_DARK);
         DrawRectangleLinesEx(card, 1.0f, COL_BORDER);
@@ -2011,8 +2346,24 @@ static bool draw_side_drawer(HudState *hud,
                                     break;
                                 }
                             }
-                            if (cur_idx + 1 < g_commander_count) {
-                                next_cmdr = g_commanders[cur_idx + 1].id;
+                            for (int step = 1; step <= g_commander_count; step++) {
+                                int cidx = (cur_idx + step);
+                                if (cidx >= g_commander_count) {
+                                    next_cmdr = 0;
+                                    break;
+                                }
+                                int cid = g_commanders[cidx].id;
+                                bool taken = false;
+                                for (int aj = 0; aj < g_army_count; aj++) {
+                                    if (g_armies[aj].id != army->id && g_armies[aj].commander_id == cid) {
+                                        taken = true;
+                                        break;
+                                    }
+                                }
+                                if (!taken) {
+                                    next_cmdr = cid;
+                                    break;
+                                }
                             }
                         }
                         if (db_assign_army_commander(raw, world->player_nation.id, army->id, next_cmdr) == 0) {
@@ -2480,6 +2831,62 @@ static void draw_event_toasts(const HudState *hud, int screen_w) {
     }
 }
 
+static void draw_player_capitulation_modal(HudState *hud, const WorldSnapshot *world,
+                                           int screen_w, int screen_h) {
+    DrawRectangle(0, 0, screen_w, screen_h, (Color){0, 0, 0, 175});
+
+    float mw = (float)ui_s(500);
+    float mh = (float)ui_s(210);
+    Rectangle box = {((float)screen_w - mw) * 0.5f, ((float)screen_h - mh) * 0.5f, mw, mh};
+    DrawRectangleRec(box, (Color){24, 27, 34, 254});
+    DrawRectangle((int)box.x, (int)box.y, (int)mw, ui_s(38), (Color){136, 38, 42, 255});
+    DrawRectangleLinesEx(box, 2.0f, COL_ACCENT);
+
+    const char *title = i18n_t("Your Nation Has Capitulated", "Ваша держава капитулировала");
+    int tw = ui_measure_text(title, 16);
+    ui_draw_text(title, (int)(box.x + (mw - (float)tw) * 0.5f),
+                 (int)(box.y + (float)ui_s(11)), 16, COL_TEXT);
+
+    char body[256];
+    const char *nname = i18n_nation_name(world->player_nation.tag, world->player_nation.name);
+    if (world->player_nation.leader_name[0] != '\0') {
+        snprintf(body, sizeof(body),
+                 i18n_t("%s (%s) has lost control of all provinces.",
+                        "%s (%s) потеряла контроль над всеми провинциями."),
+                 nname, world->player_nation.leader_name);
+    } else {
+        snprintf(body, sizeof(body),
+                 i18n_t("%s has lost control of all provinces.",
+                        "%s потеряла контроль над всеми провинциями."),
+                 nname);
+    }
+    draw_wrapped_text(body, (int)box.x + ui_s(24), (int)box.y + ui_s(66),
+                      (int)mw - ui_s(48), 13, COL_TEXT);
+
+    const char *sub = i18n_t("Choose to return to the main menu or continue observing.",
+                             "Вы можете вернуться в главное меню или остаться наблюдателем.");
+    draw_wrapped_text(sub, (int)box.x + ui_s(24), (int)box.y + ui_s(108),
+                      (int)mw - ui_s(48), 11, COL_TEXT_DIM);
+
+    float bw = (float)ui_s(170);
+    float bh = (float)ui_s(32);
+    float gap = (float)ui_s(24);
+    float bx = box.x + (mw - bw * 2.0f - gap) * 0.5f;
+    float by = box.y + mh - (float)ui_s(50);
+
+    if (ui_button((Rectangle){bx, by, bw, bh},
+                  i18n_t("Return to Menu", "Выйти в меню"), false)) {
+        hud->return_to_menu = true;
+        hud->modal_active = false;
+    }
+    if (ui_button((Rectangle){bx + bw + gap, by, bw, bh},
+                  i18n_t("Observe", "Наблюдатель"), true)) {
+        hud->observer_mode = true;
+        hud->modal_active = false;
+        hud->paused = false;
+    }
+}
+
 static void draw_capitulation_modal(HudState *hud, int screen_w, int screen_h) {
     if (!hud->modal_active) return;
     DrawRectangle(0, 0, screen_w, screen_h, (Color){0, 0, 0, 150});
@@ -2637,25 +3044,40 @@ static bool draw_commander_popup(HudState *hud, HoIDB *db, const WorldSnapshot *
 
     for (int i = g_cmdr_popup_scroll; i < g_commander_count && y + row_h <= max_y; i++) {
         const DbCommander *cmdr = &g_commanders[i];
+        const char *taken_army = NULL;
+        for (int aj = 0; aj < g_army_count; aj++) {
+            if (g_armies[aj].id != army->id && g_armies[aj].commander_id == cmdr->id) {
+                taken_army = g_armies[aj].name;
+                break;
+            }
+        }
         Rectangle row = {(float)x, (float)y, (float)w, (float)row_h};
         bool act = (army->commander_id == cmdr->id);
-        bool hov = !g_modal_block && CheckCollisionPointRec(m, row);
-        DrawRectangleRec(row, act ? COL_BG_BTN_ACT : (hov ? COL_BG_BTN_HOV : COL_BG_CARD));
+        bool hov = !g_modal_block && !taken_army && CheckCollisionPointRec(m, row);
+        DrawRectangleRec(row, act ? COL_BG_BTN_ACT : (taken_army ? COL_BG_DARK : (hov ? COL_BG_BTN_HOV : COL_BG_CARD)));
         DrawRectangleLinesEx(row, act ? 1.5f : 1.0f, act ? COL_ACCENT : (hov ? COL_TEXT_DIM : COL_BORDER));
 
-        ui_draw_text(cmdr->name, x + ui_s(8), y + ui_s(4), 11, act ? COL_ACCENT : COL_TEXT);
+        ui_draw_text(cmdr->name, x + ui_s(8), y + ui_s(4), 11,
+                     act ? COL_ACCENT : (taken_army ? COL_TEXT_DIM : COL_TEXT));
 
         const char *trait = commander_trait_label(cmdr);
         int tw = ui_measure_text(trait, 10);
-        ui_draw_text(trait, x + w - tw - ui_s(8), y + ui_s(5), 10, COL_BLUE);
+        ui_draw_text(trait, x + w - tw - ui_s(8), y + ui_s(5), 10,
+                     taken_army ? COL_TEXT_DIM : COL_BLUE);
 
-        char stats[128];
-        snprintf(stats, sizeof(stats), "ATK %+.0f%%  DEF %+.0f%%  SPD %+.0f%%  SUP %+.0f%%",
-                 cmdr->attack_bonus * 100.0,
-                 cmdr->defense_bonus * 100.0,
-                 cmdr->speed_bonus * 100.0,
-                 cmdr->supply_bonus * 100.0);
-        ui_draw_text(stats, x + ui_s(8), y + ui_s(20), 10, COL_TEXT_DIM);
+        char stats[160];
+        if (taken_army) {
+            snprintf(stats, sizeof(stats),
+                     i18n_t("Assigned to %s", "Занят: %s"), taken_army);
+            ui_draw_text(stats, x + ui_s(8), y + ui_s(20), 10, COL_ORANGE);
+        } else {
+            snprintf(stats, sizeof(stats), "ATK %+.0f%%  DEF %+.0f%%  SPD %+.0f%%  SUP %+.0f%%",
+                     cmdr->attack_bonus * 100.0,
+                     cmdr->defense_bonus * 100.0,
+                     cmdr->speed_bonus * 100.0,
+                     cmdr->supply_bonus * 100.0);
+            ui_draw_text(stats, x + ui_s(8), y + ui_s(20), 10, COL_TEXT_DIM);
+        }
 
         if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && raw) {
             if (db_assign_army_commander(raw, world->player_nation.id, army->id, cmdr->id) == 0) {
@@ -2825,6 +3247,10 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 if (go_on) {
                     g_army_autoplan[fl_idx] = 0;
+                    if (raw) {
+                        db_upsert_army_frontline(raw, world->player_nation.id, army->id,
+                                                 g_army_frontlines[fl_idx].target_nation_id, 0);
+                    }
                     snprintf(hud->status_msg, sizeof(hud->status_msg),
                              i18n_t("Autoplan stopped for %s", "Автоплан %s выключен"),
                              army->name);
@@ -2837,9 +3263,17 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
                     hud->status_timer = 3.0f;
                     if (res >= 0) {
                         g_army_autoplan[fl_idx] = 1;
+                        if (raw) {
+                            db_upsert_army_frontline(raw, world->player_nation.id, army->id,
+                                                     target_id, 1);
+                        }
                         dirty = true;
                     } else {
                         g_army_autoplan[fl_idx] = 0;
+                        if (raw) {
+                            db_upsert_army_frontline(raw, world->player_nation.id, army->id,
+                                                     target_id, 0);
+                        }
                     }
                 }
             }
@@ -3221,6 +3655,7 @@ bool hud_update_and_draw(HudState *hud,
     int sw = GetScreenWidth();
     int sh = GetScreenHeight();
     bool dirty = false;
+    g_last_db = db;
     g_tooltip_text[0] = '\0';
 
     float dt = GetFrameTime();
@@ -3233,6 +3668,18 @@ bool hud_update_and_draw(HudState *hud,
             hud->toasts[i].timer -= dt;
             if (hud->toasts[i].timer < 0.0f) hud->toasts[i].timer = 0.0f;
         }
+    }
+
+    bool player_cap_modal = false;
+    if (world && world->province_count > 0 && world->player_nation.id > 0 &&
+        count_controlled_provinces(world, world->player_nation.id) == 0 &&
+        !hud->observer_mode) {
+        if (!hud->capitulation_prompted) {
+            hud->paused = true;
+            hud->capitulation_prompted = true;
+        }
+        hud->modal_active = true;
+        player_cap_modal = true;
     }
 
     g_modal_block = hud->modal_active;
@@ -3262,6 +3709,10 @@ bool hud_update_and_draw(HudState *hud,
     draw_bottom_right_hint(world, hovered_province_id, sw, sh);
     draw_tooltip(sw);
     g_modal_block = false;
-    draw_capitulation_modal(hud, sw, sh);
+    if (player_cap_modal) {
+        draw_player_capitulation_modal(hud, world, sw, sh);
+    } else {
+        draw_capitulation_modal(hud, sw, sh);
+    }
     return dirty;
 }

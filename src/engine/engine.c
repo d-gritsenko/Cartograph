@@ -1851,11 +1851,7 @@ static int step_economy_and_production(HoIDB *db,
         "SET budget_treasury = MAX(0.0, budget_treasury + ("
         "    SELECT (e.budget_income - e.army_upkeep) * 0.25 "
         "    FROM v_nation_economy e WHERE e.nation_id = nation_resources.nation_id"
-        ")), "
-        "food_stock = MAX(0.0, MIN(999.0, food_stock + ("
-        "    SELECT (e.food - e.food_demand) * 0.25 "
-        "    FROM v_nation_economy e WHERE e.nation_id = nation_resources.nation_id"
-        "))) "
+        ")) "
         "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = nation_resources.nation_id);";
     if (sqlite3_exec(conn, sql_res, NULL, NULL, &err) != SQLITE_OK) {
         sqlite3_free(err);
@@ -1869,6 +1865,36 @@ static int step_economy_and_production(HoIDB *db,
         if (db_get_nation_economy(db, n->id, &econ) != 0 || econ.provinces_controlled <= 0) {
             continue;
         }
+
+        int unit_count_n = 0;
+        sqlite3_stmt *suc = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "SELECT COUNT(*) FROM units WHERE nation_id = ?1;",
+                -1, &suc, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(suc, 1, n->id);
+            if (sqlite3_step(suc) == SQLITE_ROW) unit_count_n = sqlite3_column_int(suc, 0);
+            sqlite3_finalize(suc);
+        }
+        double army_food_use = (double)unit_count_n * 0.5;
+        double food_base_mp = n->initial_manpower > 0 ? (double)n->initial_manpower : (double)(n->manpower > 0 ? n->manpower : 0);
+        double civ_food_use = food_base_mp / 100000.0;
+        if (db_get_nation_decision_active(conn, n->id, "CIVILIAN_RATION") == 1) {
+            civ_food_use *= 0.65;
+        }
+        double food_net = (double)econ.food - (civ_food_use + army_food_use);
+        double new_food_stock = econ.food_stock + food_net * 0.25;
+        if (new_food_stock < 0.0) new_food_stock = 0.0;
+        if (new_food_stock > 999.0) new_food_stock = 999.0;
+        sqlite3_stmt *sfs = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "UPDATE nation_resources SET food_stock = ?1 WHERE nation_id = ?2;",
+                -1, &sfs, NULL) == SQLITE_OK) {
+            sqlite3_bind_double(sfs, 1, new_food_stock);
+            sqlite3_bind_int(sfs, 2, n->id);
+            sqlite3_step(sfs);
+            sqlite3_finalize(sfs);
+        }
+        econ.food_stock = new_food_stock;
 
         
         if (!n->rally_bonus_applied) {
@@ -1896,12 +1922,11 @@ static int step_economy_and_production(HoIDB *db,
         }
 
         
-        int food_net = econ.food - econ.food_demand;
         if (econ.food_stock <= 0.001) {
             n->food_deficit_days += 1;
             int capped_days = n->food_deficit_days < 20 ? n->food_deficit_days : 20;
             n->morale -= (0.20 + 0.05 * (double)capped_days);
-        } else if (food_net >= 0) {
+        } else if (food_net >= 0.0) {
             if (econ.food_stock >= 900.0) {
                 n->food_deficit_days = 0;
             } else if (n->food_deficit_days > 0) {
@@ -2340,31 +2365,6 @@ static int step_ai_orders(HoIDB *db,
     return 0;
 }
 
-static int are_neighbors_in_list(const DbNeighbor *neighbors, int neighbor_count, int a, int b) {
-    for (int i = 0; i < neighbor_count; i++) {
-        if ((neighbors[i].province_a_id == a && neighbors[i].province_b_id == b) ||
-            (neighbors[i].province_a_id == b && neighbors[i].province_b_id == a)) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static int find_first_step_bfs(const DbProvince *provs,
-                               int prov_count,
-                               const DbNeighbor *neighbors,
-                               int neighbor_count,
-                               int nation_id,
-                               int start_prov_id,
-                               int goal_prov_id,
-                               bool own_only) {
-    int path[128];
-    int len = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
-                            nation_id, NULL, start_prov_id, goal_prov_id,
-                            own_only, path, 128);
-    return len > 0 ? path[0] : 0;
-}
-
 int engine_distribute_army_to_frontline(HoIDB *db,
                                         int nation_id,
                                         int army_id,
@@ -2429,11 +2429,13 @@ int engine_distribute_army_to_frontline(HoIDB *db,
 
     int army_unit_ids[512];
     int army_unit_provs[512];
+    int army_unit_targets[512];
     int army_unit_count = 0;
     for (int i = 0; i < unit_count; i++) {
         if (units[i].nation_id == nation_id && units[i].army_id == army_id && army_unit_count < 512) {
             army_unit_ids[army_unit_count] = units[i].id;
             army_unit_provs[army_unit_count] = units[i].province_id;
+            army_unit_targets[army_unit_count] = units[i].target_province_id;
             army_unit_count++;
         }
     }
@@ -2453,23 +2455,14 @@ int engine_distribute_army_to_frontline(HoIDB *db,
         int dst_prov = front_provs[i % front_count];
 
         if (src_prov == dst_prov) {
+            if (army_unit_targets[i] > 0) {
+                engine_issue_move_order(db, nation_id, &uid, 1, dst_prov, NULL, 0);
+            }
             holding++;
             continue;
         }
 
-        int step_prov = 0;
-        if (are_neighbors_in_list(neighbors, neighbor_count, src_prov, dst_prov)) {
-            step_prov = dst_prov;
-        } else {
-            step_prov = find_first_step_bfs(provs, prov_count, neighbors, neighbor_count,
-                                            nation_id, src_prov, dst_prov, true);
-            if (step_prov <= 0) {
-                step_prov = find_first_step_bfs(provs, prov_count, neighbors, neighbor_count,
-                                                nation_id, src_prov, dst_prov, false);
-            }
-        }
-
-        if (step_prov > 0 && engine_issue_move_order(db, nation_id, &uid, 1, step_prov, NULL, 0) == 0) {
+        if (engine_issue_move_order(db, nation_id, &uid, 1, dst_prov, NULL, 0) == 0) {
             ordered++;
         }
     }
@@ -2606,7 +2599,12 @@ int engine_advance_army_frontline(HoIDB *db,
             int def_cnt = 0;
             double def_str = 0.0;
             for (int k = 0; k < unit_count; k++) {
-                if (units[k].province_id == cand_id && units[k].nation_id == target_nation_id) {
+                if (units[k].province_id != cand_id || units[k].nation_id == nation_id) {
+                    continue;
+                }
+                char urel[16] = {0};
+                if (db_get_diplomacy_relation(db, nation_id, units[k].nation_id, urel, sizeof(urel)) == 0 &&
+                    strcmp(urel, "WAR") == 0) {
                     double k_max_hp = units[k].max_hp > 1.0 ? units[k].max_hp : 100.0;
                     double k_eff = (units[k].soft_defense + units[k].hard_defense) * 0.5;
                     def_str += k_eff * (units[k].hp / k_max_hp) * (0.35 + 0.65 * units[k].equip_ratio);
@@ -2640,7 +2638,7 @@ int engine_advance_army_frontline(HoIDB *db,
             continue;
         }
 
-        int best_step = 0;
+        int best_dest = 0;
         int best_len = 9999;
         int path[128];
         for (int f = 0; f < front_count; f++) {
@@ -2655,11 +2653,11 @@ int engine_advance_army_frontline(HoIDB *db,
             }
             if (plen > 0 && plen < best_len) {
                 best_len = plen;
-                best_step = path[0];
+                best_dest = front_provs[f];
             }
         }
 
-        if (best_step > 0 && engine_issue_move_order(db, nation_id, &uid, 1, best_step, NULL, 0) == 0) {
+        if (best_dest > 0 && engine_issue_move_order(db, nation_id, &uid, 1, best_dest, NULL, 0) == 0) {
             ordered++;
             advancing++;
         }
@@ -2689,10 +2687,382 @@ int engine_advance_army_frontline(HoIDB *db,
     return ordered;
 }
 
+static double trade_resource_price(const char *resource_type) {
+    if (!resource_type) return 0.0;
+    if (strcmp(resource_type, "RAW") == 0) return 1.0;
+    if (strcmp(resource_type, "FUEL") == 0) return 1.5;
+    if (strcmp(resource_type, "FOOD") == 0) return 0.8;
+    return 0.0;
+}
+
+static int get_existing_trade_amount(sqlite3 *conn, int buyer_id, int seller_id, const char *resource_type) {
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT amount FROM trade_contracts "
+            "WHERE buyer_id = ?1 AND seller_id = ?2 AND resource_type = ?3;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_int(stmt, 1, buyer_id);
+    sqlite3_bind_int(stmt, 2, seller_id);
+    sqlite3_bind_text(stmt, 3, resource_type, -1, SQLITE_STATIC);
+    int amt = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        amt = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return amt;
+}
+
+int engine_set_trade_contract(HoIDB *db,
+                              int buyer_id,
+                              int seller_id,
+                              const char *resource_type,
+                              int amount,
+                              char *msg,
+                              int msg_len) {
+    if (!db || !resource_type || buyer_id <= 0 || seller_id <= 0 || buyer_id == seller_id) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Invalid trade parameters", "Неверные параметры торговли"));
+        }
+        return -1;
+    }
+
+    double price = trade_resource_price(resource_type);
+    if (price <= 0.0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Invalid resource type", "Неверный тип ресурса"));
+        }
+        return -1;
+    }
+
+    sqlite3 *conn = db_raw_handle(db);
+    if (amount <= 0) {
+        if (db_delete_trade_contract(conn, buyer_id, seller_id, resource_type) != 0) {
+            if (msg && msg_len > 0) {
+                snprintf(msg, (size_t)msg_len, "%s", et("Failed to cancel contract", "Не удалось отменить контракт"));
+            }
+            return -1;
+        }
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Trade contract canceled", "Торговый контракт отменён"));
+        }
+        return 0;
+    }
+
+    char rel[16] = {0};
+    if (db_get_diplomacy_relation(db, buyer_id, seller_id, rel, sizeof(rel)) != 0) {
+        return -1;
+    }
+    if (strcmp(rel, "WAR") == 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Cannot trade while at war", "Нельзя торговать в состоянии войны"));
+        }
+        return -1;
+    }
+
+    if (db_is_embargoed(conn, buyer_id, seller_id) == 1) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Trade blocked by embargo", "Торговля заблокирована эмбарго"));
+        }
+        return -1;
+    }
+
+    int avail = 0;
+    if (db_get_nation_trade_surplus(conn, seller_id, resource_type, &avail) != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Failed to check seller surplus", "Не удалось проверить профицит"));
+        }
+        return -1;
+    }
+    int existing = get_existing_trade_amount(conn, buyer_id, seller_id, resource_type);
+    int max_allowed = avail + existing;
+    if (max_allowed <= 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Seller has no surplus", "У продавца нет профицита"));
+        }
+        return -1;
+    }
+    if (amount > max_allowed) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len,
+                     et("Exceeds available surplus (max %d)", "Превышает доступный профицит (макс. %d)"),
+                     max_allowed);
+        }
+        return -1;
+    }
+
+    if (db_upsert_trade_contract(conn, buyer_id, seller_id, resource_type, amount, price) != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Failed to save trade contract", "Не удалось сохранить контракт"));
+        }
+        return -1;
+    }
+
+    if (msg && msg_len > 0) {
+        snprintf(msg, (size_t)msg_len,
+                 et("Trade contract: %s x%d", "Контракт: %s x%d"),
+                 resource_type, amount);
+    }
+    return 0;
+}
+
+int engine_enact_decision(HoIDB *db,
+                          int nation_id,
+                          const char *decision_code,
+                          char *msg,
+                          int msg_len) {
+    if (!db || nation_id <= 0 || !decision_code) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Invalid decision parameters", "Неверные параметры решения"));
+        }
+        return -1;
+    }
+
+    if (strcmp(decision_code, "CIVILIAN_RATION") != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Unknown decision", "Неизвестное решение"));
+        }
+        return -1;
+    }
+
+    sqlite3 *conn = db_raw_handle(db);
+    if (db_get_nation_decision_active(conn, nation_id, decision_code) == 1) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Decision already active", "Решение уже активно"));
+        }
+        return -1;
+    }
+
+    DbNation nations[32];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 32, &ncount) != 0) {
+        return -1;
+    }
+    int ni = find_nation_idx(nations, ncount, nation_id);
+    if (ni < 0) {
+        return -1;
+    }
+
+    if (db_begin(db) != 0) {
+        return -1;
+    }
+
+    if (spend_political_power(db, nation_id, 50.0, msg, msg_len > 0 ? (size_t)msg_len : 0) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    sqlite3_stmt *s_stab = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE nations SET stability = MAX(0.0, stability - 10.0) WHERE id = ?1;",
+            -1, &s_stab, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(s_stab, 1, nation_id);
+    int rc = sqlite3_step(s_stab);
+    sqlite3_finalize(s_stab);
+    if (rc != SQLITE_DONE) {
+        db_rollback(db);
+        return -1;
+    }
+
+    if (db_set_nation_decision(conn, nation_id, decision_code, 1) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    char desc[192];
+    snprintf(desc, sizeof(desc), "%s enacted Civilian Rationing (-10 stability, -35%% civilian food use).",
+             nations[ni].name);
+    log_event(db, "DECISION", desc);
+
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    if (msg && msg_len > 0) {
+        snprintf(msg, (size_t)msg_len, "%s",
+                 et("Civilian Rationing enacted (-50 PP, -10 stab)", "Голодомор гражданских принят (-50 ПВ, -10 стаб.)"));
+    }
+    return 0;
+}
+
+int engine_set_embargo(HoIDB *db,
+                       int issuer_id,
+                       int target_id,
+                       int active,
+                       char *msg,
+                       int msg_len) {
+    if (!db || issuer_id <= 0 || target_id <= 0 || issuer_id == target_id) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Invalid embargo parameters", "Неверные параметры эмбарго"));
+        }
+        return -1;
+    }
+
+    DbNation nations[32];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 32, &ncount) != 0) {
+        return -1;
+    }
+    int ii = find_nation_idx(nations, ncount, issuer_id);
+    int ti = find_nation_idx(nations, ncount, target_id);
+    if (ii < 0 || ti < 0) {
+        return -1;
+    }
+
+    sqlite3 *conn = db_raw_handle(db);
+    if (db_set_embargo(conn, issuer_id, target_id, active ? 1 : 0) != 0) {
+        return -1;
+    }
+
+    if (active) {
+        db_delete_trade_between(conn, issuer_id, target_id);
+        char desc[192];
+        snprintf(desc, sizeof(desc), "%s imposed a trade embargo on %s.",
+                 nations[ii].name, nations[ti].name);
+        log_event(db, "EMBARGO", desc);
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len,
+                     et("Embargo imposed on %s", "Эмбарго против %s"),
+                     nations[ti].tag);
+        }
+    } else {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len,
+                     et("Embargo lifted on %s", "Эмбарго снято с %s"),
+                     nations[ti].tag);
+        }
+    }
+    return 0;
+}
+
+static void step_trade_contracts(HoIDB *db) {
+    sqlite3 *conn = db_raw_handle(db);
+    DbTradeContract contracts[128];
+    int count = 0;
+    if (db_load_trade_contracts(conn, contracts, 128, &count) != 0 || count <= 0) {
+        return;
+    }
+
+    sqlite3_stmt *s_get = NULL;
+    sqlite3_stmt *s_upd = NULL;
+    sqlite3_stmt *s_food = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT budget_treasury FROM nation_resources WHERE nation_id = ?1;",
+            -1, &s_get, NULL) != SQLITE_OK) {
+        return;
+    }
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE nation_resources SET budget_treasury = MAX(0.0, budget_treasury + ?1) WHERE nation_id = ?2;",
+            -1, &s_upd, NULL) != SQLITE_OK) {
+        sqlite3_finalize(s_get);
+        return;
+    }
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE nation_resources SET food_stock = MAX(0.0, MIN(999.0, food_stock + ?1)) WHERE nation_id = ?2;",
+            -1, &s_food, NULL) != SQLITE_OK) {
+        sqlite3_finalize(s_get);
+        sqlite3_finalize(s_upd);
+        return;
+    }
+
+    for (int i = 0; i < count; i++) {
+        const DbTradeContract *c = &contracts[i];
+        char rel[16] = {0};
+        db_get_diplomacy_relation(db, c->buyer_id, c->seller_id, rel, sizeof(rel));
+        if (strcmp(rel, "WAR") == 0 || db_is_embargoed(conn, c->buyer_id, c->seller_id) == 1) {
+            db_delete_trade_contract(conn, c->buyer_id, c->seller_id, c->resource_type);
+            continue;
+        }
+
+        double cost = (double)c->amount * c->price_per_unit;
+        double buyer_treasury = 0.0;
+        sqlite3_reset(s_get);
+        sqlite3_bind_int(s_get, 1, c->buyer_id);
+        if (sqlite3_step(s_get) == SQLITE_ROW) {
+            buyer_treasury = sqlite3_column_double(s_get, 0);
+        }
+
+        if (buyer_treasury < cost) {
+            db_delete_trade_contract(conn, c->buyer_id, c->seller_id, c->resource_type);
+            continue;
+        }
+
+        sqlite3_reset(s_upd);
+        sqlite3_bind_double(s_upd, 1, -cost);
+        sqlite3_bind_int(s_upd, 2, c->buyer_id);
+        sqlite3_step(s_upd);
+
+        sqlite3_reset(s_upd);
+        sqlite3_bind_double(s_upd, 1, cost);
+        sqlite3_bind_int(s_upd, 2, c->seller_id);
+        sqlite3_step(s_upd);
+
+        if (strcmp(c->resource_type, "FOOD") == 0) {
+            double food_delta = (double)c->amount * 0.25;
+            sqlite3_reset(s_food);
+            sqlite3_bind_double(s_food, 1, food_delta);
+            sqlite3_bind_int(s_food, 2, c->buyer_id);
+            sqlite3_step(s_food);
+
+            sqlite3_reset(s_food);
+            sqlite3_bind_double(s_food, 1, -food_delta);
+            sqlite3_bind_int(s_food, 2, c->seller_id);
+            sqlite3_step(s_food);
+        }
+    }
+
+    sqlite3_finalize(s_get);
+    sqlite3_finalize(s_upd);
+    sqlite3_finalize(s_food);
+}
+
+static bool is_nation_at_war(sqlite3 *conn, int nation_id) {
+    bool at_war = false;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT 1 FROM diplomacy WHERE (nation_a_id = ?1 OR nation_b_id = ?1) AND relation_type = 'WAR' LIMIT 1;",
+            -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, nation_id);
+        if (sqlite3_step(stmt) == SQLITE_ROW) {
+            at_war = true;
+        }
+        sqlite3_finalize(stmt);
+    }
+    return at_war;
+}
+
+static bool are_nations_neighbors(const DbProvince *provs,
+                                  int prov_count,
+                                  const DbNeighbor *neighbors,
+                                  int neighbor_count,
+                                  int nation_a,
+                                  int nation_b) {
+    for (int i = 0; i < neighbor_count; i++) {
+        int ia = find_province_idx(provs, prov_count, neighbors[i].province_a_id);
+        int ib = find_province_idx(provs, prov_count, neighbors[i].province_b_id);
+        if (ia < 0 || ib < 0) continue;
+        int ca = provs[ia].controller_id;
+        int cb = provs[ib].controller_id;
+        if ((ca == nation_a && cb == nation_b) || (ca == nation_b && cb == nation_a)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static void step_ai_diplomacy(HoIDB *db,
                               int game_day,
                               const DbNation *nations,
-                              int nation_count) {
+                              int nation_count,
+                              const DbProvince *provs,
+                              int prov_count,
+                              const DbNeighbor *neighbors,
+                              int neighbor_count) {
     if (!db || !nations || nation_count <= 0 || game_day % 15 != 0) {
         return;
     }
@@ -2853,6 +3223,24 @@ static void step_ai_diplomacy(HoIDB *db,
             }
         }
     }
+
+    if (has_high_threat) {
+        bool embargoed_one = false;
+        for (int i = 0; i < limit && !embargoed_one; i++) {
+            if (nations[i].is_player || !alive[i] || threat[i] >= 40.0) continue;
+            if (is_nation_at_war(conn, nations[i].id)) continue;
+            for (int j = 0; j < limit && !embargoed_one; j++) {
+                if (i == j || !alive[j] || threat[j] < 45.0) continue;
+                bool is_nbr = are_nations_neighbors(provs, prov_count, neighbors, neighbor_count,
+                                                    nations[i].id, nations[j].id);
+                if (!is_nbr && threat[j] < 60.0) continue;
+                if (db_is_embargoed(conn, nations[i].id, nations[j].id) == 1) continue;
+                if (engine_set_embargo(db, nations[i].id, nations[j].id, 1, NULL, 0) == 0) {
+                    embargoed_one = true;
+                }
+            }
+        }
+    }
 }
 
 int engine_step_day(HoIDB *db) {
@@ -2891,6 +3279,8 @@ int engine_step_day(HoIDB *db) {
         db_rollback(db);
         return -1;
     }
+
+    step_trade_contracts(db);
 
     
     sqlite3 *conn = db_raw_handle(db);
@@ -2952,7 +3342,13 @@ int engine_step_day(HoIDB *db) {
     
     double prov_sup_ratio[128];
     for (int p = 0; p < prov_count; p++) prov_sup_ratio[p] = 1.0;
+    bool nation_starving[32];
+    memset(nation_starving, 0, sizeof(nation_starving));
     for (int ni = 0; ni < nation_count; ni++) {
+        DbNationEconomy f_econ = {0};
+        if (db_get_nation_economy(db, nations[ni].id, &f_econ) == 0 && f_econ.food_stock <= 0.0) {
+            nation_starving[ni] = true;
+        }
         DbProvinceSupply ps[128];
         int psc = 0;
         if (db_compute_nation_supply(db, nations[ni].id, ps, 128, &psc) == 0) {
@@ -3254,7 +3650,8 @@ int engine_step_day(HoIDB *db) {
                            + d_hard_def * avg_atk_hard;
             double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
                          * d_sup_mult * d_mor_mult * (1.0 + d_cmd_def)
-                         * terr_bonus;
+                         * terr_bonus
+                         * ((dni >= 0 && nation_starving[dni]) ? 0.75 : 1.0);
             total_def_str += d_str;
             avg_def_hard += d_hard;
         }
@@ -3287,7 +3684,8 @@ int engine_step_day(HoIDB *db) {
             double a_mor_mult = (ani >= 0) ? morale_combat_mult(nations[ani].morale) : 1.0;
             double atk_str = eff_atk * (units[ai].hp / atk_max_hp) * atk_eq_mult
                            * a_sup_mult * a_mor_mult * (1.0 + a_cmd_atk)
-                           * (atk_river[ai] ? 0.75 : 1.0);
+                           * (atk_river[ai] ? 0.75 : 1.0)
+                           * ((ani >= 0 && nation_starving[ani]) ? 0.75 : 1.0);
             total_atk_str += atk_str;
         }
 
@@ -3522,7 +3920,7 @@ int engine_step_day(HoIDB *db) {
         }
     }
 
-    step_ai_diplomacy(db, day + 1, nations, nation_count);
+    step_ai_diplomacy(db, day + 1, nations, nation_count, provs, prov_count, neighbors, neighbor_count);
 
     if (db_commit(db) != 0) {
         db_rollback(db);
