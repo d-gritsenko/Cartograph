@@ -178,7 +178,32 @@ typedef struct {
     int req_tank;
     double speed;
     int is_encircled;
+    int army_id;
 } DbUnit;
+
+typedef struct {
+    int id;
+    int nation_id;
+    char name[64];
+    double attack_bonus;
+    double defense_bonus;
+    double speed_bonus;
+    double supply_bonus;
+} DbCommander;
+
+typedef struct {
+    int id;
+    int nation_id;
+    int commander_id;
+    char commander_name[64];
+    char name[64];
+    char color_hex[16];
+    double attack_bonus;
+    double defense_bonus;
+    double speed_bonus;
+    double supply_bonus;
+    int unit_count;
+} DbArmy;
 
 typedef struct {
     int nation_id;
@@ -337,5 +362,12 @@ int db_get_nation_tech_level(sqlite3 *db, int nation_id, const char *tech_code);
 int db_get_nation_tech_entry(sqlite3 *db, int nation_id, const char *tech_code, int *out_level, double *out_progress);
 int db_load_nation_techs(sqlite3 *db, int nation_id, DbNationTech *out, int max_count, int *out_count);
 int db_set_nation_tech(sqlite3 *db, int nation_id, const char *tech_code, int level, double progress);
+
+int db_load_commanders(sqlite3 *db, int nation_id, DbCommander *out, int max_count, int *out_count);
+int db_load_armies(sqlite3 *db, int nation_id, DbArmy *out, int max_count, int *out_count);
+int db_create_army(sqlite3 *db, int nation_id, const char *name, const char *color_hex, int *out_army_id);
+int db_delete_army(sqlite3 *db, int nation_id, int army_id);
+int db_assign_army_commander(sqlite3 *db, int nation_id, int army_id, int commander_id);
+int db_assign_units_to_army(sqlite3 *db, int nation_id, const int *unit_ids, int unit_count, int army_id);
 
 #endif

@@ -308,6 +308,76 @@ int main(void) {
     assert(db_peek_save_info(snap_path, &info) == 0);
     assert(info.game_day == 31);
 
+    sqlite3 *conn = db_raw_handle(db);
+    DbCommander cmds[16];
+    int cmd_count = 0;
+    assert(db_load_commanders(conn, ger.id, cmds, 16, &cmd_count) == 0);
+    assert(cmd_count >= 2);
+
+    int army_id = 0;
+    assert(db_create_army(conn, ger.id, "Army North", "#3B82F6", &army_id) == 0);
+    assert(army_id > 0);
+
+    DbArmy armies[16];
+    int army_count = 0;
+    assert(db_load_armies(conn, ger.id, armies, 16, &army_count) == 0);
+    assert(army_count == 1);
+    assert(strcmp(armies[0].name, "Army North") == 0);
+    assert(strcmp(armies[0].color_hex, "#3B82F6") == 0);
+    assert(armies[0].commander_id == 0);
+    assert(armies[0].unit_count == 0);
+
+    assert(db_assign_army_commander(conn, ger.id, army_id, cmds[0].id) == 0);
+    assert(db_load_armies(conn, ger.id, armies, 16, &army_count) == 0);
+    assert(armies[0].commander_id == cmds[0].id);
+    assert(strcmp(armies[0].commander_name, cmds[0].name) == 0);
+    assert(armies[0].attack_bonus == cmds[0].attack_bonus);
+    assert(armies[0].defense_bonus == cmds[0].defense_bonus);
+    assert(armies[0].speed_bonus == cmds[0].speed_bonus);
+
+    assert(db_load_units(db, units, 128, &unit_count) == 0);
+    int ger_uids[2] = {0, 0};
+    int found_ger = 0;
+    for (int i = 0; i < unit_count && found_ger < 2; i++) {
+        if (units[i].nation_id == ger.id) {
+            ger_uids[found_ger++] = units[i].id;
+        }
+    }
+    assert(found_ger == 2);
+
+    assert(db_assign_units_to_army(conn, ger.id, ger_uids, 2, army_id) == 0);
+    assert(db_load_armies(conn, ger.id, armies, 16, &army_count) == 0);
+    assert(armies[0].unit_count == 2);
+
+    assert(db_load_units(db, units, 128, &unit_count) == 0);
+    for (int i = 0; i < unit_count; i++) {
+        if (units[i].id == ger_uids[0] || units[i].id == ger_uids[1]) {
+            assert(units[i].army_id == army_id);
+        }
+    }
+
+    assert(db_assign_units_to_army(conn, ger.id, &ger_uids[0], 1, 0) == 0);
+    assert(db_load_armies(conn, ger.id, armies, 16, &army_count) == 0);
+    assert(armies[0].unit_count == 1);
+    assert(db_load_units(db, units, 128, &unit_count) == 0);
+    for (int i = 0; i < unit_count; i++) {
+        if (units[i].id == ger_uids[0]) assert(units[i].army_id == 0);
+        if (units[i].id == ger_uids[1]) assert(units[i].army_id == army_id);
+    }
+
+    assert(db_assign_army_commander(conn, ger.id, army_id, 0) == 0);
+    assert(db_load_armies(conn, ger.id, armies, 16, &army_count) == 0);
+    assert(armies[0].commander_id == 0);
+    assert(armies[0].attack_bonus == 0.0);
+
+    assert(db_delete_army(conn, ger.id, army_id) == 0);
+    assert(db_load_armies(conn, ger.id, armies, 16, &army_count) == 0);
+    assert(army_count == 0);
+    assert(db_load_units(db, units, 128, &unit_count) == 0);
+    for (int i = 0; i < unit_count; i++) {
+        if (units[i].id == ger_uids[1]) assert(units[i].army_id == 0);
+    }
+
     db_close(db);
     printf("DB tests passed: 65 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
     return 0;

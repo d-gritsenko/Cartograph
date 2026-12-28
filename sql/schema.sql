@@ -74,12 +74,31 @@ CREATE TABLE IF NOT EXISTS unit_templates (
     speed REAL NOT NULL DEFAULT 1.0
 );
 
+CREATE TABLE IF NOT EXISTS commanders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    attack_bonus REAL NOT NULL DEFAULT 0.0,
+    defense_bonus REAL NOT NULL DEFAULT 0.0,
+    speed_bonus REAL NOT NULL DEFAULT 0.0,
+    supply_bonus REAL NOT NULL DEFAULT 0.0
+);
+
+CREATE TABLE IF NOT EXISTS armies (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    commander_id INTEGER REFERENCES commanders(id) ON DELETE SET NULL,
+    name TEXT NOT NULL,
+    color_hex TEXT NOT NULL DEFAULT '#D4A843'
+);
+
 CREATE TABLE IF NOT EXISTS units (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
     template_id INTEGER NOT NULL REFERENCES unit_templates(id),
     province_id INTEGER NOT NULL REFERENCES provinces(id),
     target_province_id INTEGER REFERENCES provinces(id),
+    army_id INTEGER REFERENCES armies(id) ON DELETE SET NULL,
     move_progress REAL NOT NULL DEFAULT 0.0,
     org REAL NOT NULL,
     hp REAL NOT NULL DEFAULT 100.0,
@@ -188,6 +207,9 @@ CREATE TABLE IF NOT EXISTS nation_tech (
 
 CREATE INDEX IF NOT EXISTS idx_provinces_owner_id ON provinces(owner_id);
 CREATE INDEX IF NOT EXISTS idx_provinces_controller_id ON provinces(controller_id);
+CREATE INDEX IF NOT EXISTS idx_commanders_nation_id ON commanders(nation_id);
+CREATE INDEX IF NOT EXISTS idx_armies_nation_id ON armies(nation_id);
+CREATE INDEX IF NOT EXISTS idx_units_army_id ON units(army_id);
 CREATE INDEX IF NOT EXISTS idx_units_province_id ON units(province_id);
 CREATE INDEX IF NOT EXISTS idx_units_target_province_id ON units(target_province_id);
 CREATE INDEX IF NOT EXISTS idx_units_nation_id ON units(nation_id);

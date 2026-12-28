@@ -61,6 +61,13 @@ static int find_nation_idx(const DbNation *nations, int n, int id) {
     return -1;
 }
 
+static int find_army_idx(const DbArmy *armies, int n, int id) {
+    for (int i = 0; i < n; i++) {
+        if (armies[i].id == id) return i;
+    }
+    return -1;
+}
+
 static double morale_org_mult(double morale) {
     if (morale >= 75.0) return 1.15;
     if (morale >= 45.0) return 1.00;
@@ -2129,6 +2136,15 @@ int engine_step_day(HoIDB *db) {
     bool destroyed[512];
     memset(destroyed, 0, sizeof(destroyed));
 
+    DbArmy armies[256];
+    int army_count = 0;
+    for (int ni = 0; ni < nation_count && army_count < 256; ni++) {
+        int loaded = 0;
+        if (db_load_armies(conn, nations[ni].id, armies + army_count, 256 - army_count, &loaded) == 0 && loaded > 0) {
+            army_count += loaded;
+        }
+    }
+
     
     double prov_sup_ratio[128];
     for (int p = 0; p < prov_count; p++) prov_sup_ratio[p] = 1.0;
@@ -2315,12 +2331,22 @@ int engine_step_day(HoIDB *db) {
             }
         }
 
+        double a_cmd_atk = 0.0;
+        double a_cmd_spd = 0.0;
+        if (units[i].army_id > 0) {
+            int aidx = find_army_idx(armies, army_count, units[i].army_id);
+            if (aidx >= 0) {
+                a_cmd_atk = armies[aidx].attack_bonus;
+                a_cmd_spd = armies[aidx].speed_bonus;
+            }
+        }
+
         double unit_speed = units[i].speed > 0.0
                                 ? units[i].speed
                                 : template_speed_mult_from_req(units[i].req_inf_kit, units[i].req_truck, units[i].req_tank);
         int a_trk_lvl = db_get_nation_tech_level(conn, units[i].nation_id, "MIL_TRUCK");
         if (a_trk_lvl < 0) a_trk_lvl = 0;
-        double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed * (1.0 + 0.06 * (double)a_trk_lvl);
+        double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed * (1.0 + 0.06 * (double)a_trk_lvl) * (1.0 + a_cmd_spd);
         if (has_river) speed *= 0.75;
         if (units[i].is_encircled) speed *= 0.50;
 
@@ -2343,6 +2369,11 @@ int engine_step_day(HoIDB *db) {
                 double d_sup_mult = units[di].is_encircled ? 0.50 : (0.65 + 0.35 * d_sup_r);
                 int dni = find_nation_idx(nations, nation_count, units[di].nation_id);
                 double d_mor_mult = (dni >= 0) ? morale_combat_mult(nations[dni].morale) : 1.0;
+                double d_cmd_def = 0.0;
+                if (units[di].army_id > 0) {
+                    int daidx = find_army_idx(armies, army_count, units[di].army_id);
+                    if (daidx >= 0) d_cmd_def = armies[daidx].defense_bonus;
+                }
                 int d_inf_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_INF_KIT");
                 int d_tnk_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_TANK");
                 if (d_inf_lvl < 0) d_inf_lvl = 0;
@@ -2352,7 +2383,7 @@ int engine_step_day(HoIDB *db) {
                 double eff_def = d_soft_def * (1.0 - atk_hard)
                                + d_hard_def * atk_hard;
                 double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
-                             * d_sup_mult * d_mor_mult
+                             * d_sup_mult * d_mor_mult * (1.0 + d_cmd_def)
                              * terr_bonus;
                 total_def_str += d_str;
                 avg_def_hard += d_hard;
@@ -2376,7 +2407,7 @@ int engine_step_day(HoIDB *db) {
             int ani = find_nation_idx(nations, nation_count, units[i].nation_id);
             double a_mor_mult = (ani >= 0) ? morale_combat_mult(nations[ani].morale) : 1.0;
             double atk_str = eff_atk * (units[i].hp / atk_max_hp) * atk_eq_mult
-                           * a_sup_mult * a_mor_mult
+                           * a_sup_mult * a_mor_mult * (1.0 + a_cmd_atk)
                            * (has_river ? 0.75 : 1.0);
 
             double total_org_to_def = (atk_str / (eff_total_def + 8.0)) * 9.5;

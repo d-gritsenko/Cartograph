@@ -481,6 +481,50 @@ int main(void) {
     assert(trk_prog > r_units[0].move_progress);
     db_close(res_db);
 
+    HoIDB *cmd_db = NULL;
+    assert(db_open(&cmd_db, ":memory:") == 0);
+    assert(db_init_world(cmd_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation cmd_ger = {0};
+    assert(db_get_nation_by_tag(cmd_db, "GER", &cmd_ger) == 0);
+    sqlite3 *cmd_conn = db_raw_handle(cmd_db);
+    assert(sqlite3_exec(cmd_conn,
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 16, 20, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 16, 20, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    DbUnit cmd_units[8];
+    int cmd_ucnt = 0;
+    assert(db_load_units(cmd_db, cmd_units, 8, &cmd_ucnt) == 0);
+    assert(cmd_ucnt == 2);
+    int boosted_uid = cmd_units[0].id;
+    int plain_uid = cmd_units[1].id;
+    DbCommander ger_cmds[16];
+    int ger_cmd_cnt = 0;
+    assert(db_load_commanders(cmd_conn, cmd_ger.id, ger_cmds, 16, &ger_cmd_cnt) == 0);
+    assert(ger_cmd_cnt > 0);
+    int fast_cmd_id = 0;
+    for (int i = 0; i < ger_cmd_cnt; i++) {
+        if (ger_cmds[i].speed_bonus > 0.0) {
+            fast_cmd_id = ger_cmds[i].id;
+            break;
+        }
+    }
+    assert(fast_cmd_id > 0);
+    int fast_army_id = 0;
+    assert(db_create_army(cmd_conn, cmd_ger.id, "Fast Corps", "#D4A843", &fast_army_id) == 0);
+    assert(db_assign_army_commander(cmd_conn, cmd_ger.id, fast_army_id, fast_cmd_id) == 0);
+    assert(db_assign_units_to_army(cmd_conn, cmd_ger.id, &boosted_uid, 1, fast_army_id) == 0);
+    assert(engine_step_day(cmd_db) == 0);
+    assert(db_load_units(cmd_db, cmd_units, 8, &cmd_ucnt) == 0);
+    double boosted_prog = -1.0, plain_prog = -1.0;
+    for (int i = 0; i < cmd_ucnt; i++) {
+        if (cmd_units[i].id == boosted_uid) boosted_prog = cmd_units[i].move_progress;
+        if (cmd_units[i].id == plain_uid) plain_prog = cmd_units[i].move_progress;
+    }
+    assert(plain_prog > 0.0 && boosted_prog > plain_prog);
+    db_close(cmd_db);
+
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",
            date_str, side_a[0].manpower_lost, ca, cb);

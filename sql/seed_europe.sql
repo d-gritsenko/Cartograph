@@ -443,6 +443,42 @@ INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES 
 INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (4, 11, 'NEUTRAL', 50);
 INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (2, 16, 'NEUTRAL', -35);
 
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (1, 'Heinz Guderian', 0.15, 0.06, 0.14, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (1, 'Erich von Manstein', 0.14, 0.10, 0.10, 0.10);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (1, 'Erwin Rommel', 0.13, 0.08, 0.15, 0.07);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (2, 'Georgy Zhukov', 0.14, 0.11, 0.09, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (2, 'Konstantin Rokossovsky', 0.12, 0.12, 0.10, 0.09);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (2, 'Semyon Timoshenko', 0.10, 0.09, 0.06, 0.10);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (3, 'Maurice Gamelin', 0.06, 0.12, 0.05, 0.09);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (3, 'Alphonse Juin', 0.11, 0.11, 0.08, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (3, 'Charles de Gaulle', 0.12, 0.08, 0.12, 0.07);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (4, 'Bernard Montgomery', 0.11, 0.13, 0.07, 0.12);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (4, 'Alan Brooke', 0.10, 0.12, 0.08, 0.13);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (4, 'Archibald Wavell', 0.09, 0.10, 0.09, 0.10);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (5, 'Giovanni Messe', 0.11, 0.11, 0.08, 0.09);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (5, 'Rodolfo Graziani', 0.08, 0.07, 0.09, 0.06);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (5, 'Pietro Badoglio', 0.07, 0.10, 0.05, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (6, 'Edward Rydz-Śmigły', 0.08, 0.10, 0.06, 0.07);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (6, 'Władysław Sikorski', 0.10, 0.11, 0.08, 0.09);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (6, 'Stanisław Maczek', 0.12, 0.09, 0.12, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (7, 'Agustín Muñoz Grandes', 0.08, 0.09, 0.06, 0.07);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (8, 'José Vicente de Freitas', 0.06, 0.08, 0.05, 0.07);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (9, 'Daniel McKenna', 0.05, 0.09, 0.05, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (10, 'Oscar Michiels', 0.07, 0.10, 0.06, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (11, 'Henri Winkelman', 0.07, 0.11, 0.05, 0.09);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (12, 'Henri Guisan', 0.07, 0.14, 0.06, 0.12);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (13, 'William Wain Prior', 0.05, 0.09, 0.05, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (14, 'Otto Ruge', 0.07, 0.11, 0.07, 0.09);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (15, 'Olof Thörnell', 0.08, 0.11, 0.06, 0.10);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (16, 'Carl Gustaf Emil Mannerheim', 0.11, 0.15, 0.09, 0.13);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (17, 'Krišjānis Berķis', 0.06, 0.08, 0.06, 0.07);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (18, 'Gusztáv Jány', 0.08, 0.08, 0.07, 0.07);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (19, 'Petre Dumitrescu', 0.09, 0.09, 0.07, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (20, 'Dušan Simović', 0.07, 0.10, 0.06, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (21, 'Nikola Hadzhipetkov', 0.07, 0.09, 0.06, 0.08);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (22, 'Alexandros Papagos', 0.09, 0.14, 0.06, 0.11);
+INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (23, 'Fevzi Çakmak', 0.08, 0.12, 0.06, 0.10);
+
 INSERT INTO event_log (game_day, event_type, description) VALUES (1, 'WAR', '01.09.39: Germany invades Poland. Britain and France declare war on Germany.');
 
 COMMIT;

@@ -152,6 +152,68 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
     return 0;
 }
 
+static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int province_id) {
+    int cap = (int)(sizeof(hud->selected_unit_ids) / sizeof(hud->selected_unit_ids[0]));
+    int prov_units = 0;
+    int already_selected = 0;
+
+    for (int i = 0; i < world->unit_count; i++) {
+        const DbUnit *u = &world->units[i];
+        if (u->province_id != province_id || u->nation_id != world->player_nation.id) {
+            continue;
+        }
+        prov_units++;
+        for (int s = 0; s < hud->selected_unit_count; s++) {
+            if (hud->selected_unit_ids[s] == u->id) {
+                already_selected++;
+                break;
+            }
+        }
+    }
+
+    if (prov_units == 0) {
+        return;
+    }
+
+    if (already_selected == prov_units) {
+        int kept = 0;
+        for (int s = 0; s < hud->selected_unit_count; s++) {
+            int uid = hud->selected_unit_ids[s];
+            bool in_prov = false;
+            for (int i = 0; i < world->unit_count; i++) {
+                if (world->units[i].id == uid &&
+                    world->units[i].province_id == province_id &&
+                    world->units[i].nation_id == world->player_nation.id) {
+                    in_prov = true;
+                    break;
+                }
+            }
+            if (!in_prov) {
+                hud->selected_unit_ids[kept++] = uid;
+            }
+        }
+        hud->selected_unit_count = kept;
+        return;
+    }
+
+    for (int i = 0; i < world->unit_count && hud->selected_unit_count < cap; i++) {
+        const DbUnit *u = &world->units[i];
+        if (u->province_id != province_id || u->nation_id != world->player_nation.id) {
+            continue;
+        }
+        bool exists = false;
+        for (int s = 0; s < hud->selected_unit_count; s++) {
+            if (hud->selected_unit_ids[s] == u->id) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            hud->selected_unit_ids[hud->selected_unit_count++] = u->id;
+        }
+    }
+}
+
 typedef struct {
     bool rmb_down;
     bool rmb_dragging;
@@ -459,6 +521,10 @@ int app_run(const char *db_path) {
                     hud.status_timer = 3.0f;
                     load_world_snapshot(db, &world, &hud);
                     hud_sync_events(&hud, &world, false);
+                } else if ((IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) &&
+                           hovered_province_id > 0) {
+                    selected_province_id = hovered_province_id;
+                    toggle_province_units(&hud, &world, hovered_province_id);
                 } else {
                     selected_province_id = hovered_province_id;
                     hud_select_province_units(&hud, &world, selected_province_id);

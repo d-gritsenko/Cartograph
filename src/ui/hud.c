@@ -35,6 +35,226 @@ static const Color COL_BLUE       = {110, 164, 212, 255};
 static bool g_modal_block = false;
 static char g_tooltip_text[256] = {0};
 
+#define HUD_MAX_ARMIES 16
+#define HUD_MAX_COMMANDERS 16
+
+static const char *const ARMY_PALETTE[8] = {
+    "#D4A843", "#5B9BD5", "#70AD47", "#C55A5A",
+    "#9B72CF", "#E07B39", "#4FA6A6", "#B0B8C4"
+};
+
+static DbArmy g_armies[HUD_MAX_ARMIES];
+static int g_army_count = 0;
+static DbCommander g_commanders[HUD_MAX_COMMANDERS];
+static int g_commander_count = 0;
+static int g_army_nation_id = 0;
+static int g_army_list_scroll = 0;
+static int g_cmdr_popup_army_id = 0;
+static int g_cmdr_popup_anchor_x = 0;
+static int g_cmdr_popup_scroll = 0;
+
+static void refresh_army_cache(HoIDB *db, int nation_id) {
+    g_army_count = 0;
+    g_commander_count = 0;
+    if (g_army_nation_id != nation_id) {
+        g_cmdr_popup_army_id = 0;
+        g_cmdr_popup_scroll = 0;
+    }
+    g_army_nation_id = nation_id;
+    if (!db || nation_id <= 0) return;
+    sqlite3 *raw = db_raw_handle(db);
+    if (!raw) return;
+    db_load_armies(raw, nation_id, g_armies, HUD_MAX_ARMIES, &g_army_count);
+    db_load_commanders(raw, nation_id, g_commanders, HUD_MAX_COMMANDERS, &g_commander_count);
+}
+
+static const char *commander_short_name(const char *full_name) {
+    if (!full_name || full_name[0] == '\0') return "GEN";
+    const char *last_space = strrchr(full_name, ' ');
+    if (last_space && last_space[1] != '\0') {
+        return last_space + 1;
+    }
+    return full_name;
+}
+
+static const char *commander_trait_label(const DbCommander *cmdr) {
+    if (!cmdr) return "";
+    const char *n = cmdr->name;
+    if (strstr(n, "Guderian"))    return i18n_t("Panzer Leader", "Танковый ас");
+    if (strstr(n, "Rommel"))      return i18n_t("Ghost Division", "Дивизия-призрак");
+    if (strstr(n, "Manstein"))    return i18n_t("Sickle Cut", "Серповидный удар");
+    if (strstr(n, "Zhukov"))      return i18n_t("Marshal of Victory", "Маршал Победы");
+    if (strstr(n, "Rokossovsky")) return i18n_t("Deep Battle", "Глубокий бой");
+    if (strstr(n, "Timoshenko"))  return i18n_t("Mass Assault", "Массированный штурм");
+    if (strstr(n, "de Gaulle") || strstr(n, "Gaulle"))
+        return i18n_t("Armored Visionary", "Теоретик брони");
+    if (strstr(n, "Gamelin"))     return i18n_t("Methodical", "Методичный штаб");
+    if (strstr(n, "Montgomery"))  return i18n_t("Set-Piece Master", "Мастер методичной войны");
+    if (strstr(n, "Wavell"))      return i18n_t("Desert Tactician", "Тактик пустыни");
+    if (strstr(n, "Badoglio"))    return i18n_t("Old Guard", "Старая гвардия");
+    if (strstr(n, "Graziani"))    return i18n_t("Colonial Veteran", "Колониальный ветеран");
+    if (strstr(n, "Anders"))      return i18n_t("Cavalry Spirit", "Кавалерийский дух");
+    if (strstr(n, "Rydz"))        return i18n_t("National Defender", "Защитник рубежей");
+
+    double atk = cmdr->attack_bonus;
+    double def = cmdr->defense_bonus;
+    double spd = cmdr->speed_bonus;
+    double sup = cmdr->supply_bonus;
+    double best = atk;
+    if (def > best) best = def;
+    if (spd > best) best = spd;
+    if (sup > best) best = sup;
+    if (best <= 0.001) return i18n_t("Staff Officer", "Штабной офицер");
+    if (spd >= atk && spd >= def && spd >= sup) return i18n_t("Blitzkrieg", "Блицкриг");
+    if (atk >= def && atk >= sup) return i18n_t("Shock Tactician", "Штурмовой тактик");
+    if (def >= sup) return i18n_t("Iron Wall", "Железная стена");
+    return i18n_t("Quartermaster", "Мастер снабжения");
+}
+
+static bool create_new_army_with_selection(HudState *hud, HoIDB *db,
+                                           int nation_id, bool assign_selected) {
+    if (!db || nation_id <= 0) return false;
+    sqlite3 *raw = db_raw_handle(db);
+    if (!raw) return false;
+
+    int next_num = 1;
+    for (int num = 1; num <= HUD_MAX_ARMIES + 1; num++) {
+        char cand[64];
+        snprintf(cand, sizeof(cand), "%s %d", i18n_t("Army", "Армия"), num);
+        bool used = false;
+        for (int a = 0; a < g_army_count; a++) {
+            if (strcmp(g_armies[a].name, cand) == 0) {
+                used = true;
+                break;
+            }
+        }
+        if (!used) {
+            next_num = num;
+            break;
+        }
+    }
+    char aname[64];
+    snprintf(aname, sizeof(aname), "%s %d", i18n_t("Army", "Армия"), next_num);
+    const char *acol = ARMY_PALETTE[(next_num - 1) % 8];
+    int new_id = 0;
+    if (db_create_army(raw, nation_id, aname, acol, &new_id) != 0) {
+        return false;
+    }
+    int assigned = 0;
+    if (assign_selected && hud->selected_unit_count > 0 && new_id > 0) {
+        if (db_assign_units_to_army(raw, nation_id,
+                                    hud->selected_unit_ids, hud->selected_unit_count,
+                                    new_id) == 0) {
+            assigned = hud->selected_unit_count;
+        }
+    }
+    refresh_army_cache(db, nation_id);
+    if (assigned > 0) {
+        snprintf(hud->status_msg, sizeof(hud->status_msg),
+                 i18n_t("Created %s (%d div.)", "Создана %s (%d див.)"),
+                 aname, assigned);
+    } else {
+        snprintf(hud->status_msg, sizeof(hud->status_msg),
+                 i18n_t("Created %s", "Создана %s"), aname);
+    }
+    hud->status_timer = 2.5f;
+    return true;
+}
+
+static void select_army_units(HudState *hud, const WorldSnapshot *world, int army_id) {
+    hud->selected_unit_count = 0;
+    if (!world || army_id <= 0) return;
+    for (int i = 0; i < world->unit_count && hud->selected_unit_count < 64; i++) {
+        if (world->units[i].nation_id == world->player_nation.id &&
+            world->units[i].army_id == army_id) {
+            hud->selected_unit_ids[hud->selected_unit_count++] = world->units[i].id;
+        }
+    }
+}
+
+static Color army_color_for_id(int army_id) {
+    for (int i = 0; i < g_army_count; i++) {
+        if (g_armies[i].id == army_id) {
+            return map_parse_hex_color(g_armies[i].color_hex);
+        }
+    }
+    return COL_ACCENT;
+}
+
+static bool army_has_all_units_selected(const HudState *hud, const WorldSnapshot *world, int army_id) {
+    int total = 0;
+    int sel = 0;
+    for (int i = 0; i < world->unit_count; i++) {
+        if (world->units[i].nation_id == world->player_nation.id &&
+            world->units[i].army_id == army_id) {
+            total++;
+            for (int k = 0; k < hud->selected_unit_count; k++) {
+                if (hud->selected_unit_ids[k] == world->units[i].id) {
+                    sel++;
+                    break;
+                }
+            }
+        }
+    }
+    return total > 0 && sel == total;
+}
+
+static Rectangle army_strip_rect(const HudState *hud, int screen_w, int screen_h,
+                                 int selected_province_id) {
+    if (g_army_count <= 0 && (!hud || hud->selected_unit_count <= 0)) {
+        return (Rectangle){0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    int chip_w = ui_s(154);
+    int plus_w = ui_s(36);
+    int gap = ui_s(6);
+    int pad = ui_s(6);
+    int h = ui_s(48);
+    int y = screen_h - ui_s(34) - h;
+    int min_x = selected_province_id > 0 ? (ui_s(12) + INSP_W + ui_s(12)) : ui_s(12);
+    int max_x = screen_w - ui_s(38) - ui_s(24);
+    int avail_w = max_x - min_x;
+    int total_w = pad * 2 + plus_w;
+    if (g_army_count > 0) {
+        total_w += g_army_count * chip_w + g_army_count * gap;
+    }
+    if (avail_w > 0 && total_w > avail_w) {
+        total_w = avail_w;
+    }
+    int x = (screen_w - total_w) / 2;
+    if (x < min_x) x = min_x;
+    if (x + total_w > max_x && max_x > min_x) x = max_x - total_w;
+    return (Rectangle){(float)x, (float)y, (float)total_w, (float)h};
+}
+
+static Rectangle commander_popup_rect(const HudState *hud, int screen_w, int screen_h,
+                                      int selected_province_id) {
+    if (g_cmdr_popup_army_id <= 0) {
+        return (Rectangle){0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    Rectangle bar = army_strip_rect(hud, screen_w, screen_h, selected_province_id);
+    if (bar.width <= 0.0f || bar.height <= 0.0f) {
+        return (Rectangle){0.0f, 0.0f, 0.0f, 0.0f};
+    }
+    int w = ui_s(348);
+    int hdr_h = ui_s(26);
+    int none_h = ui_s(26);
+    int row_h = ui_s(38);
+    int pad = ui_s(6);
+    int desired_h = hdr_h + none_h + g_commander_count * row_h + pad * 2 + ui_s(4);
+    int max_h = (int)bar.y - HUD_BAR_TOTAL - ui_s(14);
+    int cap_h = ui_s(340);
+    if (max_h > cap_h) max_h = cap_h;
+    if (max_h < ui_s(120)) max_h = ui_s(120);
+    int h = desired_h > max_h ? max_h : desired_h;
+
+    int x = g_cmdr_popup_anchor_x;
+    if (x + w > screen_w - ui_s(12)) x = screen_w - w - ui_s(12);
+    if (x < ui_s(12)) x = ui_s(12);
+    int y = (int)bar.y - h - ui_s(6);
+    if (y < HUD_BAR_TOTAL + ui_s(6)) y = HUD_BAR_TOTAL + ui_s(6);
+    return (Rectangle){(float)x, (float)y, (float)w, (float)h};
+}
+
 static bool ui_button(Rectangle r, const char *label, bool active) {
     Vector2 m = GetMousePosition();
     bool hovered = !g_modal_block && CheckCollisionPointRec(m, r);
@@ -128,6 +348,8 @@ void hud_init(HudState *hud) {
     hud->active_drawer = HUD_DRAWER_NONE;
     hud->escalation_open = false;
     hud->escalation_tab = ESC_TAB_REGIONS;
+    g_cmdr_popup_army_id = 0;
+    g_cmdr_popup_scroll = 0;
 }
 
 void hud_select_province_units(HudState *hud, const WorldSnapshot *world, int province_id) {
@@ -187,6 +409,14 @@ bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int s
     }
     if (selected_province_id > 0 &&
         CheckCollisionPointRec(mouse_pos, inspector_rect(screen_h))) {
+        return true;
+    }
+    if ((g_army_count > 0 || hud->selected_unit_count > 0) &&
+        CheckCollisionPointRec(mouse_pos, army_strip_rect(hud, screen_w, screen_h, selected_province_id))) {
+        return true;
+    }
+    if (g_cmdr_popup_army_id > 0 &&
+        CheckCollisionPointRec(mouse_pos, commander_popup_rect(hud, screen_w, screen_h, selected_province_id))) {
         return true;
     }
     return false;
@@ -1592,6 +1822,142 @@ static bool draw_side_drawer(HudState *hud,
                 }
             }
         } else {
+            sqlite3 *raw = db_raw_handle(db);
+            ui_draw_text(i18n_t("Armies:", "Армии:"), x, y + ui_s(3), 11, COL_ACCENT);
+            if (ui_button((Rectangle){(float)(x + w - ui_s(88)), (float)y, (float)ui_s(88), (float)ui_s(19)},
+                          i18n_t("+ Army", "+ Армия"), false) && raw) {
+                if (create_new_army_with_selection(hud, db, world->player_nation.id, false)) {
+                    dirty = true;
+                }
+            }
+            y += ui_s(24);
+
+            if (g_army_count == 0) {
+                ui_draw_text(i18n_t("No armies yet. Click '+ Army' to create one.",
+                                    "Армий нет. Нажмите «+ Армия», чтобы создать."),
+                             x, y + ui_s(2), 10, COL_TEXT_DIM);
+                y += ui_s(18);
+            } else {
+                int a_row_h = ui_s(40);
+                int a_gap = ui_s(4);
+                int a_step = a_row_h + a_gap;
+                int a_vis = 3;
+                if (g_army_count < a_vis) a_vis = g_army_count;
+                int a_box_h = a_vis * a_step - a_gap;
+                Rectangle a_area = {(float)x, (float)y, (float)w, (float)a_box_h};
+                if (!g_modal_block && CheckCollisionPointRec(mouse, a_area) && wheel != 0.0f) {
+                    g_army_list_scroll -= (int)wheel;
+                    wheel = 0.0f;
+                }
+                int a_max_sc = g_army_count > a_vis ? g_army_count - a_vis : 0;
+                if (g_army_list_scroll < 0) g_army_list_scroll = 0;
+                if (g_army_list_scroll > a_max_sc) g_army_list_scroll = a_max_sc;
+
+                for (int ai = g_army_list_scroll; ai < g_army_count && ai < g_army_list_scroll + a_vis; ai++) {
+                    const DbArmy *army = &g_armies[ai];
+                    Color acol = map_parse_hex_color(army->color_hex);
+                    bool all_sel = army_has_all_units_selected(hud, world, army->id);
+
+                    Rectangle card = {(float)x, (float)y, (float)w, (float)a_row_h};
+                    DrawRectangleRec(card, COL_BG_CARD);
+                    DrawRectangleLinesEx(card, 1.0f, all_sel ? COL_GREEN : COL_BORDER);
+                    DrawRectangle(x, y, ui_s(4), a_row_h, acol);
+
+                    Rectangle sel_area = {(float)(x + ui_s(4)), (float)y, (float)(w - ui_s(144)), (float)ui_s(20)};
+                    if (!g_modal_block && CheckCollisionPointRec(mouse, sel_area)) {
+                        DrawRectangleRec(sel_area, (Color){44, 52, 62, 160});
+                        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                            select_army_units(hud, world, army->id);
+                        }
+                    }
+
+                    char ahdr[96];
+                    snprintf(ahdr, sizeof(ahdr), "%s (%d)", army->name, army->unit_count);
+                    ui_draw_text(ahdr, x + ui_s(10), y + ui_s(4), 11, all_sel ? COL_GREEN : COL_TEXT);
+
+                    char cbtn_lbl[72];
+                    if (army->commander_id > 0 && army->commander_name[0] != '\0') {
+                        snprintf(cbtn_lbl, sizeof(cbtn_lbl), "%s", army->commander_name);
+                    } else {
+                        snprintf(cbtn_lbl, sizeof(cbtn_lbl), "%s", i18n_t("No cmdr", "Без ком."));
+                    }
+                    Rectangle cbtn = {(float)(x + ui_s(10)), (float)(y + ui_s(20)),
+                                      (float)(w - ui_s(154)), (float)ui_s(16)};
+                    if (!g_modal_block && CheckCollisionPointRec(mouse, cbtn)) {
+                        if (army->commander_id > 0) {
+                            snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                                     "%s | ATK +%.0f%% DEF +%.0f%% SPD +%.0f%% SUP +%.0f%%",
+                                     army->commander_name,
+                                     army->attack_bonus * 100.0,
+                                     army->defense_bonus * 100.0,
+                                     army->speed_bonus * 100.0,
+                                     army->supply_bonus * 100.0);
+                        } else {
+                            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                                     i18n_t("Click to assign commander", "Клик — назначить командующего"));
+                        }
+                    }
+                    if (ui_button(cbtn, cbtn_lbl, army->commander_id > 0) && raw) {
+                        int next_cmdr = 0;
+                        if (g_commander_count > 0) {
+                            int cur_idx = -1;
+                            for (int c = 0; c < g_commander_count; c++) {
+                                if (g_commanders[c].id == army->commander_id) {
+                                    cur_idx = c;
+                                    break;
+                                }
+                            }
+                            if (cur_idx + 1 < g_commander_count) {
+                                next_cmdr = g_commanders[cur_idx + 1].id;
+                            }
+                        }
+                        if (db_assign_army_commander(raw, world->player_nation.id, army->id, next_cmdr) == 0) {
+                            refresh_army_cache(db, world->player_nation.id);
+                            dirty = true;
+                        }
+                    }
+
+                    Rectangle abtn = {(float)(x + w - ui_s(134)), (float)(y + ui_s(10)),
+                                      (float)ui_s(102), (float)ui_s(20)};
+                    if (ui_button(abtn, i18n_t("Assign sel.", "Назн. выбр."), hud->selected_unit_count > 0) && raw) {
+                        if (hud->selected_unit_count > 0) {
+                            if (db_assign_units_to_army(raw, world->player_nation.id,
+                                                        hud->selected_unit_ids, hud->selected_unit_count,
+                                                        army->id) == 0) {
+                                refresh_army_cache(db, world->player_nation.id);
+                                snprintf(hud->status_msg, sizeof(hud->status_msg),
+                                         i18n_t("Assigned %d div. to %s", "Назначено %d див. в %s"),
+                                         hud->selected_unit_count, army->name);
+                                hud->status_timer = 2.5f;
+                                dirty = true;
+                            }
+                        } else {
+                            snprintf(hud->status_msg, sizeof(hud->status_msg), "%s",
+                                     i18n_t("Select divisions on the map first",
+                                            "Сначала выберите дивизии на карте"));
+                            hud->status_timer = 2.5f;
+                        }
+                    }
+
+                    Rectangle dbtn = {(float)(x + w - ui_s(26)), (float)(y + ui_s(10)),
+                                      (float)ui_s(20), (float)ui_s(20)};
+                    if (ui_button(dbtn, "X", false) && raw) {
+                        if (db_delete_army(raw, world->player_nation.id, army->id) == 0) {
+                            refresh_army_cache(db, world->player_nation.id);
+                            snprintf(hud->status_msg, sizeof(hud->status_msg), "%s",
+                                     i18n_t("Army deleted", "Армия удалена"));
+                            hud->status_timer = 2.0f;
+                            dirty = true;
+                        }
+                    }
+
+                    y += a_step;
+                }
+            }
+
+            DrawLine(x, y + ui_s(2), x + w, y + ui_s(2), COL_BORDER);
+            y += ui_s(8);
+
             ui_draw_text(i18n_t("Player Divisions (click to focus on map):",
                                 "Дивизии игрока (клик — переход на карте):"), x, y, 11, COL_TEXT_DIM);
             y += ui_s(18);
@@ -1626,6 +1992,12 @@ static bool draw_side_drawer(HudState *hud,
                     if (camera) camera->target = (Vector2){(float)p->center_x, (float)p->center_y};
                 }
 
+                int text_x = x;
+                if (u->army_id > 0) {
+                    DrawRectangle(x, y + ui_s(2), ui_s(3), ui_s(11), army_color_for_id(u->army_id));
+                    text_x = x + ui_s(7);
+                }
+
                 char line[220];
                 if (t) {
                     snprintf(line, sizeof(line), "#%d %s  %s → %s",
@@ -1637,7 +2009,7 @@ static bool draw_side_drawer(HudState *hud,
                              p ? i18n_province_name(p->name) : "?",
                              u->is_encircled ? i18n_t(" [ENC]", " [КОТЁЛ]") : "");
                 }
-                ui_draw_text(line, x, y + ui_s(1), 10, u->is_encircled ? COL_RED : COL_TEXT);
+                ui_draw_text(line, text_x, y + ui_s(1), 10, u->is_encircled ? COL_RED : COL_TEXT);
                 y += step_y;
             }
         }
@@ -2061,6 +2433,330 @@ static void draw_status_banner(const HudState *hud, int screen_w) {
     ui_draw_text(banner, bx, by, 12, col);
 }
 
+static bool draw_commander_popup(HudState *hud, HoIDB *db, const WorldSnapshot *world,
+                                 int screen_w, int screen_h, int selected_province_id,
+                                 bool toggled_this_frame) {
+    if (g_cmdr_popup_army_id <= 0) return false;
+    int army_idx = -1;
+    for (int i = 0; i < g_army_count; i++) {
+        if (g_armies[i].id == g_cmdr_popup_army_id) {
+            army_idx = i;
+            break;
+        }
+    }
+    if (army_idx < 0) {
+        g_cmdr_popup_army_id = 0;
+        return false;
+    }
+
+    const DbArmy *army = &g_armies[army_idx];
+    Rectangle r = commander_popup_rect(hud, screen_w, screen_h, selected_province_id);
+    if (r.width <= 0.0f || r.height <= 0.0f) {
+        g_cmdr_popup_army_id = 0;
+        return false;
+    }
+
+    Vector2 m = GetMousePosition();
+    if (!g_modal_block) {
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            g_cmdr_popup_army_id = 0;
+            return false;
+        }
+        if (!toggled_this_frame && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            !CheckCollisionPointRec(m, r)) {
+            g_cmdr_popup_army_id = 0;
+            return false;
+        }
+    }
+
+    DrawRectangleRec(r, COL_BG_PANEL);
+    DrawRectangleLinesEx(r, 1.5f, COL_ACCENT);
+
+    int x = (int)r.x + ui_s(8);
+    int y = (int)r.y + ui_s(6);
+    int w = (int)r.width - ui_s(16);
+    int max_y = (int)(r.y + r.height) - ui_s(6);
+
+    char hdr[128];
+    snprintf(hdr, sizeof(hdr), "%s — %s", army->name, i18n_t("Commander", "Генерал"));
+    ui_draw_text(hdr, x, y + ui_s(2), 11, COL_ACCENT);
+    if (ui_button((Rectangle){(float)(x + w - ui_s(20)), (float)y, (float)ui_s(20), (float)ui_s(18)}, "x", false)) {
+        g_cmdr_popup_army_id = 0;
+        return false;
+    }
+    y += ui_s(22);
+    DrawLine(x, y, x + w, y, COL_BORDER);
+    y += ui_s(4);
+
+    bool dirty = false;
+    sqlite3 *raw = db_raw_handle(db);
+
+    int none_h = ui_s(24);
+    Rectangle none_r = {(float)x, (float)y, (float)w, (float)none_h};
+    bool none_act = (army->commander_id <= 0);
+    bool none_hov = !g_modal_block && CheckCollisionPointRec(m, none_r);
+    DrawRectangleRec(none_r, none_act ? COL_BG_BTN_ACT : (none_hov ? COL_BG_BTN_HOV : COL_BG_CARD));
+    DrawRectangleLinesEx(none_r, 1.0f, none_act ? COL_ACCENT : COL_BORDER);
+    ui_draw_text(i18n_t("No Commander", "Без генерала"), x + ui_s(8), y + ui_s(6), 11,
+                 none_act ? COL_ACCENT : COL_TEXT_DIM);
+    if (none_hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && raw) {
+        if (db_assign_army_commander(raw, world->player_nation.id, army->id, 0) == 0) {
+            refresh_army_cache(db, world->player_nation.id);
+            snprintf(hud->status_msg, sizeof(hud->status_msg),
+                     i18n_t("Commander removed from %s", "Генерал снят с %s"), army->name);
+            hud->status_timer = 2.0f;
+            dirty = true;
+        }
+        g_cmdr_popup_army_id = 0;
+        return dirty;
+    }
+    y += none_h + ui_s(4);
+
+    int row_h = ui_s(36);
+    int step = row_h + ui_s(2);
+    int vis = (max_y - y) / (step > 1 ? step : 1);
+    if (vis < 1) vis = 1;
+    if (!g_modal_block && CheckCollisionPointRec(m, r)) {
+        float wheel = GetMouseWheelMove();
+        if (wheel != 0.0f) g_cmdr_popup_scroll -= (int)wheel;
+    }
+    int max_sc = g_commander_count > vis ? g_commander_count - vis : 0;
+    if (g_cmdr_popup_scroll < 0) g_cmdr_popup_scroll = 0;
+    if (g_cmdr_popup_scroll > max_sc) g_cmdr_popup_scroll = max_sc;
+
+    for (int i = g_cmdr_popup_scroll; i < g_commander_count && y + row_h <= max_y; i++) {
+        const DbCommander *cmdr = &g_commanders[i];
+        Rectangle row = {(float)x, (float)y, (float)w, (float)row_h};
+        bool act = (army->commander_id == cmdr->id);
+        bool hov = !g_modal_block && CheckCollisionPointRec(m, row);
+        DrawRectangleRec(row, act ? COL_BG_BTN_ACT : (hov ? COL_BG_BTN_HOV : COL_BG_CARD));
+        DrawRectangleLinesEx(row, act ? 1.5f : 1.0f, act ? COL_ACCENT : (hov ? COL_TEXT_DIM : COL_BORDER));
+
+        ui_draw_text(cmdr->name, x + ui_s(8), y + ui_s(4), 11, act ? COL_ACCENT : COL_TEXT);
+
+        const char *trait = commander_trait_label(cmdr);
+        int tw = ui_measure_text(trait, 10);
+        ui_draw_text(trait, x + w - tw - ui_s(8), y + ui_s(5), 10, COL_BLUE);
+
+        char stats[128];
+        snprintf(stats, sizeof(stats), "ATK %+.0f%%  DEF %+.0f%%  SPD %+.0f%%  SUP %+.0f%%",
+                 cmdr->attack_bonus * 100.0,
+                 cmdr->defense_bonus * 100.0,
+                 cmdr->speed_bonus * 100.0,
+                 cmdr->supply_bonus * 100.0);
+        ui_draw_text(stats, x + ui_s(8), y + ui_s(20), 10, COL_TEXT_DIM);
+
+        if (hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && raw) {
+            if (db_assign_army_commander(raw, world->player_nation.id, army->id, cmdr->id) == 0) {
+                refresh_army_cache(db, world->player_nation.id);
+                snprintf(hud->status_msg, sizeof(hud->status_msg),
+                         i18n_t("Assigned %s to %s", "Назначен %s в %s"),
+                         cmdr->name, army->name);
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            g_cmdr_popup_army_id = 0;
+            return dirty;
+        }
+        y += step;
+    }
+    return dirty;
+}
+
+static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world,
+                            int screen_w, int screen_h, int selected_province_id) {
+    if (g_army_count <= 0 && hud->selected_unit_count <= 0) {
+        g_cmdr_popup_army_id = 0;
+        return false;
+    }
+
+    Rectangle bar = army_strip_rect(hud, screen_w, screen_h, selected_province_id);
+    if (bar.width <= 0.0f || bar.height <= 0.0f) return false;
+
+    DrawRectangleRec(bar, (Color){20, 24, 30, 236});
+    DrawRectangleLinesEx(bar, 1.0f, COL_BORDER);
+
+    bool dirty = false;
+    bool toggled_popup = false;
+    sqlite3 *raw = db_raw_handle(db);
+
+    int pad = ui_s(6);
+    int gap = ui_s(6);
+    int chip_h = (int)bar.height - pad * 2 + ui_s(2);
+    int chip_y = (int)bar.y + ((int)bar.height - chip_h) / 2;
+    int chip_x = (int)bar.x + pad;
+    int plus_w = ui_s(36);
+    int max_x = (int)(bar.x + bar.width) - pad - plus_w - (g_army_count > 0 ? gap : 0);
+    int chip_w = ui_s(154);
+    Vector2 m = GetMousePosition();
+
+    for (int i = 0; i < g_army_count; i++) {
+        if (chip_x + ui_s(84) > max_x) break;
+        int w = chip_w;
+        if (chip_x + w > max_x) w = max_x - chip_x;
+
+        const DbArmy *army = &g_armies[i];
+        Color acol = map_parse_hex_color(army->color_hex);
+        bool all_sel = army_has_all_units_selected(hud, world, army->id);
+        bool popup_open_here = (g_cmdr_popup_army_id == army->id);
+        Rectangle chip = {(float)chip_x, (float)chip_y, (float)w, (float)chip_h};
+        bool chip_hov = !g_modal_block && CheckCollisionPointRec(m, chip);
+
+        DrawRectangleRec(chip, all_sel ? (Color){38, 56, 44, 242} : (chip_hov ? COL_BG_BTN_HOV : COL_BG_CARD));
+        DrawRectangleLinesEx(chip, (all_sel || popup_open_here) ? 1.5f : 1.0f,
+                             popup_open_here ? COL_ACCENT : (all_sel ? COL_GREEN : (chip_hov ? COL_ACCENT : COL_BORDER)));
+        DrawRectangle(chip_x, chip_y, ui_s(5), chip_h, acol);
+
+        bool show_add = (hud->selected_unit_count > 0);
+        int right_reserve = show_add ? ui_s(26) : ui_s(5);
+
+        Rectangle add_r = {(float)(chip_x + w - ui_s(23)), (float)(chip_y + ui_s(3)),
+                           (float)ui_s(20), (float)(chip_h - ui_s(6))};
+        bool add_hov = show_add && !g_modal_block && CheckCollisionPointRec(m, add_r);
+        if (show_add) {
+            DrawRectangleRec(add_r, add_hov ? (Color){54, 92, 62, 255} : (Color){34, 52, 40, 240});
+            DrawRectangleLinesEx(add_r, 1.0f, add_hov ? COL_ACCENT : COL_GREEN);
+            int pw = ui_measure_text("+", 12);
+            ui_draw_text("+", (int)(add_r.x + (add_r.width - (float)pw) * 0.5f),
+                         (int)(add_r.y + (add_r.height - (float)ui_s(12)) * 0.5f), 12, COL_GREEN);
+        }
+
+        char top[80];
+        snprintf(top, sizeof(top), "%s", army->name);
+        ui_draw_text(top, chip_x + ui_s(9), chip_y + ui_s(3), 10, all_sel ? COL_GREEN : COL_TEXT);
+
+        char cbuf[16];
+        snprintf(cbuf, sizeof(cbuf), "%d", army->unit_count);
+        int cw = ui_measure_text(cbuf, 10);
+        ui_draw_text(cbuf, chip_x + w - cw - right_reserve, chip_y + ui_s(3), 10, COL_ACCENT);
+
+        int gen_w = w - ui_s(12) - right_reserve;
+        if (gen_w < ui_s(36)) gen_w = ui_s(36);
+        Rectangle gen_r = {(float)(chip_x + ui_s(8)), (float)(chip_y + ui_s(17)),
+                           (float)gen_w, (float)ui_s(18)};
+        bool gen_hov = !g_modal_block && CheckCollisionPointRec(m, gen_r);
+        DrawRectangleRec(gen_r, popup_open_here ? COL_BG_BTN_ACT : (gen_hov ? COL_BG_BTN_HOV : COL_BG_BTN));
+        DrawRectangleLinesEx(gen_r, 1.0f, popup_open_here ? COL_ACCENT : (gen_hov ? COL_ACCENT : COL_BORDER));
+
+        const char *gen_lbl = (army->commander_id > 0 && army->commander_name[0] != '\0')
+                                  ? commander_short_name(army->commander_name)
+                                  : "GEN";
+        int gw = ui_measure_text(gen_lbl, 9);
+        int gx = (int)(gen_r.x + (gen_r.width - (float)gw) * 0.5f);
+        if (gx < (int)gen_r.x + ui_s(3)) gx = (int)gen_r.x + ui_s(3);
+        ui_draw_text(gen_lbl, gx, (int)gen_r.y + (ui_s(18) - ui_s(9)) / 2, 9,
+                     army->commander_id > 0 ? COL_ACCENT : COL_TEXT_DIM);
+
+        if (add_hov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                     i18n_t("Add %d selected division(s) to %s",
+                            "Добавить %d выбр. див. в %s"),
+                     hud->selected_unit_count, army->name);
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && raw) {
+                if (db_assign_units_to_army(raw, world->player_nation.id,
+                                            hud->selected_unit_ids, hud->selected_unit_count,
+                                            army->id) == 0) {
+                    refresh_army_cache(db, world->player_nation.id);
+                    snprintf(hud->status_msg, sizeof(hud->status_msg),
+                             i18n_t("Added %d div. to %s", "Добавлено %d див. в %s"),
+                             hud->selected_unit_count, army->name);
+                    hud->status_timer = 2.5f;
+                    dirty = true;
+                }
+            }
+        } else if (gen_hov) {
+            if (army->commander_id > 0) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                         "%s | ATK %+.0f%% DEF %+.0f%% SPD %+.0f%% SUP %+.0f%%",
+                         army->commander_name,
+                         army->attack_bonus * 100.0,
+                         army->defense_bonus * 100.0,
+                         army->speed_bonus * 100.0,
+                         army->supply_bonus * 100.0);
+            } else {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Click to assign commander", "Клик — выбрать генерала"));
+            }
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (g_cmdr_popup_army_id == army->id) {
+                    g_cmdr_popup_army_id = 0;
+                } else {
+                    g_cmdr_popup_army_id = army->id;
+                    g_cmdr_popup_anchor_x = chip_x;
+                    g_cmdr_popup_scroll = 0;
+                }
+                toggled_popup = true;
+            }
+        } else if (chip_hov) {
+            if (show_add) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                         i18n_t("%s (%d) | LMB: select | RMB: add %d div.",
+                                "%s (%d) | ЛКМ: выбрать | ПКМ: добавить %d див."),
+                         army->name, army->unit_count, hud->selected_unit_count);
+            } else if (army->commander_id > 0) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                         "%s (%d) | %s | ATK %+.0f%% DEF %+.0f%% SPD %+.0f%%",
+                         army->name, army->unit_count, army->commander_name,
+                         army->attack_bonus * 100.0,
+                         army->defense_bonus * 100.0,
+                         army->speed_bonus * 100.0);
+            } else {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                         i18n_t("%s (%d) — click to select divisions",
+                                "%s (%d) — клик: выбрать дивизии"),
+                         army->name, army->unit_count);
+            }
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                select_army_units(hud, world, army->id);
+            } else if (show_add && IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && raw) {
+                if (db_assign_units_to_army(raw, world->player_nation.id,
+                                            hud->selected_unit_ids, hud->selected_unit_count,
+                                            army->id) == 0) {
+                    refresh_army_cache(db, world->player_nation.id);
+                    snprintf(hud->status_msg, sizeof(hud->status_msg),
+                             i18n_t("Added %d div. to %s", "Добавлено %d див. в %s"),
+                             hud->selected_unit_count, army->name);
+                    hud->status_timer = 2.5f;
+                    dirty = true;
+                }
+            }
+        }
+
+        chip_x += w + gap;
+    }
+
+    Rectangle plus_r = {(float)(bar.x + bar.width - (float)pad - (float)plus_w),
+                        (float)chip_y, (float)plus_w, (float)chip_h};
+    bool plus_hov = !g_modal_block && CheckCollisionPointRec(m, plus_r);
+    DrawRectangleRec(plus_r, plus_hov ? (Color){54, 92, 62, 255} : COL_BG_BTN);
+    DrawRectangleLinesEx(plus_r, 1.0f, plus_hov ? COL_ACCENT : COL_GREEN);
+    int pw = ui_measure_text("+", 18);
+    ui_draw_text("+", (int)(plus_r.x + (plus_r.width - (float)pw) * 0.5f),
+                 (int)(plus_r.y + (plus_r.height - (float)ui_s(18)) * 0.5f), 18,
+                 plus_hov ? COL_ACCENT : COL_GREEN);
+    if (plus_hov) {
+        if (hud->selected_unit_count > 0) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                     i18n_t("New Army with %d selected division(s)",
+                            "Новая армия с %d выбр. див."),
+                     hud->selected_unit_count);
+        } else {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                     i18n_t("New Army", "Новая армия"));
+        }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            if (create_new_army_with_selection(hud, db, world->player_nation.id, true)) {
+                dirty = true;
+            }
+        }
+    }
+
+    if (draw_commander_popup(hud, db, world, screen_w, screen_h, selected_province_id, toggled_popup)) {
+        dirty = true;
+    }
+    return dirty;
+}
+
 static void draw_bottom_right_hint(const WorldSnapshot *world,
                                    int hovered_province_id,
                                    int screen_w,
@@ -2329,6 +3025,10 @@ bool hud_update_and_draw(HudState *hud,
     }
 
     g_modal_block = hud->modal_active;
+    if (world && world->player_nation.id > 0 &&
+        (g_army_nation_id != world->player_nation.id || dirty)) {
+        refresh_army_cache(db, world->player_nation.id);
+    }
     map_render_set_build_mode(hud->active_build_type);
     draw_top_bars(hud, world, sw);
     draw_status_banner(hud, sw);
@@ -2344,6 +3044,9 @@ bool hud_update_and_draw(HudState *hud,
     }
     draw_war_notification_and_popup(hud, world, sw, sh);
     draw_map_mode_rail(hud, sw, sh);
+    if (draw_army_strip(hud, db, world, sw, sh, *selected_province_id)) {
+        dirty = true;
+    }
     draw_bottom_right_hint(world, hovered_province_id, sw, sh);
     draw_tooltip(sw);
     g_modal_block = false;

@@ -977,6 +977,7 @@ void map_render_labels(const WorldSnapshot *world,
         int encircled_total = 0;
         int moving_total = 0;
         int has_selected_unit = 0;
+        int has_army_unit = 0;
         int unit_nation_id = p->controller_id;
         const char *lead_code = "INF";
 
@@ -989,6 +990,7 @@ void map_render_labels(const WorldSnapshot *world,
                 unit_nation_id = world->units[u].nation_id;
                 if (world->units[u].is_encircled) encircled_total++;
                 if (world->units[u].target_province_id > 0) moving_total++;
+                if (world->units[u].army_id > 0) has_army_unit = 1;
                 if (unit_is_selected(world->units[u].id, selected_unit_ids, selected_unit_count)) {
                     has_selected_unit = 1;
                 }
@@ -1032,6 +1034,12 @@ void map_render_labels(const WorldSnapshot *world,
                           : (moving_total > 0 ? (Color){132, 196, 138, 255}
                                               : (Color){135, 146, 160, 220}));
             DrawRectangleLinesEx(box, 1.0f, outline);
+
+            if (has_army_unit && !masked_badge) {
+                float dot = (float)ui_s(4);
+                DrawRectangle((int)(box.x + box.width - dot - 1.0f), (int)(box.y + 1.0f),
+                              (int)dot, (int)dot, (Color){229, 192, 123, 255});
+            }
 
             int pad_l = ui_s(4);
             int tx = (int)(box.x + (float)pad_l + (bw - (float)pad_l - (float)nw) * 0.5f);

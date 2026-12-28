@@ -366,6 +366,27 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "    progress REAL NOT NULL DEFAULT 0.0,"
         "    PRIMARY KEY (nation_id, tech_code)"
         ");");
+    exec_simple(db,
+        "CREATE TABLE IF NOT EXISTS commanders ("
+        "    id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    name TEXT NOT NULL,"
+        "    attack_bonus REAL NOT NULL DEFAULT 0.0,"
+        "    defense_bonus REAL NOT NULL DEFAULT 0.0,"
+        "    speed_bonus REAL NOT NULL DEFAULT 0.0,"
+        "    supply_bonus REAL NOT NULL DEFAULT 0.0"
+        ");"
+        "CREATE TABLE IF NOT EXISTS armies ("
+        "    id INTEGER PRIMARY KEY AUTOINCREMENT,"
+        "    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    commander_id INTEGER REFERENCES commanders(id) ON DELETE SET NULL,"
+        "    name TEXT NOT NULL,"
+        "    color_hex TEXT NOT NULL DEFAULT '#D4A843'"
+        ");"
+        "CREATE INDEX IF NOT EXISTS idx_commanders_nation_id ON commanders(nation_id);"
+        "CREATE INDEX IF NOT EXISTS idx_armies_nation_id ON armies(nation_id);");
+    ensure_column_exists(db, "units", "army_id", "INTEGER REFERENCES armies(id) ON DELETE SET NULL");
+    exec_simple(db, "CREATE INDEX IF NOT EXISTS idx_units_army_id ON units(army_id);");
 
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, "SELECT COUNT(*) FROM nations;", -1, &stmt, NULL) != SQLITE_OK) {
@@ -969,7 +990,7 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
         "COALESCE(u.target_province_id, 0), u.move_progress, u.org, ut.max_org, "
         "u.hp, ut.max_hp, u.equip_ratio, ut.attack, ut.defense, ut.soft_attack, ut.soft_defense, "
         "ut.hard_attack, ut.hard_defense, ut.req_inf_kit, ut.req_truck, ut.req_tank, "
-        "ut.speed, u.is_encircled "
+        "ut.speed, u.is_encircled, COALESCE(u.army_id, 0) "
         "FROM units u "
         "JOIN unit_templates ut ON ut.id = u.template_id "
         "ORDER BY u.id;";
@@ -1010,6 +1031,7 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
             u->req_tank = sqlite3_column_int(stmt, 20);
             u->speed = sqlite3_column_double(stmt, 21);
             u->is_encircled = sqlite3_column_int(stmt, 22);
+            u->army_id = sqlite3_column_int(stmt, 23);
             count++;
         }
     }
@@ -2104,4 +2126,233 @@ int db_set_nation_tech(sqlite3 *db, int nation_id, const char *tech_code, int le
     int rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_load_commanders(sqlite3 *db, int nation_id, DbCommander *out, int max_count, int *out_count) {
+    if (!db || nation_id <= 0 || !out_count || max_count < 0 || (max_count > 0 && !out)) {
+        return -1;
+    }
+    *out_count = 0;
+    if (max_count == 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT id, nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus "
+        "FROM commanders WHERE nation_id = ?1 ORDER BY id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbCommander *c = &out[count++];
+            memset(c, 0, sizeof(*c));
+            c->id = sqlite3_column_int(stmt, 0);
+            c->nation_id = sqlite3_column_int(stmt, 1);
+            copy_str(c->name, sizeof(c->name), sqlite3_column_text(stmt, 2));
+            c->attack_bonus = sqlite3_column_double(stmt, 3);
+            c->defense_bonus = sqlite3_column_double(stmt, 4);
+            c->speed_bonus = sqlite3_column_double(stmt, 5);
+            c->supply_bonus = sqlite3_column_double(stmt, 6);
+        } else {
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_armies(sqlite3 *db, int nation_id, DbArmy *out, int max_count, int *out_count) {
+    if (!db || nation_id <= 0 || !out_count || max_count < 0 || (max_count > 0 && !out)) {
+        return -1;
+    }
+    *out_count = 0;
+    if (max_count == 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT a.id, a.nation_id, COALESCE(a.commander_id, 0), COALESCE(c.name, ''), "
+        "       a.name, a.color_hex, "
+        "       COALESCE(c.attack_bonus, 0.0), COALESCE(c.defense_bonus, 0.0), "
+        "       COALESCE(c.speed_bonus, 0.0), COALESCE(c.supply_bonus, 0.0), "
+        "       (SELECT COUNT(*) FROM units u WHERE u.army_id = a.id) "
+        "FROM armies a "
+        "LEFT JOIN commanders c ON c.id = a.commander_id "
+        "WHERE a.nation_id = ?1 "
+        "ORDER BY a.id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbArmy *a = &out[count++];
+            memset(a, 0, sizeof(*a));
+            a->id = sqlite3_column_int(stmt, 0);
+            a->nation_id = sqlite3_column_int(stmt, 1);
+            a->commander_id = sqlite3_column_int(stmt, 2);
+            copy_str(a->commander_name, sizeof(a->commander_name), sqlite3_column_text(stmt, 3));
+            copy_str(a->name, sizeof(a->name), sqlite3_column_text(stmt, 4));
+            copy_str(a->color_hex, sizeof(a->color_hex), sqlite3_column_text(stmt, 5));
+            a->attack_bonus = sqlite3_column_double(stmt, 6);
+            a->defense_bonus = sqlite3_column_double(stmt, 7);
+            a->speed_bonus = sqlite3_column_double(stmt, 8);
+            a->supply_bonus = sqlite3_column_double(stmt, 9);
+            a->unit_count = sqlite3_column_int(stmt, 10);
+        } else {
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_create_army(sqlite3 *db, int nation_id, const char *name, const char *color_hex, int *out_army_id) {
+    if (!db || nation_id <= 0 || !name || name[0] == '\0') {
+        return -1;
+    }
+    const char *color = (color_hex && color_hex[0] != '\0') ? color_hex : "#D4A843";
+    const char *sql = "INSERT INTO armies (nation_id, name, color_hex) VALUES (?1, ?2, ?3);";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, name, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 3, color, -1, SQLITE_STATIC);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        return -1;
+    }
+    if (out_army_id) {
+        *out_army_id = (int)sqlite3_last_insert_rowid(db);
+    }
+    return 0;
+}
+
+int db_delete_army(sqlite3 *db, int nation_id, int army_id) {
+    if (!db || nation_id <= 0 || army_id <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE units SET army_id = NULL WHERE nation_id = ?1 AND army_id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_int(stmt, 2, army_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        return -1;
+    }
+    if (sqlite3_prepare_v2(db,
+            "DELETE FROM armies WHERE id = ?1 AND nation_id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, army_id);
+    sqlite3_bind_int(stmt, 2, nation_id);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_assign_army_commander(sqlite3 *db, int nation_id, int army_id, int commander_id) {
+    if (!db || nation_id <= 0 || army_id <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (commander_id > 0) {
+        if (sqlite3_prepare_v2(db,
+                "SELECT 1 FROM commanders WHERE id = ?1 AND nation_id = ?2;",
+                -1, &stmt, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_int(stmt, 1, commander_id);
+        sqlite3_bind_int(stmt, 2, nation_id);
+        int found = (sqlite3_step(stmt) == SQLITE_ROW);
+        sqlite3_finalize(stmt);
+        if (!found) {
+            return -1;
+        }
+    }
+    const char *sql = "UPDATE armies SET commander_id = ?1 WHERE id = ?2 AND nation_id = ?3;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    if (commander_id <= 0) {
+        sqlite3_bind_null(stmt, 1);
+    } else {
+        sqlite3_bind_int(stmt, 1, commander_id);
+    }
+    sqlite3_bind_int(stmt, 2, army_id);
+    sqlite3_bind_int(stmt, 3, nation_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_assign_units_to_army(sqlite3 *db, int nation_id, const int *unit_ids, int unit_count, int army_id) {
+    if (!db || nation_id <= 0 || unit_count < 0 || (unit_count > 0 && !unit_ids)) {
+        return -1;
+    }
+    if (unit_count == 0) {
+        return 0;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (army_id > 0) {
+        if (sqlite3_prepare_v2(db,
+                "SELECT 1 FROM armies WHERE id = ?1 AND nation_id = ?2;",
+                -1, &stmt, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_int(stmt, 1, army_id);
+        sqlite3_bind_int(stmt, 2, nation_id);
+        int found = (sqlite3_step(stmt) == SQLITE_ROW);
+        sqlite3_finalize(stmt);
+        if (!found) {
+            return -1;
+        }
+    }
+    const char *sql = "UPDATE units SET army_id = ?1 WHERE id = ?2 AND nation_id = ?3;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    for (int i = 0; i < unit_count; i++) {
+        if (unit_ids[i] <= 0) {
+            continue;
+        }
+        sqlite3_reset(stmt);
+        sqlite3_clear_bindings(stmt);
+        if (army_id <= 0) {
+            sqlite3_bind_null(stmt, 1);
+        } else {
+            sqlite3_bind_int(stmt, 1, army_id);
+        }
+        sqlite3_bind_int(stmt, 2, unit_ids[i]);
+        sqlite3_bind_int(stmt, 3, nation_id);
+        if (sqlite3_step(stmt) != SQLITE_DONE) {
+            sqlite3_finalize(stmt);
+            return -1;
+        }
+    }
+    sqlite3_finalize(stmt);
+    return 0;
 }
