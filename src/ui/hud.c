@@ -49,7 +49,26 @@ static int g_army_count = 0;
 static DbCommander g_commanders[HUD_MAX_COMMANDERS];
 static int g_commander_count = 0;
 static ArmyFrontline g_army_frontlines[HUD_MAX_FRONTLINES];
+static int g_army_autoplan[HUD_MAX_FRONTLINES];
 static int g_army_frontline_count = 0;
+
+static void sync_army_frontline_after_assign(HoIDB *db, int nation_id, int army_id, HudState *hud) {
+    for (int fi = 0; fi < g_army_frontline_count; fi++) {
+        if (g_army_frontlines[fi].army_id == army_id &&
+            g_army_frontlines[fi].target_nation_id > 0) {
+            if (g_army_autoplan[fi]) {
+                engine_advance_army_frontline(db, nation_id, army_id,
+                                              g_army_frontlines[fi].target_nation_id,
+                                              hud->status_msg, sizeof(hud->status_msg));
+            } else {
+                engine_distribute_army_to_frontline(db, nation_id, army_id,
+                                                    g_army_frontlines[fi].target_nation_id,
+                                                    hud->status_msg, sizeof(hud->status_msg));
+            }
+            return;
+        }
+    }
+}
 static int g_army_nation_id = 0;
 static int g_army_list_scroll = 0;
 static int g_cmdr_popup_army_id = 0;
@@ -81,23 +100,50 @@ void hud_set_army_frontline(int army_id, int target_nation_id) {
         if (idx >= 0) {
             for (int i = idx; i < g_army_frontline_count - 1; i++) {
                 g_army_frontlines[i] = g_army_frontlines[i + 1];
+                g_army_autoplan[i] = g_army_autoplan[i + 1];
             }
             g_army_frontline_count--;
+            g_army_autoplan[g_army_frontline_count] = 0;
         }
         return;
     }
     const char *hex = army_color_hex_for_id(army_id);
     if (idx >= 0) {
+        if (g_army_frontlines[idx].target_nation_id != target_nation_id) {
+            g_army_autoplan[idx] = 0;
+        }
         g_army_frontlines[idx].target_nation_id = target_nation_id;
         snprintf(g_army_frontlines[idx].color_hex,
                  sizeof(g_army_frontlines[idx].color_hex), "%s", hex);
         return;
     }
     if (g_army_frontline_count < HUD_MAX_FRONTLINES) {
-        ArmyFrontline *fl = &g_army_frontlines[g_army_frontline_count++];
+        ArmyFrontline *fl = &g_army_frontlines[g_army_frontline_count];
+        g_army_autoplan[g_army_frontline_count] = 0;
+        g_army_frontline_count++;
         fl->army_id = army_id;
         fl->target_nation_id = target_nation_id;
         snprintf(fl->color_hex, sizeof(fl->color_hex), "%s", hex);
+    }
+}
+
+void hud_step_army_autoplans(HoIDB *db, int nation_id, HudState *hud) {
+    if (!db || nation_id <= 0) return;
+    for (int i = 0; i < g_army_frontline_count; i++) {
+        if (!g_army_autoplan[i]) continue;
+        char msg[96] = {0};
+        int res = engine_advance_army_frontline(
+            db, nation_id,
+            g_army_frontlines[i].army_id,
+            g_army_frontlines[i].target_nation_id,
+            msg, (int)sizeof(msg));
+        if (res == -1) {
+            g_army_autoplan[i] = 0;
+            if (hud && msg[0] != '\0') {
+                snprintf(hud->status_msg, sizeof(hud->status_msg), "%s", msg);
+                hud->status_timer = 2.5f;
+            }
+        }
     }
 }
 
@@ -108,6 +154,7 @@ static void refresh_army_cache(HoIDB *db, int nation_id) {
         g_cmdr_popup_army_id = 0;
         g_cmdr_popup_scroll = 0;
         g_army_frontline_count = 0;
+        memset(g_army_autoplan, 0, sizeof(g_army_autoplan));
     }
     g_army_nation_id = nation_id;
     if (!db || nation_id <= 0) return;
@@ -406,6 +453,7 @@ void hud_init(HudState *hud) {
     g_cmdr_popup_army_id = 0;
     g_cmdr_popup_scroll = 0;
     g_army_frontline_count = 0;
+    memset(g_army_autoplan, 0, sizeof(g_army_autoplan));
 }
 
 void hud_select_province_units(HudState *hud, const WorldSnapshot *world, int province_id) {
@@ -1984,6 +2032,7 @@ static bool draw_side_drawer(HudState *hud,
                                 snprintf(hud->status_msg, sizeof(hud->status_msg),
                                          i18n_t("Assigned %d div. to %s", "Назначено %d див. в %s"),
                                          hud->selected_unit_count, army->name);
+                                sync_army_frontline_after_assign(db, world->player_nation.id, army->id, hud);
                                 hud->status_timer = 2.5f;
                                 dirty = true;
                             }
@@ -1999,6 +2048,7 @@ static bool draw_side_drawer(HudState *hud,
                                       (float)ui_s(20), (float)ui_s(20)};
                     if (ui_button(dbtn, "X", false) && raw) {
                         if (db_delete_army(raw, world->player_nation.id, army->id) == 0) {
+                            hud_set_army_frontline(army->id, 0);
                             refresh_army_cache(db, world->player_nation.id);
                             snprintf(hud->status_msg, sizeof(hud->status_msg), "%s",
                                      i18n_t("Army deleted", "Армия удалена"));
@@ -2699,8 +2749,10 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
         int btn_y = chip_y + ui_s(20);
         int btn_h = ui_s(20);
         int fl_w = ui_s(26);
+        int go_w = fl_has ? ui_s(26) : 0;
         int fl_gap = ui_s(4);
-        int gen_w = w - ui_s(12) - right_reserve - fl_w - fl_gap;
+        int go_reserve = fl_has ? (go_w + fl_gap) : 0;
+        int gen_w = w - ui_s(12) - right_reserve - fl_w - fl_gap - go_reserve;
         if (gen_w < ui_s(32)) gen_w = ui_s(32);
 
         Rectangle gen_r = {(float)(chip_x + ui_s(8)), (float)btn_y,
@@ -2732,6 +2784,22 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
         ui_draw_text("FL", (int)(fl_r.x + (fl_r.width - (float)flw) * 0.5f),
                      (int)fl_r.y + (btn_h - ui_s(9)) / 2, 9, fl_fg);
 
+        bool go_on = (fl_has && g_army_autoplan[fl_idx] != 0);
+        Rectangle go_r = {fl_r.x + fl_r.width + (float)fl_gap, (float)btn_y,
+                          (float)go_w, (float)btn_h};
+        bool go_hov = fl_has && !g_modal_block && CheckCollisionPointRec(m, go_r);
+        if (fl_has) {
+            Color go_bg = go_on ? (Color){40, 88, 48, 250}
+                                : (go_hov ? COL_BG_BTN_HOV : COL_BG_BTN);
+            Color go_bdr = go_hov ? COL_ACCENT : (go_on ? COL_GREEN : COL_BORDER);
+            Color go_fg = go_on ? COL_GREEN : COL_TEXT_DIM;
+            DrawRectangleRec(go_r, go_bg);
+            DrawRectangleLinesEx(go_r, go_on ? 1.5f : 1.0f, go_bdr);
+            int gow = ui_measure_text("GO", 9);
+            ui_draw_text("GO", (int)(go_r.x + (go_r.width - (float)gow) * 0.5f),
+                         (int)go_r.y + (btn_h - ui_s(9)) / 2, 9, go_fg);
+        }
+
         if (add_hov) {
             snprintf(g_tooltip_text, sizeof(g_tooltip_text),
                      i18n_t("Add %d selected division(s) to %s",
@@ -2745,8 +2813,34 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
                     snprintf(hud->status_msg, sizeof(hud->status_msg),
                              i18n_t("Added %d div. to %s", "Добавлено %d див. в %s"),
                              hud->selected_unit_count, army->name);
+                    sync_army_frontline_after_assign(db, world->player_nation.id, army->id, hud);
                     hud->status_timer = 2.5f;
                     dirty = true;
+                }
+            }
+        } else if (go_hov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                     i18n_t("Auto-advance plan (on/off)",
+                            "Автоплан наступления (вкл/выкл)"));
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                if (go_on) {
+                    g_army_autoplan[fl_idx] = 0;
+                    snprintf(hud->status_msg, sizeof(hud->status_msg),
+                             i18n_t("Autoplan stopped for %s", "Автоплан %s выключен"),
+                             army->name);
+                    hud->status_timer = 2.0f;
+                } else {
+                    int target_id = g_army_frontlines[fl_idx].target_nation_id;
+                    int res = engine_advance_army_frontline(
+                        db, world->player_nation.id, army->id, target_id,
+                        hud->status_msg, (int)sizeof(hud->status_msg));
+                    hud->status_timer = 3.0f;
+                    if (res >= 0) {
+                        g_army_autoplan[fl_idx] = 1;
+                        dirty = true;
+                    } else {
+                        g_army_autoplan[fl_idx] = 0;
+                    }
                 }
             }
         } else if (fl_hov) {
@@ -2832,6 +2926,7 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
                     snprintf(hud->status_msg, sizeof(hud->status_msg),
                              i18n_t("Added %d div. to %s", "Добавлено %d див. в %s"),
                              hud->selected_unit_count, army->name);
+                    sync_army_frontline_after_assign(db, world->player_nation.id, army->id, hud);
                     hud->status_timer = 2.5f;
                     dirty = true;
                 }

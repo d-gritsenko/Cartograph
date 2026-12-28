@@ -18,7 +18,7 @@ typedef struct {
 static UiLang g_lang = LANG_RU;
 static float g_ui_scale = 1.0f;
 static char g_font_path[256] = {0};
-static int g_codepoints[512];
+static int g_codepoints[768];
 static int g_cp_count = 0;
 static FontCacheSlot g_font_cache[FONT_CACHE_MAX];
 
@@ -71,6 +71,7 @@ void i18n_init(void) {
     }
 
     for (int cp = 0x0020; cp <= 0x007E; cp++) g_codepoints[g_cp_count++] = cp;
+    for (int cp = 0x00C0; cp <= 0x017F; cp++) g_codepoints[g_cp_count++] = cp;
     for (int cp = 0x0400; cp <= 0x04FF; cp++) g_codepoints[g_cp_count++] = cp;
     const int extra[] = {0x00AB, 0x00BB, 0x2013, 0x2014, 0x2022, 0x2192, 0x2190, 0x00B0};
     for (size_t i = 0; i < sizeof(extra) / sizeof(extra[0]); i++) {

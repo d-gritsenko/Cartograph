@@ -575,6 +575,67 @@ int main(void) {
     assert(fl_moving == 4);
     db_close(fl_db);
 
+    HoIDB *adv_db = NULL;
+    assert(db_open(&adv_db, ":memory:") == 0);
+    assert(db_init_world(adv_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation adv_ger = {0}, adv_pol = {0}, adv_swe = {0};
+    assert(db_get_nation_by_tag(adv_db, "GER", &adv_ger) == 0);
+    assert(db_get_nation_by_tag(adv_db, "POL", &adv_pol) == 0);
+    assert(db_get_nation_by_tag(adv_db, "SWE", &adv_swe) == 0);
+    sqlite3 *adv_conn = db_raw_handle(adv_db);
+    assert(sqlite3_exec(adv_conn,
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 18, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 18, NULL, 0.0, 60.0, 100.0, 1.0, 1),"
+        "(1, 1, 18, NULL, 0.0, 5.0, 100.0, 1.0, 0),"
+        "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    DbUnit adv_units[16];
+    int adv_ucnt = 0;
+    assert(db_load_units(adv_db, adv_units, 16, &adv_ucnt) == 0);
+    assert(adv_ucnt == 4);
+    int adv_uids[4];
+    int uid_ready = 0, uid_enc = 0, uid_low_org = 0, uid_rear = 0;
+    for (int i = 0; i < 4; i++) {
+        adv_uids[i] = adv_units[i].id;
+        if (adv_units[i].province_id == 16) uid_rear = adv_units[i].id;
+        else if (adv_units[i].is_encircled) uid_enc = adv_units[i].id;
+        else if (adv_units[i].org < 10.0) uid_low_org = adv_units[i].id;
+        else uid_ready = adv_units[i].id;
+    }
+    assert(uid_ready > 0 && uid_enc > 0 && uid_low_org > 0 && uid_rear > 0);
+    int adv_army_id = 0;
+    assert(db_create_army(adv_conn, adv_ger.id, "Assault Army", "#C94A38", &adv_army_id) == 0);
+    assert(db_assign_units_to_army(adv_conn, adv_ger.id, adv_uids, 4, adv_army_id) == 0);
+    assert(engine_advance_army_frontline(adv_db, adv_ger.id, adv_army_id, adv_swe.id, msg, (int)sizeof(msg)) == -1);
+    int adv_orders = engine_advance_army_frontline(adv_db, adv_ger.id, adv_army_id, adv_pol.id, msg, (int)sizeof(msg));
+    assert(adv_orders == 2);
+    assert(db_load_units(adv_db, adv_units, 16, &adv_ucnt) == 0);
+    DbProvince adv_provs[128];
+    int adv_pcnt = 0;
+    assert(db_load_provinces(adv_db, adv_provs, 128, &adv_pcnt) == 0);
+    for (int i = 0; i < adv_ucnt; i++) {
+        if (adv_units[i].id == uid_ready) {
+            assert(adv_units[i].target_province_id > 0);
+            int target_ctrl = 0;
+            for (int p = 0; p < adv_pcnt; p++) {
+                if (adv_provs[p].id == adv_units[i].target_province_id) {
+                    target_ctrl = adv_provs[p].controller_id;
+                    break;
+                }
+            }
+            assert(target_ctrl == adv_pol.id);
+        } else if (adv_units[i].id == uid_enc) {
+            assert(adv_units[i].target_province_id == 0);
+        } else if (adv_units[i].id == uid_low_org) {
+            assert(adv_units[i].target_province_id == 0);
+        } else if (adv_units[i].id == uid_rear) {
+            assert(adv_units[i].target_province_id > 0);
+        }
+    }
+    db_close(adv_db);
+
     HoIDB *ad_db = NULL;
     assert(db_open(&ad_db, ":memory:") == 0);
     assert(db_init_world(ad_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);

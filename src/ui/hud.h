@@ -80,6 +80,7 @@ bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int s
                      int selected_province_id);
 void hud_select_province_units(HudState *hud, const WorldSnapshot *world, int province_id);
 void hud_set_army_frontline(int army_id, int target_nation_id);
+void hud_step_army_autoplans(HoIDB *db, int nation_id, HudState *hud);
 void hud_sync_events(HudState *hud, const WorldSnapshot *world, bool initial_load);
 bool hud_update_and_draw(HudState *hud,
                          HoIDB *db,

@@ -2494,6 +2494,201 @@ int engine_distribute_army_to_frontline(HoIDB *db,
     return 0;
 }
 
+int engine_advance_army_frontline(HoIDB *db,
+                                  int nation_id,
+                                  int army_id,
+                                  int target_nation_id,
+                                  char *msg,
+                                  int msg_len) {
+    if (!db || nation_id <= 0 || army_id <= 0 || target_nation_id <= 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Invalid advance parameters", "Неверные параметры наступления"));
+        }
+        return -1;
+    }
+
+    char rel[16] = {0};
+    if (db_get_diplomacy_relation(db, nation_id, target_nation_id, rel, sizeof(rel)) != 0 ||
+        strcmp(rel, "WAR") != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Not at war with target nation", "Нет войны с выбранной страной"));
+        }
+        return -1;
+    }
+
+    DbProvince provs[128];
+    int prov_count = 0;
+    DbNeighbor neighbors[512];
+    int neighbor_count = 0;
+    DbUnit units[512];
+    int unit_count = 0;
+    if (db_load_provinces(db, provs, 128, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0 ||
+        db_load_units(db, units, 512, &unit_count) != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Failed to load map data", "Ошибка загрузки данных карты"));
+        }
+        return -1;
+    }
+
+    int front_provs[128];
+    int front_count = 0;
+    for (int i = 0; i < neighbor_count; i++) {
+        int pa = find_province_idx(provs, prov_count, neighbors[i].province_a_id);
+        int pb = find_province_idx(provs, prov_count, neighbors[i].province_b_id);
+        if (pa < 0 || pb < 0) continue;
+
+        int cand = 0;
+        if (provs[pa].controller_id == nation_id && provs[pb].controller_id == target_nation_id) {
+            cand = provs[pa].id;
+        } else if (provs[pb].controller_id == nation_id && provs[pa].controller_id == target_nation_id) {
+            cand = provs[pb].id;
+        }
+        if (cand <= 0) continue;
+
+        bool dup = false;
+        for (int k = 0; k < front_count; k++) {
+            if (front_provs[k] == cand) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup && front_count < 128) {
+            front_provs[front_count++] = cand;
+        }
+    }
+
+    if (front_count == 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("No shared border with target nation", "Нет общей границы с выбранной страной"));
+        }
+        return 0;
+    }
+
+    bool passable[128];
+    build_passable_mask(db, nation_id, provs, prov_count, passable);
+
+    int ordered = 0;
+    int attacking = 0;
+    int advancing = 0;
+    int eligible = 0;
+
+    for (int i = 0; i < unit_count; i++) {
+        if (units[i].nation_id != nation_id || units[i].army_id != army_id) {
+            continue;
+        }
+        if (units[i].target_province_id != 0 || units[i].is_encircled) {
+            continue;
+        }
+        if (units[i].max_org <= 0.0 || (units[i].org / units[i].max_org) < 0.25) {
+            continue;
+        }
+        eligible++;
+
+        int uid = units[i].id;
+        int src_prov = units[i].province_id;
+
+        int best_target = 0;
+        int best_defs = 0;
+        double best_def_str = 0.0;
+
+        for (int n = 0; n < neighbor_count; n++) {
+            int cand_id = 0;
+            if (neighbors[n].province_a_id == src_prov) cand_id = neighbors[n].province_b_id;
+            else if (neighbors[n].province_b_id == src_prov) cand_id = neighbors[n].province_a_id;
+            if (cand_id <= 0) continue;
+
+            int ci = find_province_idx(provs, prov_count, cand_id);
+            if (ci < 0 || provs[ci].controller_id != target_nation_id) {
+                continue;
+            }
+
+            int def_cnt = 0;
+            double def_str = 0.0;
+            for (int k = 0; k < unit_count; k++) {
+                if (units[k].province_id == cand_id && units[k].nation_id == target_nation_id) {
+                    double k_max_hp = units[k].max_hp > 1.0 ? units[k].max_hp : 100.0;
+                    double k_eff = (units[k].soft_defense + units[k].hard_defense) * 0.5;
+                    def_str += k_eff * (units[k].hp / k_max_hp) * (0.35 + 0.65 * units[k].equip_ratio);
+                    def_cnt++;
+                }
+            }
+
+            if (best_target == 0) {
+                best_target = cand_id;
+                best_defs = def_cnt;
+                best_def_str = def_str;
+            } else if (def_cnt == 0 && best_defs > 0) {
+                best_target = cand_id;
+                best_defs = 0;
+                best_def_str = 0.0;
+            } else if (def_cnt > 0 && best_defs > 0) {
+                if (def_str < best_def_str - 0.001 ||
+                    (fabs(def_str - best_def_str) <= 0.001 && def_cnt < best_defs)) {
+                    best_target = cand_id;
+                    best_defs = def_cnt;
+                    best_def_str = def_str;
+                }
+            }
+        }
+
+        if (best_target > 0) {
+            if (engine_issue_move_order(db, nation_id, &uid, 1, best_target, NULL, 0) == 0) {
+                ordered++;
+                attacking++;
+            }
+            continue;
+        }
+
+        int best_step = 0;
+        int best_len = 9999;
+        int path[128];
+        for (int f = 0; f < front_count; f++) {
+            if (front_provs[f] == src_prov) continue;
+            int plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
+                                     nation_id, passable, src_prov, front_provs[f],
+                                     true, path, 128);
+            if (plen <= 0) {
+                plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
+                                     nation_id, passable, src_prov, front_provs[f],
+                                     false, path, 128);
+            }
+            if (plen > 0 && plen < best_len) {
+                best_len = plen;
+                best_step = path[0];
+            }
+        }
+
+        if (best_step > 0 && engine_issue_move_order(db, nation_id, &uid, 1, best_step, NULL, 0) == 0) {
+            ordered++;
+            advancing++;
+        }
+    }
+
+    if (msg && msg_len > 0) {
+        if (ordered > 0) {
+            if (attacking > 0 && advancing > 0) {
+                snprintf(msg, (size_t)msg_len,
+                         et("Advance: %d attacking, %d moving to front", "Наступление: %d в атаку, %d к фронту"),
+                         attacking, advancing);
+            } else if (attacking > 0) {
+                snprintf(msg, (size_t)msg_len,
+                         et("Advance: %d div attacking", "Наступление: %d див. в атаку"),
+                         attacking);
+            } else {
+                snprintf(msg, (size_t)msg_len,
+                         et("Advance: %d div moving to front", "Наступление: %d див. к фронту"),
+                         advancing);
+            }
+        } else if (eligible == 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Advance: no ready idle divisions", "Наступление: нет готовых свободных дивизий"));
+        } else {
+            snprintf(msg, (size_t)msg_len, "%s", et("Advance: no valid target", "Наступление: нет доступных целей"));
+        }
+    }
+    return ordered;
+}
+
 static void step_ai_diplomacy(HoIDB *db,
                               int game_day,
                               const DbNation *nations,

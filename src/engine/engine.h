@@ -132,6 +132,13 @@ int engine_distribute_army_to_frontline(HoIDB *db,
                                         char *msg,
                                         int msg_len);
 
+int engine_advance_army_frontline(HoIDB *db,
+                                  int nation_id,
+                                  int army_id,
+                                  int target_nation_id,
+                                  char *msg,
+                                  int msg_len);
+
 int engine_step_day(HoIDB *db);
 
 #endif

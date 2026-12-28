@@ -583,6 +583,7 @@ int app_run(const char *db_path) {
                 tick_accum -= interval;
                 if (tick_accum > interval) tick_accum = 0.0f;
                 if (engine_step_day(db) == 0) {
+                    hud_step_army_autoplans(db, world.player_nation.id, &hud);
                     load_world_snapshot(db, &world, &hud);
                     hud_sync_events(&hud, &world, false);
                     if (active_save_path[0] != '\0' &&
