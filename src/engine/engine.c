@@ -2253,6 +2253,172 @@ int engine_distribute_army_to_frontline(HoIDB *db,
     return 0;
 }
 
+static void step_ai_diplomacy(HoIDB *db,
+                              int game_day,
+                              const DbNation *nations,
+                              int nation_count) {
+    if (!db || !nations || nation_count <= 0 || game_day % 15 != 0) {
+        return;
+    }
+
+    sqlite3 *conn = db_raw_handle(db);
+    int limit = nation_count < 32 ? nation_count : 32;
+    bool alive[32];
+    double threat[32];
+    bool has_high_threat = false;
+
+    for (int i = 0; i < limit; i++) {
+        alive[i] = false;
+        threat[i] = 0.0;
+
+        sqlite3_stmt *sp = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "SELECT COUNT(*) FROM provinces WHERE controller_id = ?1;",
+                -1, &sp, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(sp, 1, nations[i].id);
+            if (sqlite3_step(sp) == SQLITE_ROW && sqlite3_column_int(sp, 0) > 0) {
+                alive[i] = true;
+            }
+            sqlite3_finalize(sp);
+        }
+
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "SELECT threat_level FROM nation_threat WHERE nation_id = ?1;",
+                -1, &st, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(st, 1, nations[i].id);
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                threat[i] = sqlite3_column_double(st, 0);
+            }
+            sqlite3_finalize(st);
+        }
+
+        if (threat[i] >= 45.0) {
+            has_high_threat = true;
+        }
+    }
+
+    if (!has_high_threat) {
+        sqlite3_stmt *sm = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "SELECT COALESCE(MAX(threat_level), 0.0) FROM nation_threat;",
+                -1, &sm, NULL) == SQLITE_OK) {
+            if (sqlite3_step(sm) == SQLITE_ROW && sqlite3_column_double(sm, 0) >= 45.0) {
+                has_high_threat = true;
+            }
+            sqlite3_finalize(sm);
+        }
+    }
+
+    if (has_high_threat) {
+        bool allied_one = false;
+        for (int i = 0; i < limit && !allied_one; i++) {
+            if (nations[i].is_player || !alive[i] || threat[i] >= 45.0) continue;
+            for (int j = i + 1; j < limit && !allied_one; j++) {
+                if (nations[j].is_player || !alive[j] || threat[j] >= 45.0) continue;
+
+                int a = nations[i].id < nations[j].id ? nations[i].id : nations[j].id;
+                int b = nations[i].id < nations[j].id ? nations[j].id : nations[i].id;
+                char rel[16] = {0};
+                int opinion = 0;
+
+                sqlite3_stmt *sd = NULL;
+                if (sqlite3_prepare_v2(conn,
+                        "SELECT relation_type, opinion FROM diplomacy "
+                        "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+                        -1, &sd, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(sd, 1, a);
+                    sqlite3_bind_int(sd, 2, b);
+                    if (sqlite3_step(sd) == SQLITE_ROW) {
+                        const unsigned char *rt = sqlite3_column_text(sd, 0);
+                        if (rt) snprintf(rel, sizeof(rel), "%s", (const char *)rt);
+                        opinion = sqlite3_column_int(sd, 1);
+                    }
+                    sqlite3_finalize(sd);
+                }
+
+                if (strcmp(rel, "WAR") == 0 || strcmp(rel, "ALLIANCE") == 0 || opinion < 20) {
+                    continue;
+                }
+
+                sqlite3_stmt *su = NULL;
+                if (sqlite3_prepare_v2(conn,
+                        "UPDATE diplomacy SET relation_type = 'ALLIANCE', opinion = MAX(opinion, 75) "
+                        "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+                        -1, &su, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(su, 1, a);
+                    sqlite3_bind_int(su, 2, b);
+                    if (sqlite3_step(su) == SQLITE_DONE) {
+                        allied_one = true;
+                        char desc[192];
+                        snprintf(desc, sizeof(desc), "%s formed a defensive alliance with %s.",
+                                 nations[i].name, nations[j].name);
+                        log_event(db, "ALLIANCE", desc);
+                    }
+                    sqlite3_finalize(su);
+                }
+            }
+        }
+    }
+
+    bool peace_one = false;
+    for (int i = 0; i < limit && !peace_one; i++) {
+        if (nations[i].is_player || !alive[i]) continue;
+        for (int j = i + 1; j < limit && !peace_one; j++) {
+            if (nations[j].is_player || !alive[j]) continue;
+            if (nations[i].morale >= 22.0 && nations[j].morale >= 22.0) continue;
+
+            int a = nations[i].id < nations[j].id ? nations[i].id : nations[j].id;
+            int b = nations[i].id < nations[j].id ? nations[j].id : nations[i].id;
+            char rel[16] = {0};
+
+            sqlite3_stmt *sd = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "SELECT relation_type FROM diplomacy "
+                    "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+                    -1, &sd, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sd, 1, a);
+                sqlite3_bind_int(sd, 2, b);
+                if (sqlite3_step(sd) == SQLITE_ROW) {
+                    const unsigned char *rt = sqlite3_column_text(sd, 0);
+                    if (rt) snprintf(rel, sizeof(rel), "%s", (const char *)rt);
+                }
+                sqlite3_finalize(sd);
+            }
+
+            if (strcmp(rel, "WAR") != 0) continue;
+
+            sqlite3_stmt *su = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = -10 "
+                    "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+                    -1, &su, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(su, 1, a);
+                sqlite3_bind_int(su, 2, b);
+                if (sqlite3_step(su) == SQLITE_DONE) {
+                    peace_one = true;
+                    sqlite3_stmt *sh = NULL;
+                    if (sqlite3_prepare_v2(conn,
+                            "UPDATE units SET target_province_id = NULL, move_progress = 0.0 "
+                            "WHERE (nation_id = ?1 AND target_province_id IN (SELECT id FROM provinces WHERE controller_id = ?2)) "
+                            "   OR (nation_id = ?2 AND target_province_id IN (SELECT id FROM provinces WHERE controller_id = ?1));",
+                            -1, &sh, NULL) == SQLITE_OK) {
+                        sqlite3_bind_int(sh, 1, nations[i].id);
+                        sqlite3_bind_int(sh, 2, nations[j].id);
+                        sqlite3_step(sh);
+                        sqlite3_finalize(sh);
+                    }
+                    char desc[192];
+                    snprintf(desc, sizeof(desc), "%s signed white peace with %s.",
+                             nations[i].name, nations[j].name);
+                    log_event(db, "PEACE", desc);
+                }
+                sqlite3_finalize(su);
+            }
+        }
+    }
+}
+
 int engine_step_day(HoIDB *db) {
     if (!db) {
         return -1;
@@ -2819,6 +2985,8 @@ int engine_step_day(HoIDB *db) {
             db_load_provinces(db, provs, 128, &prov_count);
         }
     }
+
+    step_ai_diplomacy(db, day + 1, nations, nation_count);
 
     if (db_commit(db) != 0) {
         db_rollback(db);

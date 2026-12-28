@@ -565,6 +565,76 @@ int main(void) {
     assert(fl_moving == 4);
     db_close(fl_db);
 
+    HoIDB *ad_db = NULL;
+    assert(db_open(&ad_db, ":memory:") == 0);
+    assert(db_init_world(ad_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation ad_ger = {0}, ad_swe = {0}, ad_den = {0};
+    assert(db_get_nation_by_tag(ad_db, "GER", &ad_ger) == 0);
+    assert(db_get_nation_by_tag(ad_db, "SWE", &ad_swe) == 0);
+    assert(db_get_nation_by_tag(ad_db, "DEN", &ad_den) == 0);
+    assert(!ad_swe.is_player && !ad_den.is_player);
+    sqlite3 *ad_conn = db_raw_handle(ad_db);
+    assert(sqlite3_exec(ad_conn,
+        "UPDATE nation_threat SET threat_level = 0.0;"
+        "UPDATE diplomacy SET opinion = 0 WHERE relation_type = 'NEUTRAL';",
+        NULL, NULL, NULL) == SQLITE_OK);
+    sqlite3_stmt *ad_st = NULL;
+    assert(sqlite3_prepare_v2(ad_conn,
+        "INSERT INTO nation_threat (nation_id, threat_level, threat_delta) VALUES (?1, 55.0, 0.0) "
+        "ON CONFLICT(nation_id) DO UPDATE SET threat_level = 55.0;",
+        -1, &ad_st, NULL) == SQLITE_OK);
+    sqlite3_bind_int(ad_st, 1, ad_ger.id);
+    assert(sqlite3_step(ad_st) == SQLITE_DONE);
+    sqlite3_finalize(ad_st);
+    int ad_a = ad_swe.id < ad_den.id ? ad_swe.id : ad_den.id;
+    int ad_b = ad_swe.id < ad_den.id ? ad_den.id : ad_swe.id;
+    assert(sqlite3_prepare_v2(ad_conn,
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (?1, ?2, 'NEUTRAL', 30) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'NEUTRAL', opinion = 30;",
+        -1, &ad_st, NULL) == SQLITE_OK);
+    sqlite3_bind_int(ad_st, 1, ad_a);
+    sqlite3_bind_int(ad_st, 2, ad_b);
+    assert(sqlite3_step(ad_st) == SQLITE_DONE);
+    sqlite3_finalize(ad_st);
+    assert(db_set_game_day(ad_db, 14) == 0);
+    assert(engine_step_day(ad_db) == 0);
+    char ad_rel[16] = {0};
+    assert(db_get_diplomacy_relation(ad_db, ad_swe.id, ad_den.id, ad_rel, sizeof(ad_rel)) == 0);
+    assert(strcmp(ad_rel, "ALLIANCE") == 0);
+    db_close(ad_db);
+
+    HoIDB *wp_db = NULL;
+    assert(db_open(&wp_db, ":memory:") == 0);
+    assert(db_init_world(wp_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation wp_swe = {0}, wp_den = {0};
+    assert(db_get_nation_by_tag(wp_db, "SWE", &wp_swe) == 0);
+    assert(db_get_nation_by_tag(wp_db, "DEN", &wp_den) == 0);
+    assert(!wp_swe.is_player && !wp_den.is_player);
+    sqlite3 *wp_conn = db_raw_handle(wp_db);
+    int wp_a = wp_swe.id < wp_den.id ? wp_swe.id : wp_den.id;
+    int wp_b = wp_swe.id < wp_den.id ? wp_den.id : wp_swe.id;
+    sqlite3_stmt *wp_st = NULL;
+    assert(sqlite3_prepare_v2(wp_conn,
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (?1, ?2, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;",
+        -1, &wp_st, NULL) == SQLITE_OK);
+    sqlite3_bind_int(wp_st, 1, wp_a);
+    sqlite3_bind_int(wp_st, 2, wp_b);
+    assert(sqlite3_step(wp_st) == SQLITE_DONE);
+    sqlite3_finalize(wp_st);
+    assert(sqlite3_prepare_v2(wp_conn,
+        "UPDATE nations SET morale = 15.0 WHERE id = ?1;",
+        -1, &wp_st, NULL) == SQLITE_OK);
+    sqlite3_bind_int(wp_st, 1, wp_swe.id);
+    assert(sqlite3_step(wp_st) == SQLITE_DONE);
+    sqlite3_finalize(wp_st);
+    assert(db_set_game_day(wp_db, 14) == 0);
+    assert(engine_step_day(wp_db) == 0);
+    char wp_rel[16] = {0};
+    assert(db_get_diplomacy_relation(wp_db, wp_swe.id, wp_den.id, wp_rel, sizeof(wp_rel)) == 0);
+    assert(strcmp(wp_rel, "NEUTRAL") == 0);
+    db_close(wp_db);
+
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",
            date_str, side_a[0].manpower_lost, ca, cb);
