@@ -178,7 +178,15 @@ int main(void) {
     }
     assert(krakow_ctrl == ger.id);
 
-    
+    assert(sqlite3_exec(db_raw_handle(db),
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 14, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 14, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 14, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+
     for (int d = 0; d < 10; d++) {
         assert(engine_step_day(db) == 0);
     }
@@ -461,6 +469,8 @@ int main(void) {
     assert(engine_start_research(db_raw_handle(res_db), res_ger.id, "MIL_TANK", msg, sizeof(msg)) < 0);
     assert(engine_start_research(db_raw_handle(res_db), res_ger.id, "MIL_TRUCK", msg, sizeof(msg)) == 0);
     assert(db_set_nation_tech(db_raw_handle(res_db), res_ger.id, "MIL_TRUCK", 2, 0.0) == 0);
+    assert(db_set_province_controller(res_db, 16, res_ger.id) == 0);
+    assert(db_set_province_controller(res_db, 20, res_ger.id) == 0);
     assert(sqlite3_exec(db_raw_handle(res_db),
         "DELETE FROM units;"
         "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
@@ -686,6 +696,60 @@ int main(void) {
     assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
     assert(rt_wp_cnt == 0);
     db_close(route_db);
+
+    HoIDB *cmb1_db = NULL;
+    HoIDB *cmb2_db = NULL;
+    assert(db_open(&cmb1_db, ":memory:") == 0);
+    assert(db_init_world(cmb1_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(db_open(&cmb2_db, ":memory:") == 0);
+    assert(db_init_world(cmb2_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(sqlite3_exec(db_raw_handle(cmb1_db),
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 21, 30, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(6, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(sqlite3_exec(db_raw_handle(cmb2_db),
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 21, 30, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 17, 30, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(6, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_step_day(cmb1_db) == 0);
+    assert(engine_step_day(cmb2_db) == 0);
+    DbUnit c1_units[8], c2_units[8];
+    int c1_cnt = 0, c2_cnt = 0;
+    assert(db_load_units(cmb1_db, c1_units, 8, &c1_cnt) == 0);
+    assert(db_load_units(cmb2_db, c2_units, 8, &c2_cnt) == 0);
+    assert(c1_cnt == 2 && c2_cnt == 3);
+    double c1_def_org = 0.0, c1_def_hp = 0.0, c1_atk_org = 0.0, c1_atk_hp = 0.0;
+    for (int i = 0; i < c1_cnt; i++) {
+        if (c1_units[i].nation_id == 6) {
+            c1_def_org = c1_units[i].org;
+            c1_def_hp = c1_units[i].hp;
+        } else {
+            c1_atk_org = c1_units[i].org;
+            c1_atk_hp = c1_units[i].hp;
+        }
+    }
+    double c2_def_org = 0.0, c2_def_hp = 0.0;
+    int c2_atk_checked = 0;
+    for (int i = 0; i < c2_cnt; i++) {
+        if (c2_units[i].nation_id == 6) {
+            c2_def_org = c2_units[i].org;
+            c2_def_hp = c2_units[i].hp;
+        } else {
+            assert(c2_units[i].org > c1_atk_org);
+            assert(c2_units[i].hp > c1_atk_hp);
+            c2_atk_checked++;
+        }
+    }
+    assert(c2_atk_checked == 2);
+    assert(c2_def_org < c1_def_org);
+    assert(c2_def_hp < c1_def_hp);
+    db_close(cmb1_db);
+    db_close(cmb2_db);
 
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",

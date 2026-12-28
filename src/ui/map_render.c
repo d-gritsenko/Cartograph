@@ -1084,6 +1084,30 @@ static void draw_battle_bubbles(const WorldSnapshot *world, const Camera2D *came
             continue;
         }
 
+        double total_atk_power = 0.0;
+        int origin_ids[64];
+        int dir_count = 0;
+        for (int e2 = 0; e2 < edge_count; e2++) {
+            if (edges[e2].to_id != edge->to_id) {
+                continue;
+            }
+            total_atk_power += edges[e2].atk_power;
+            int op = edges[e2].from_id;
+            bool seen_origin = false;
+            for (int k = 0; k < dir_count; k++) {
+                if (origin_ids[k] == op) {
+                    seen_origin = true;
+                    break;
+                }
+            }
+            if (!seen_origin && dir_count < 64) {
+                origin_ids[dir_count++] = op;
+            }
+        }
+        double flank_mult = 1.0 + 0.10 * (double)(dir_count > 1 ? dir_count - 1 : 0);
+        if (flank_mult > 1.40) flank_mult = 1.40;
+        double eff_atk_power = total_atk_power * flank_mult;
+
         int def_count = 0;
         double def_power = 0.0;
         bool player_is_def = false;
@@ -1105,8 +1129,8 @@ static void draw_battle_bubbles(const WorldSnapshot *world, const Camera2D *came
             continue;
         }
 
-        double total = edge->atk_power + def_power;
-        int pct = (total > 0.0) ? (int)(100.0 * edge->atk_power / total + 0.5) : 50;
+        double total = eff_atk_power + def_power;
+        int pct = (total > 0.0) ? (int)(100.0 * eff_atk_power / total + 0.5) : 50;
         if (pct < 1) pct = 1;
         if (pct > 99) pct = 99;
         if (player_is_def) {

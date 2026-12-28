@@ -2904,6 +2904,15 @@ int engine_step_day(HoIDB *db) {
     }
 
     
+    bool is_attacking[512];
+    int atk_river[512];
+    double unit_move_speed[512];
+    bool battle_done_prov[128];
+    memset(is_attacking, 0, sizeof(is_attacking));
+    memset(atk_river, 0, sizeof(atk_river));
+    memset(unit_move_speed, 0, sizeof(unit_move_speed));
+    memset(battle_done_prov, 0, sizeof(battle_done_prov));
+
     for (int i = 0; i < unit_count; i++) {
         if (destroyed[i] || units[i].target_province_id <= 0) {
             continue;
@@ -2930,24 +2939,10 @@ int engine_step_day(HoIDB *db) {
             continue;
         }
 
-        
-        int def_indices[64];
-        int def_count = 0;
-        for (int j = 0; j < unit_count && def_count < 64; j++) {
-            if (destroyed[j] || units[j].province_id != target_id) continue;
-            char urel[16] = {0};
-            db_get_diplomacy_relation(db, units[i].nation_id, units[j].nation_id, urel, sizeof(urel));
-            if (strcmp(urel, "WAR") == 0) {
-                def_indices[def_count++] = j;
-            }
-        }
-
-        double a_cmd_atk = 0.0;
         double a_cmd_spd = 0.0;
         if (units[i].army_id > 0) {
             int aidx = find_army_idx(armies, army_count, units[i].army_id);
             if (aidx >= 0) {
-                a_cmd_atk = armies[aidx].attack_bonus;
                 a_cmd_spd = armies[aidx].speed_bonus;
             }
         }
@@ -2960,168 +2955,266 @@ int engine_step_day(HoIDB *db) {
         double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed * (1.0 + 0.06 * (double)a_trk_lvl) * (1.0 + a_cmd_spd);
         if (has_river) speed *= 0.75;
         if (units[i].is_encircled) speed *= 0.50;
+        unit_move_speed[i] = speed;
+        atk_river[i] = has_river;
 
-        if (def_count > 0) {
-            
-            double atk_max_hp = units[i].max_hp > 1.0 ? units[i].max_hp : 100.0;
-            double atk_hard = unit_hardness(units[i].req_inf_kit, units[i].req_tank);
-            double atk_eq_mult = 0.35 + 0.65 * units[i].equip_ratio;
-
-            double avg_def_hard = 0.0;
-            double total_def_str = 0.0;
-            double terr_bonus = terrain_defense_bonus(provs[tp_idx].terrain);
-            for (int d = 0; d < def_count; d++) {
-                int di = def_indices[d];
-                double d_max_hp = units[di].max_hp > 1.0 ? units[di].max_hp : 100.0;
-                double d_hard = unit_hardness(units[di].req_inf_kit, units[di].req_tank);
-                double d_eq_mult = 0.35 + 0.65 * units[di].equip_ratio;
-                int dp_idx = find_province_idx(provs, prov_count, units[di].province_id);
-                double d_sup_r = (dp_idx >= 0) ? prov_sup_ratio[dp_idx] : 1.0;
-                double d_sup_mult = units[di].is_encircled ? 0.50 : (0.65 + 0.35 * d_sup_r);
-                int dni = find_nation_idx(nations, nation_count, units[di].nation_id);
-                double d_mor_mult = (dni >= 0) ? morale_combat_mult(nations[dni].morale) : 1.0;
-                double d_cmd_def = 0.0;
-                if (units[di].army_id > 0) {
-                    int daidx = find_army_idx(armies, army_count, units[di].army_id);
-                    if (daidx >= 0) d_cmd_def = armies[daidx].defense_bonus;
-                }
-                int d_inf_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_INF_KIT");
-                int d_tnk_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_TANK");
-                if (d_inf_lvl < 0) d_inf_lvl = 0;
-                if (d_tnk_lvl < 0) d_tnk_lvl = 0;
-                double d_soft_def = units[di].soft_defense * (1.0 + 0.08 * (double)d_inf_lvl);
-                double d_hard_def = units[di].hard_defense * (1.0 + 0.10 * (double)d_tnk_lvl);
-                double eff_def = d_soft_def * (1.0 - atk_hard)
-                               + d_hard_def * atk_hard;
-                double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
-                             * d_sup_mult * d_mor_mult * (1.0 + d_cmd_def)
-                             * terr_bonus;
-                total_def_str += d_str;
-                avg_def_hard += d_hard;
+        for (int j = 0; j < unit_count; j++) {
+            if (destroyed[j] || units[j].province_id != target_id) continue;
+            char urel[16] = {0};
+            db_get_diplomacy_relation(db, units[i].nation_id, units[j].nation_id, urel, sizeof(urel));
+            if (strcmp(urel, "WAR") == 0) {
+                is_attacking[i] = true;
+                break;
             }
-            avg_def_hard /= (double)def_count;
-            
-            double stack_mult = (def_count > 1) ? (1.0 / (1.0 + 0.14 * (double)(def_count - 1))) : 1.0;
-            double eff_total_def = total_def_str * stack_mult;
+        }
+    }
 
-            int a_inf_lvl = db_get_nation_tech_level(conn, units[i].nation_id, "MIL_INF_KIT");
-            int a_tnk_lvl = db_get_nation_tech_level(conn, units[i].nation_id, "MIL_TANK");
+    for (int i = 0; i < unit_count; i++) {
+        if (destroyed[i] || !is_attacking[i] || units[i].target_province_id <= 0) {
+            continue;
+        }
+        int target_id = units[i].target_province_id;
+        int tp_idx = find_province_idx(provs, prov_count, target_id);
+        if (tp_idx < 0 || battle_done_prov[tp_idx]) {
+            continue;
+        }
+        battle_done_prov[tp_idx] = true;
+
+        int atk_indices[128];
+        int atk_count = 0;
+        int origin_ids[64];
+        int dir_count = 0;
+        for (int a = 0; a < unit_count && atk_count < 128; a++) {
+            if (destroyed[a] || !is_attacking[a] || units[a].target_province_id != target_id) {
+                continue;
+            }
+            atk_indices[atk_count++] = a;
+            int op = units[a].province_id;
+            bool seen_origin = false;
+            for (int k = 0; k < dir_count; k++) {
+                if (origin_ids[k] == op) {
+                    seen_origin = true;
+                    break;
+                }
+            }
+            if (!seen_origin && dir_count < 64) {
+                origin_ids[dir_count++] = op;
+            }
+        }
+
+        int def_indices[64];
+        int def_count = 0;
+        for (int j = 0; j < unit_count && def_count < 64; j++) {
+            if (destroyed[j] || units[j].province_id != target_id) continue;
+            bool hostile = false;
+            for (int a = 0; a < atk_count; a++) {
+                char urel[16] = {0};
+                db_get_diplomacy_relation(db, units[atk_indices[a]].nation_id, units[j].nation_id, urel, sizeof(urel));
+                if (strcmp(urel, "WAR") == 0) {
+                    hostile = true;
+                    break;
+                }
+            }
+            if (hostile) {
+                def_indices[def_count++] = j;
+            }
+        }
+
+        if (atk_count == 0 || def_count == 0) {
+            continue;
+        }
+
+        double avg_atk_hard = 0.0;
+        for (int a = 0; a < atk_count; a++) {
+            int ai = atk_indices[a];
+            avg_atk_hard += unit_hardness(units[ai].req_inf_kit, units[ai].req_tank);
+        }
+        avg_atk_hard /= (double)atk_count;
+
+        double avg_def_hard = 0.0;
+        double total_def_str = 0.0;
+        double terr_bonus = terrain_defense_bonus(provs[tp_idx].terrain);
+        for (int d = 0; d < def_count; d++) {
+            int di = def_indices[d];
+            double d_max_hp = units[di].max_hp > 1.0 ? units[di].max_hp : 100.0;
+            double d_hard = unit_hardness(units[di].req_inf_kit, units[di].req_tank);
+            double d_eq_mult = 0.35 + 0.65 * units[di].equip_ratio;
+            int dp_idx = find_province_idx(provs, prov_count, units[di].province_id);
+            double d_sup_r = (dp_idx >= 0) ? prov_sup_ratio[dp_idx] : 1.0;
+            double d_sup_mult = units[di].is_encircled ? 0.50 : (0.65 + 0.35 * d_sup_r);
+            int dni = find_nation_idx(nations, nation_count, units[di].nation_id);
+            double d_mor_mult = (dni >= 0) ? morale_combat_mult(nations[dni].morale) : 1.0;
+            double d_cmd_def = 0.0;
+            if (units[di].army_id > 0) {
+                int daidx = find_army_idx(armies, army_count, units[di].army_id);
+                if (daidx >= 0) d_cmd_def = armies[daidx].defense_bonus;
+            }
+            int d_inf_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_INF_KIT");
+            int d_tnk_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_TANK");
+            if (d_inf_lvl < 0) d_inf_lvl = 0;
+            if (d_tnk_lvl < 0) d_tnk_lvl = 0;
+            double d_soft_def = units[di].soft_defense * (1.0 + 0.08 * (double)d_inf_lvl);
+            double d_hard_def = units[di].hard_defense * (1.0 + 0.10 * (double)d_tnk_lvl);
+            double eff_def = d_soft_def * (1.0 - avg_atk_hard)
+                           + d_hard_def * avg_atk_hard;
+            double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
+                         * d_sup_mult * d_mor_mult * (1.0 + d_cmd_def)
+                         * terr_bonus;
+            total_def_str += d_str;
+            avg_def_hard += d_hard;
+        }
+        avg_def_hard /= (double)def_count;
+        double stack_mult = (def_count > 1) ? (1.0 / (1.0 + 0.14 * (double)(def_count - 1))) : 1.0;
+        double eff_total_def = total_def_str * stack_mult;
+
+        double total_atk_str = 0.0;
+        for (int a = 0; a < atk_count; a++) {
+            int ai = atk_indices[a];
+            double atk_max_hp = units[ai].max_hp > 1.0 ? units[ai].max_hp : 100.0;
+            double atk_eq_mult = 0.35 + 0.65 * units[ai].equip_ratio;
+            double a_cmd_atk = 0.0;
+            if (units[ai].army_id > 0) {
+                int aidx = find_army_idx(armies, army_count, units[ai].army_id);
+                if (aidx >= 0) a_cmd_atk = armies[aidx].attack_bonus;
+            }
+            int a_inf_lvl = db_get_nation_tech_level(conn, units[ai].nation_id, "MIL_INF_KIT");
+            int a_tnk_lvl = db_get_nation_tech_level(conn, units[ai].nation_id, "MIL_TANK");
             if (a_inf_lvl < 0) a_inf_lvl = 0;
             if (a_tnk_lvl < 0) a_tnk_lvl = 0;
-            double a_soft_atk = units[i].soft_attack * (1.0 + 0.08 * (double)a_inf_lvl);
-            double a_hard_atk = units[i].hard_attack * (1.0 + 0.10 * (double)a_tnk_lvl);
+            double a_soft_atk = units[ai].soft_attack * (1.0 + 0.08 * (double)a_inf_lvl);
+            double a_hard_atk = units[ai].hard_attack * (1.0 + 0.10 * (double)a_tnk_lvl);
             double eff_atk = a_soft_atk * (1.0 - avg_def_hard)
                            + a_hard_atk * avg_def_hard;
-            int ap_idx = find_province_idx(provs, prov_count, units[i].province_id);
+            int ap_idx = find_province_idx(provs, prov_count, units[ai].province_id);
             double a_sup_r = (ap_idx >= 0) ? prov_sup_ratio[ap_idx] : 1.0;
-            double a_sup_mult = units[i].is_encircled ? 0.50 : (0.65 + 0.35 * a_sup_r);
-            int ani = find_nation_idx(nations, nation_count, units[i].nation_id);
+            double a_sup_mult = units[ai].is_encircled ? 0.50 : (0.65 + 0.35 * a_sup_r);
+            int ani = find_nation_idx(nations, nation_count, units[ai].nation_id);
             double a_mor_mult = (ani >= 0) ? morale_combat_mult(nations[ani].morale) : 1.0;
-            double atk_str = eff_atk * (units[i].hp / atk_max_hp) * atk_eq_mult
+            double atk_str = eff_atk * (units[ai].hp / atk_max_hp) * atk_eq_mult
                            * a_sup_mult * a_mor_mult * (1.0 + a_cmd_atk)
-                           * (has_river ? 0.75 : 1.0);
+                           * (atk_river[ai] ? 0.75 : 1.0);
+            total_atk_str += atk_str;
+        }
 
-            double total_org_to_def = (atk_str / (eff_total_def + 8.0)) * 9.5;
-            double org_to_atk       = (eff_total_def / (atk_str + 8.0)) * 7.5;
-            double hp_to_atk        = org_to_atk * 0.20;
+        double flank_mult = 1.0 + 0.10 * (double)(dir_count > 1 ? dir_count - 1 : 0);
+        if (flank_mult > 1.40) flank_mult = 1.40;
+        total_atk_str *= flank_mult;
 
-            
-            double share = 1.0 / (double)def_count;
-            for (int d = 0; d < def_count; d++) {
-                int di = def_indices[d];
-                double d_max_hp = units[di].max_hp > 1.0 ? units[di].max_hp : 100.0;
-                double prev_d_hp = units[di].hp;
-                double d_org_dmg = total_org_to_def * share * (def_count > 1 ? 1.35 : 1.0);
-                double d_hp_dmg  = d_org_dmg * 0.25;
+        double total_org_to_def = (total_atk_str / (eff_total_def + 8.0)) * 9.5;
+        double total_org_to_atk = (eff_total_def / (total_atk_str + 8.0)) * 7.5;
 
-                units[di].org -= d_org_dmg;
-                units[di].hp  -= d_hp_dmg;
-                double d_lost = prev_d_hp - (units[di].hp > 0.0 ? units[di].hp : 0.0);
-                if (d_lost > 0.0) {
-                    record_unit_losses(db, &units[di], d_lost, 0);
-                    units[di].equip_ratio -= (d_lost / d_max_hp) * 0.55;
-                    if (units[di].equip_ratio < 0.05) units[di].equip_ratio = 0.05;
-                }
+        double d_share = 1.0 / (double)def_count;
+        for (int d = 0; d < def_count; d++) {
+            int di = def_indices[d];
+            double d_max_hp = units[di].max_hp > 1.0 ? units[di].max_hp : 100.0;
+            double prev_d_hp = units[di].hp;
+            double d_org_dmg = total_org_to_def * d_share * (def_count > 1 ? 1.35 : 1.0);
+            double d_hp_dmg  = d_org_dmg * 0.25;
 
-                if (units[di].org <= 0.0 || units[di].hp <= 0.0) {
-                    int retreat_p = find_retreat_province(db, units[di].nation_id, target_id,
-                                                          neighbors, neighbor_count, provs, prov_count);
-                    if (retreat_p > 0 && units[di].hp > 0.0) {
-                        units[di].province_id = retreat_p;
-                        units[di].target_province_id = 0;
-                        units[di].move_progress = 0.0;
-                        units[di].org = 10.0;
-                        if (units[di].hp < 12.0) units[di].hp = 12.0;
-                    } else {
-                        double rem_hp = units[di].hp > 0.0 ? units[di].hp : 0.0;
-                        record_unit_losses(db, &units[di], rem_hp, 1);
-                        destroyed[di] = true;
-                    }
-                }
+            units[di].org -= d_org_dmg;
+            units[di].hp  -= d_hp_dmg;
+            double d_lost = prev_d_hp - (units[di].hp > 0.0 ? units[di].hp : 0.0);
+            if (d_lost > 0.0) {
+                record_unit_losses(db, &units[di], d_lost, 0);
+                units[di].equip_ratio -= (d_lost / d_max_hp) * 0.55;
+                if (units[di].equip_ratio < 0.05) units[di].equip_ratio = 0.05;
             }
 
-            
-            double prev_atk_hp = units[i].hp;
-            units[i].org -= org_to_atk;
-            units[i].hp  -= hp_to_atk;
-            double atk_lost = prev_atk_hp - (units[i].hp > 0.0 ? units[i].hp : 0.0);
-            if (atk_lost > 0.0) {
-                record_unit_losses(db, &units[i], atk_lost, 0);
-                units[i].equip_ratio -= (atk_lost / atk_max_hp) * 0.50;
-                if (units[i].equip_ratio < 0.05) units[i].equip_ratio = 0.05;
-            }
-
-            if (units[i].hp <= 0.0) {
-                destroyed[i] = true;
-                record_unit_losses(db, &units[i], 0.0, 1);
-            } else if (units[i].org <= 0.0) {
-                units[i].org = 8.0;
-                units[i].target_province_id = 0;
-                units[i].move_progress = 0.0;
-            } else {
-                units[i].move_progress += speed * 0.25;
-                if (units[i].move_progress > 0.85) units[i].move_progress = 0.85;
-            }
-        } else {
-            units[i].move_progress += speed;
-            if (units[i].move_progress >= 1.0) {
-                units[i].province_id = target_id;
-                units[i].move_progress = 0.0;
-                int next_wp = 0;
-                if (db_pop_unit_waypoint(conn, units[i].id, &next_wp) == 1 && next_wp > 0) {
-                    units[i].target_province_id = next_wp;
+            if (units[di].org <= 0.0 || units[di].hp <= 0.0) {
+                int retreat_p = find_retreat_province(db, units[di].nation_id, target_id,
+                                                      neighbors, neighbor_count, provs, prov_count);
+                if (retreat_p > 0 && units[di].hp > 0.0) {
+                    units[di].province_id = retreat_p;
+                    units[di].target_province_id = 0;
+                    units[di].move_progress = 0.0;
+                    units[di].org = 10.0;
+                    if (units[di].hp < 12.0) units[di].hp = 12.0;
                 } else {
-                    units[i].target_province_id = 0;
+                    double rem_hp = units[di].hp > 0.0 ? units[di].hp : 0.0;
+                    record_unit_losses(db, &units[di], rem_hp, 1);
+                    destroyed[di] = true;
+                }
+            }
+        }
+
+        double a_share = 1.0 / (double)atk_count;
+        double org_to_atk = total_org_to_atk * a_share;
+        double hp_to_atk = org_to_atk * 0.20;
+        for (int a = 0; a < atk_count; a++) {
+            int ai = atk_indices[a];
+            double atk_max_hp = units[ai].max_hp > 1.0 ? units[ai].max_hp : 100.0;
+            double prev_atk_hp = units[ai].hp;
+            units[ai].org -= org_to_atk;
+            units[ai].hp  -= hp_to_atk;
+            double atk_lost = prev_atk_hp - (units[ai].hp > 0.0 ? units[ai].hp : 0.0);
+            if (atk_lost > 0.0) {
+                record_unit_losses(db, &units[ai], atk_lost, 0);
+                units[ai].equip_ratio -= (atk_lost / atk_max_hp) * 0.50;
+                if (units[ai].equip_ratio < 0.05) units[ai].equip_ratio = 0.05;
+            }
+
+            if (units[ai].hp <= 0.0) {
+                destroyed[ai] = true;
+                record_unit_losses(db, &units[ai], 0.0, 1);
+            } else if (units[ai].org <= 0.0) {
+                units[ai].org = 8.0;
+                units[ai].target_province_id = 0;
+                units[ai].move_progress = 0.0;
+            } else {
+                units[ai].move_progress += unit_move_speed[ai] * 0.25;
+                if (units[ai].move_progress > 0.85) units[ai].move_progress = 0.85;
+            }
+        }
+    }
+
+    for (int i = 0; i < unit_count; i++) {
+        if (destroyed[i] || is_attacking[i] || units[i].target_province_id <= 0) {
+            continue;
+        }
+        int target_id = units[i].target_province_id;
+        int tp_idx = find_province_idx(provs, prov_count, target_id);
+        if (tp_idx < 0) {
+            continue;
+        }
+        char rel[16] = {0};
+        db_get_diplomacy_relation(db, units[i].nation_id, provs[tp_idx].controller_id, rel, sizeof(rel));
+        units[i].move_progress += unit_move_speed[i];
+        if (units[i].move_progress >= 1.0) {
+            units[i].province_id = target_id;
+            units[i].move_progress = 0.0;
+            int next_wp = 0;
+            if (db_pop_unit_waypoint(conn, units[i].id, &next_wp) == 1 && next_wp > 0) {
+                units[i].target_province_id = next_wp;
+            } else {
+                units[i].target_province_id = 0;
+            }
+
+            if (strcmp(rel, "WAR") == 0 && provs[tp_idx].controller_id != units[i].nation_id) {
+                int old_ctrl = provs[tp_idx].controller_id;
+                if (db_set_province_controller(db, target_id, units[i].nation_id) != 0) {
+                    db_rollback(db);
+                    return -1;
+                }
+                int reg = db_province_region_id(target_id);
+                add_region_escalation(db, reg, 3.5);
+                add_nation_threat(db, units[i].nation_id, 2.0);
+                if (db_load_provinces(db, provs, 128, &prov_count) != 0) {
+                    db_rollback(db);
+                    return -1;
                 }
 
-                if (strcmp(rel, "WAR") == 0 && provs[tp_idx].controller_id != units[i].nation_id) {
-                    int old_ctrl = provs[tp_idx].controller_id;
-                    if (db_set_province_controller(db, target_id, units[i].nation_id) != 0) {
-                        db_rollback(db);
-                        return -1;
+                int remaining = 0;
+                for (int p = 0; p < prov_count; p++) {
+                    if (provs[p].controller_id == old_ctrl) {
+                        remaining++;
                     }
-                    int reg = db_province_region_id(target_id);
-                    add_region_escalation(db, reg, 3.5);
-                    add_nation_threat(db, units[i].nation_id, 2.0);
-                    
-                    if (db_load_provinces(db, provs, 128, &prov_count) != 0) {
-                        db_rollback(db);
-                        return -1;
-                    }
-
-                    int remaining = 0;
-                    for (int p = 0; p < prov_count; p++) {
-                        if (provs[p].controller_id == old_ctrl) {
-                            remaining++;
-                        }
-                    }
-                    if (remaining == 0) {
-                        add_region_escalation(db, reg, 10.0);
-                        add_nation_threat(db, units[i].nation_id, 10.0);
-                        for (int k = 0; k < unit_count; k++) {
-                            if (units[k].nation_id == old_ctrl) {
-                                destroyed[k] = true;
-                            }
+                }
+                if (remaining == 0) {
+                    add_region_escalation(db, reg, 10.0);
+                    add_nation_threat(db, units[i].nation_id, 10.0);
+                    for (int k = 0; k < unit_count; k++) {
+                        if (units[k].nation_id == old_ctrl) {
+                            destroyed[k] = true;
                         }
                     }
                 }
