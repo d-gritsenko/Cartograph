@@ -33,6 +33,34 @@ static bool menu_button(Rectangle r, const char *label, int font_sz, bool active
     return hov && IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 }
 
+static void format_fitted_text(const char *src, char *dst, size_t dst_sz, int max_w, int font_sz) {
+    if (!src || !dst || dst_sz == 0) {
+        return;
+    }
+    if (ui_measure_text(src, font_sz) <= max_w) {
+        snprintf(dst, dst_sz, "%s", src);
+        return;
+    }
+    size_t len = strlen(src);
+    if (len >= dst_sz) len = dst_sz - 1;
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+    while (len > 0) {
+        len--;
+        while (len > 0 && ((unsigned char)dst[len] & 0xC0) == 0x80) {
+            len--;
+        }
+        if (len + 4 <= dst_sz) {
+            memcpy(dst + len, "...", 4);
+            if (ui_measure_text(dst, font_sz) <= max_w) {
+                return;
+            }
+        }
+        dst[len] = '\0';
+    }
+    dst[0] = '\0';
+}
+
 static void format_mp(int mp, char *buf, size_t sz) {
     if (mp >= 1000000) snprintf(buf, sz, "%.2fM", (double)mp / 1000000.0);
     else if (mp >= 1000) snprintf(buf, sz, "%dK", mp / 1000);
@@ -344,9 +372,31 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
         ui_draw_text(hdr, dx, dy, 18, M_ACCENT);
         dy += ui_s(26);
         ui_draw_text(i18n_ideology(sn->ideology), dx, dy, 12, M_TEXT_DIM);
-        dy += ui_s(24);
+        dy += ui_s(20);
+        if (sn->leader_name[0] != '\0') {
+            char lbuf[140];
+            char lfit[140];
+            if (sn->leader_title[0] != '\0') {
+                snprintf(lbuf, sizeof(lbuf), "%s • %s", sn->leader_name, sn->leader_title);
+            } else {
+                snprintf(lbuf, sizeof(lbuf), "%s", sn->leader_name);
+            }
+            if (ui_measure_text(lbuf, 12) <= dw) {
+                ui_draw_text(lbuf, dx, dy, 12, M_TEXT);
+                dy += ui_s(18);
+            } else {
+                format_fitted_text(sn->leader_name, lfit, sizeof(lfit), dw, 12);
+                ui_draw_text(lfit, dx, dy, 12, M_TEXT);
+                dy += ui_s(16);
+                if (sn->leader_title[0] != '\0') {
+                    format_fitted_text(sn->leader_title, lfit, sizeof(lfit), dw, 11);
+                    ui_draw_text(lfit, dx, dy, 11, M_TEXT_DIM);
+                    dy += ui_s(16);
+                }
+            }
+        }
         DrawLine(dx, dy, dx + dw, dy, M_BORDER);
-        dy += ui_s(16);
+        dy += ui_s(14);
 
         char mp_buf[24];
         format_mp(sn->manpower, mp_buf, sizeof(mp_buf));

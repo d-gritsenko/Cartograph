@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS nations (
     recent_casualties REAL NOT NULL DEFAULT 0.0,
     food_deficit_days INTEGER NOT NULL DEFAULT 0,
     rally_bonus_applied INTEGER NOT NULL DEFAULT 0,
+    leader_name TEXT NOT NULL DEFAULT '',
+    leader_title TEXT NOT NULL DEFAULT '',
     capital_province_id INTEGER REFERENCES provinces(id) DEFERRABLE INITIALLY DEFERRED,
     is_player INTEGER NOT NULL DEFAULT 0 CHECK (is_player IN (0, 1))
 );

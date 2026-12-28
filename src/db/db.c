@@ -269,6 +269,61 @@ static void ensure_construction_infra_check(HoIDB *db) {
     }
 }
 
+static int backfill_nation_leaders(HoIDB *db) {
+    static const struct {
+        const char *tag;
+        const char *leader_name;
+        const char *leader_title;
+    } leaders[] = {
+        { "GER", "Adolf Hitler", "Führer" },
+        { "SOV", "Joseph Stalin", "General Secretary" },
+        { "FRA", "Édouard Daladier", "Prime Minister" },
+        { "ENG", "Neville Chamberlain", "Prime Minister" },
+        { "ITA", "Benito Mussolini", "Duce" },
+        { "POL", "Ignacy Mościcki", "President" },
+        { "SPA", "Francisco Franco", "Caudillo" },
+        { "POR", "António de Oliveira Salazar", "Prime Minister" },
+        { "IRE", "Éamon de Valera", "Taoiseach" },
+        { "BEL", "Hubert Pierlot", "Prime Minister" },
+        { "HOL", "Dirk Jan de Geer", "Prime Minister" },
+        { "SWI", "Philipp Etter", "Federal President" },
+        { "DEN", "Thorvald Stauning", "Prime Minister" },
+        { "NOR", "Johan Nygaardsvold", "Prime Minister" },
+        { "SWE", "Per Albin Hansson", "Prime Minister" },
+        { "FIN", "Kyösti Kallio", "President" },
+        { "BAL", "Kārlis Ulmanis", "President" },
+        { "HUN", "Miklós Horthy", "Regent" },
+        { "ROM", "Carol II", "King" },
+        { "YUG", "Prince Paul", "Prince Regent" },
+        { "BUL", "Boris III", "Tsar" },
+        { "GRE", "Ioannis Metaxas", "Prime Minister" },
+        { "TUR", "İsmet İnönü", "President" }
+    };
+    const char *sql =
+        "UPDATE nations SET leader_name = ?1, leader_title = ?2 "
+        "WHERE tag = ?3 AND leader_name = '';";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    size_t n = sizeof(leaders) / sizeof(leaders[0]);
+    for (size_t i = 0; i < n; i++) {
+        sqlite3_reset(stmt);
+        sqlite3_clear_bindings(stmt);
+        sqlite3_bind_text(stmt, 1, leaders[i].leader_name, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 2, leaders[i].leader_title, -1, SQLITE_STATIC);
+        sqlite3_bind_text(stmt, 3, leaders[i].tag, -1, SQLITE_STATIC);
+        if (sqlite3_step(stmt) != SQLITE_DONE) {
+            set_err(db, NULL);
+            sqlite3_finalize(stmt);
+            return -1;
+        }
+    }
+    sqlite3_finalize(stmt);
+    return 0;
+}
+
 int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     if (!db || !schema_path || !seed_path) {
         return -1;
@@ -287,6 +342,8 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     ensure_column_exists(db, "nations", "recent_casualties", "REAL NOT NULL DEFAULT 0.0");
     ensure_column_exists(db, "nations", "food_deficit_days", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "nations", "rally_bonus_applied", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "nations", "leader_name", "TEXT NOT NULL DEFAULT ''");
+    ensure_column_exists(db, "nations", "leader_title", "TEXT NOT NULL DEFAULT ''");
     ensure_construction_infra_check(db);
     ensure_column_exists(db, "units", "equip_ratio", "REAL NOT NULL DEFAULT 1.0");
     ensure_column_exists(db, "war_casualties", "inf_kit_lost", "INTEGER NOT NULL DEFAULT 0");
@@ -350,6 +407,9 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     }
 
     if (exec_simple(db, "UPDATE nations SET initial_manpower = MAX(10000, manpower) WHERE initial_manpower <= 0;") != 0) {
+        return -1;
+    }
+    if (backfill_nation_leaders(db) != 0) {
         return -1;
     }
     if (count == 0 || added_stab) {
@@ -621,6 +681,8 @@ static void read_nation_row(sqlite3_stmt *stmt, DbNation *n) {
     n->recent_casualties = sqlite3_column_double(stmt, 13);
     n->food_deficit_days = sqlite3_column_int(stmt, 14);
     n->rally_bonus_applied = sqlite3_column_int(stmt, 15);
+    copy_str(n->leader_name, sizeof(n->leader_name), sqlite3_column_text(stmt, 16));
+    copy_str(n->leader_title, sizeof(n->leader_title), sqlite3_column_text(stmt, 17));
 }
 
 int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
@@ -630,7 +692,8 @@ int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
     const char *sql =
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
-        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied "
+        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
+        "leader_name, leader_title "
         "FROM nations WHERE tag = ?1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -657,7 +720,8 @@ int db_get_player_nation(HoIDB *db, DbNation *out_nation) {
     const char *sql =
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
-        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied "
+        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
+        "leader_name, leader_title "
         "FROM nations WHERE is_player = 1 ORDER BY id LIMIT 1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -823,7 +887,8 @@ int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count)
     const char *sql =
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
-        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied "
+        "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
+        "leader_name, leader_title "
         "FROM nations ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {

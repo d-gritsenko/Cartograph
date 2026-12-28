@@ -24,6 +24,8 @@ typedef struct {
     int rally_bonus_applied;
     int capital_province_id;
     int is_player;
+    char leader_name[64];
+    char leader_title[48];
 } DbNation;
 
 typedef struct {

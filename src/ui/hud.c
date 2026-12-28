@@ -240,9 +240,48 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
              world->player_nation.tag,
              i18n_nation_name(world->player_nation.tag, world->player_nation.name));
     ui_draw_text(title_buf, ui_s(26), ui_s(9), 14, COL_TEXT);
-    ui_draw_text(i18n_ideology(world->player_nation.ideology), ui_s(26), ui_s(29), 11, COL_TEXT_DIM);
 
-    int px = ui_s(26) + ui_measure_text(title_buf, 14) + ui_s(22);
+    char sub_buf[160];
+    if (world->player_nation.leader_name[0] != '\0') {
+        snprintf(sub_buf, sizeof(sub_buf), "%s • %s",
+                 i18n_ideology(world->player_nation.ideology),
+                 world->player_nation.leader_name);
+    } else {
+        snprintf(sub_buf, sizeof(sub_buf), "%s",
+                 i18n_ideology(world->player_nation.ideology));
+    }
+    ui_draw_text(sub_buf, ui_s(26), ui_s(29), 11, COL_TEXT_DIM);
+
+    int title_w = ui_measure_text(title_buf, 14);
+    int sub_w = ui_measure_text(sub_buf, 11);
+    int hdr_w = title_w > sub_w ? title_w : sub_w;
+    Rectangle hdr_rect = {(float)ui_s(8), (float)ui_s(6), (float)(hdr_w + ui_s(26)), (float)ui_s(40)};
+    bool hdr_hov = !g_modal_block && CheckCollisionPointRec(GetMousePosition(), hdr_rect);
+    bool hdr_active = (hud->active_drawer == HUD_DRAWER_DIPLOMACY);
+    if (hdr_hov || hdr_active) {
+        DrawRectangleRec(hdr_rect, hdr_active ? (Color){44, 52, 66, 220} : (Color){36, 42, 54, 180});
+        DrawRectangleLinesEx(hdr_rect, 1.0f, hdr_active ? COL_ACCENT : COL_BORDER);
+        DrawRectangle(ui_s(10), ui_s(10), ui_s(8), ui_s(32), nation_col);
+        DrawRectangleLines(ui_s(10), ui_s(10), ui_s(8), ui_s(32), COL_BORDER);
+        ui_draw_text(title_buf, ui_s(26), ui_s(9), 14, COL_TEXT);
+        ui_draw_text(sub_buf, ui_s(26), ui_s(29), 11, COL_TEXT_DIM);
+    }
+    if (hdr_hov) {
+        if (world->player_nation.leader_name[0] != '\0' && world->player_nation.leader_title[0] != '\0') {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s — %s  |  %s",
+                     world->player_nation.leader_title,
+                     world->player_nation.leader_name,
+                     i18n_t("Leader & Diplomacy", "Правитель и дипломатия"));
+        } else {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                     i18n_t("Leader & Diplomacy", "Правитель и дипломатия"));
+        }
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+            hud->active_drawer = hdr_active ? HUD_DRAWER_NONE : HUD_DRAWER_DIPLOMACY;
+        }
+    }
+
+    int px = ui_s(26) + hdr_w + ui_s(20);
     if (px < ui_s(260)) px = ui_s(260);
     char buf[32];
 
@@ -350,7 +389,6 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         const char *ru;
         int w;
     } tabs[] = {
-        {HUD_DRAWER_DIPLOMACY,    "Diplomacy",    "Дипломатия",   104},
         {HUD_DRAWER_RESEARCH,     "Research",     "Исследования", 108},
         {HUD_DRAWER_RESOURCES,    "Resources",    "Ресурсы",       98},
         {HUD_DRAWER_CONSTRUCTION, "Construction", "Стройка",       92},
@@ -358,7 +396,7 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         {HUD_DRAWER_ARMY,         "Army",         "Армия",         88}
     };
     float tx = (float)ui_s(10);
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 5; i++) {
         float bw = (float)ui_s(tabs[i].w);
         if (ui_button((Rectangle){tx, (float)(HUD_TOP_H + ui_s(4)), bw, (float)ui_s(22)},
                       i18n_t(tabs[i].en, tabs[i].ru), hud->active_drawer == tabs[i].tab)) {
@@ -998,8 +1036,7 @@ static bool draw_side_drawer(HudState *hud,
     const char *title = "";
     switch (hud->active_drawer) {
         case HUD_DRAWER_DIPLOMACY:
-            title = i18n_t("Diplomacy (PP: War 20 | Ally 30 | Peace 40 | +Op 15)",
-                           "Дипломатия (ПВ: Война 20 | Союз 30 | Мир 40 | +Отн 15)");
+            title = i18n_t("Leader & Diplomacy", "Правитель и дипломатия");
             break;
         case HUD_DRAWER_PRODUCTION:
             title = i18n_t("Military Production", "Военное производство");
@@ -1025,12 +1062,55 @@ static bool draw_side_drawer(HudState *hud,
     y += ui_s(10);
 
     if (hud->active_drawer == HUD_DRAWER_DIPLOMACY) {
+        Rectangle card = {(float)x, (float)y, (float)w, (float)ui_s(70)};
+        DrawRectangleRec(card, COL_BG_DARK);
+        DrawRectangleLinesEx(card, 1.0f, COL_BORDER);
+        Color pcol = map_parse_hex_color(world->player_nation.color_hex);
+        DrawRectangle(x + ui_s(8), y + ui_s(8), ui_s(14), ui_s(54), pcol);
+        DrawRectangleLines(x + ui_s(8), y + ui_s(8), ui_s(14), ui_s(54), COL_BORDER);
+
+        char phdr[128];
+        snprintf(phdr, sizeof(phdr), "[%s] %s",
+                 world->player_nation.tag,
+                 i18n_nation_name(world->player_nation.tag, world->player_nation.name));
+        ui_draw_text(phdr, x + ui_s(30), y + ui_s(8), 14, COL_TEXT);
+
+        char plead[160];
+        if (world->player_nation.leader_name[0] != '\0' && world->player_nation.leader_title[0] != '\0') {
+            snprintf(plead, sizeof(plead), "%s — %s",
+                     world->player_nation.leader_name,
+                     world->player_nation.leader_title);
+        } else if (world->player_nation.leader_name[0] != '\0') {
+            snprintf(plead, sizeof(plead), "%s", world->player_nation.leader_name);
+        } else {
+            snprintf(plead, sizeof(plead), "%s", i18n_t("No leader data", "Нет данных о правителе"));
+        }
+        ui_draw_text(plead, x + ui_s(30), y + ui_s(29), 12, COL_ACCENT);
+
+        char pinfo[180];
+        snprintf(pinfo, sizeof(pinfo),
+                 i18n_t("%s  |  PP: %.0f  |  Stab: %.0f%%  |  Morale: %.0f%%",
+                        "%s  |  ПВ: %.0f  |  Стаб: %.0f%%  |  Дух: %.0f%%"),
+                 i18n_ideology(world->player_nation.ideology),
+                 world->player_nation.political_power,
+                 world->player_nation.stability,
+                 world->player_nation.morale);
+        ui_draw_text(pinfo, x + ui_s(30), y + ui_s(49), 11, COL_TEXT_DIM);
+
+        y += ui_s(78);
+        ui_draw_text(i18n_t("Diplomacy (PP: War 20 | Ally 30 | Peace 40 | +Op 15)",
+                            "Дипломатия (ПВ: Война 20 | Союз 30 | Мир 40 | +Отн 15)"),
+                     x, y, 11, COL_TEXT_DIM);
+        y += ui_s(18);
+        DrawLine(x, y, x + w, y, COL_BORDER);
+        y += ui_s(8);
+
         int other_ids[32];
         int other_count = 0;
         for (int i = 0; i < world->nation_count; i++) {
             if (world->nations[i].id != world->player_nation.id) other_ids[other_count++] = i;
         }
-        int step_y = ui_s(24);
+        int step_y = ui_s(36);
         if (wheel != 0.0f) hud->diplo_scroll -= (int)wheel * 2;
         int visible_rows = (max_y - y) / (step_y > 1 ? step_y : 1);
         if (visible_rows < 1) visible_rows = 1;
@@ -1038,7 +1118,7 @@ static bool draw_side_drawer(HudState *hud,
         if (hud->diplo_scroll < 0) hud->diplo_scroll = 0;
         if (hud->diplo_scroll > max_scroll) hud->diplo_scroll = max_scroll;
 
-        for (int idx = hud->diplo_scroll; idx < other_count && y + ui_s(22) <= max_y; idx++) {
+        for (int idx = hud->diplo_scroll; idx < other_count && y + step_y - ui_s(2) <= max_y; idx++) {
             const DbNation *n = &world->nations[other_ids[idx]];
             int ctrl_cnt = count_controlled_provinces(world, n->id);
             const char *rel = "NEUTRAL";
@@ -1046,13 +1126,27 @@ static bool draw_side_drawer(HudState *hud,
             lookup_diplomacy_for(hud, world, n->id, &rel, &op);
 
             Color swatch = map_parse_hex_color(n->color_hex);
-            DrawRectangle(x, y + ui_s(4), ui_s(8), ui_s(12), ctrl_cnt > 0 ? swatch : (Color){52, 56, 62, 255});
+            DrawRectangle(x, y + ui_s(4), ui_s(8), ui_s(24), ctrl_cnt > 0 ? swatch : (Color){52, 56, 62, 255});
+
+            char leader_line[140];
+            leader_line[0] = '\0';
+            if (n->leader_name[0] != '\0') {
+                if (n->leader_title[0] != '\0') {
+                    snprintf(leader_line, sizeof(leader_line), "%s • %s",
+                             n->leader_name, n->leader_title);
+                } else {
+                    snprintf(leader_line, sizeof(leader_line), "%s", n->leader_name);
+                }
+            }
 
             if (ctrl_cnt == 0) {
                 char info[128];
                 snprintf(info, sizeof(info), "%s — %s",
                          i18n_nation_short(n->tag), i18n_t("DEFEATED", "КАПИТУЛИРОВАЛА"));
-                ui_draw_text(info, x + ui_s(13), y + ui_s(4), 11, COL_TEXT_DIM);
+                ui_draw_text(info, x + ui_s(13), y + ui_s(3), 11, COL_TEXT_DIM);
+                if (leader_line[0] != '\0') {
+                    ui_draw_text(leader_line, x + ui_s(13), y + ui_s(18), 10, COL_TEXT_DIM);
+                }
                 y += step_y;
                 continue;
             }
@@ -1064,7 +1158,10 @@ static bool draw_side_drawer(HudState *hud,
             char info[128];
             snprintf(info, sizeof(info), "%s  %s (%+d)",
                      i18n_nation_short(n->tag), i18n_relation(rel), op);
-            ui_draw_text(info, x + ui_s(13), y + ui_s(4), 11, rel_col);
+            ui_draw_text(info, x + ui_s(13), y + ui_s(3), 11, rel_col);
+            if (leader_line[0] != '\0') {
+                ui_draw_text(leader_line, x + ui_s(13), y + ui_s(18), 10, COL_TEXT_DIM);
+            }
 
             float bx = (float)(x + w - ui_s(196));
             float bh = (float)ui_s(18);
