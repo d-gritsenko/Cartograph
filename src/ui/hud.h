@@ -50,6 +50,7 @@ typedef struct {
     int army_subtab;
     int training_scroll;
     int construction_scroll;
+    char active_build_type[16];
     int selected_template_id;
 
     char status_msg[96];

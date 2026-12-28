@@ -82,6 +82,8 @@ typedef struct {
 int map_geometry_build(MapGeometry *geo, const DbProvince *provinces, int province_count);
 int map_pick_province(const MapGeometry *geo, Vector2 world_pos);
 
+void map_render_set_build_mode(const char *build_type);
+
 void map_render_world(const MapGeometry *geo,
                       const WorldSnapshot *world,
                       const Camera2D *camera,

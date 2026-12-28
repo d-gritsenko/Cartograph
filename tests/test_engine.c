@@ -192,6 +192,7 @@ int main(void) {
     assert(db_load_provinces(db, provs, 128, &pcount) == 0);
     for (int i = 0; i < pcount; i++) if (provs[i].id == 17) mil_before = provs[i].factories_mil;
 
+    assert(db_set_nation_tech(db_raw_handle(db), ger.id, "INDUSTRY_SLOTS", 3, 0.0) == 0);
     assert(engine_build_factory(db, ger.id, 17, true, msg, sizeof(msg)) == 0);
     assert(db_get_nation_by_tag(db, "GER", &ger_c1) == 0);
     assert(ger_c1.political_power == ger_c0.political_power); 
@@ -411,6 +412,27 @@ int main(void) {
     }
     assert(inf_prog > 0.0 && tank_prog > inf_prog);
     db_close(spd_db);
+
+    HoIDB *slot_db = NULL;
+    assert(db_open(&slot_db, ":memory:") == 0);
+    assert(db_init_world(slot_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation slot_ger = {0};
+    assert(db_get_nation_by_tag(slot_db, "GER", &slot_ger) == 0);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "URBAN") == 6);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "PLAINS") == 4);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "MOUNTAIN") == 2);
+    assert(sqlite3_exec(db_raw_handle(slot_db),
+        "UPDATE provinces SET terrain = 'MOUNTAIN', factories_civ = 1, factories_mil = 1 WHERE id = 16;",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_queue_construction(slot_db, slot_ger.id, 16, "CIV", msg, sizeof(msg)) < 0);
+    assert(engine_queue_construction(slot_db, slot_ger.id, 16, "MIL", msg, sizeof(msg)) < 0);
+    assert(db_set_nation_tech(db_raw_handle(slot_db), slot_ger.id, "INDUSTRY_SLOTS", 1, 0.0) == 0);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "URBAN") == 8);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "PLAINS") == 6);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "MOUNTAIN") == 4);
+    assert(engine_queue_construction(slot_db, slot_ger.id, 16, "CIV", msg, sizeof(msg)) == 0);
+    assert(engine_queue_construction(slot_db, slot_ger.id, 16, "MIL", msg, sizeof(msg)) == 0);
+    db_close(slot_db);
 
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",

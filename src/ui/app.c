@@ -311,13 +311,18 @@ int app_run(const char *db_path) {
     int mon = GetCurrentMonitor();
     int mon_w = GetMonitorWidth(mon);
     int mon_h = GetMonitorHeight(mon);
-    int restore_w = WINDOW_INIT_W;
-    int restore_h = WINDOW_INIT_H;
-    if (mon_w > 0 && restore_w > mon_w - 80) restore_w = mon_w - 80;
-    if (mon_h > 0 && restore_h > mon_h - 80) restore_h = mon_h - 80;
-    if (restore_w < 1024) restore_w = 1024;
-    if (restore_h < 640) restore_h = 640;
-    bool restore_maximized = false;
+    int saved_w = WINDOW_INIT_W;
+    int saved_h = WINDOW_INIT_H;
+    int saved_x = 0;
+    int saved_y = 0;
+    if (mon_w > 0 && saved_w > mon_w - 80) saved_w = mon_w - 80;
+    if (mon_h > 0 && saved_h > mon_h - 80) saved_h = mon_h - 80;
+    if (saved_w < 1024) saved_w = 1024;
+    if (saved_h < 640) saved_h = 640;
+    if (mon_w > saved_w) saved_x = (mon_w - saved_w) / 2;
+    if (mon_h > saved_h) saved_y = (mon_h - saved_h) / 2;
+    bool is_fs = false;
+    bool saved_maximized = false;
     float f11_cooldown = 0.0f;
 
     if (db_path && db_path[0] != '\0') {
@@ -342,35 +347,36 @@ int app_run(const char *db_path) {
 
         if (IsKeyPressed(KEY_F11) && f11_cooldown <= 0.0f) {
             f11_cooldown = 0.25f;
-            if (!IsWindowFullscreen()) {
-                restore_maximized = IsWindowState(FLAG_WINDOW_MAXIMIZED);
-                if (!restore_maximized && cur_w >= 1024 && cur_h >= 640) {
-                    restore_w = cur_w;
-                    restore_h = cur_h;
+            if (!is_fs) {
+                saved_maximized = IsWindowState(FLAG_WINDOW_MAXIMIZED);
+                if (!saved_maximized && cur_w >= 1024 && cur_h >= 640) {
+                    saved_w = cur_w;
+                    saved_h = cur_h;
+                    Vector2 pos = GetWindowPosition();
+                    saved_x = (int)pos.x;
+                    saved_y = (int)pos.y;
                 }
                 int cm = GetCurrentMonitor();
+                Vector2 mpos = GetMonitorPosition(cm);
                 int cw = GetMonitorWidth(cm);
                 int ch = GetMonitorHeight(cm);
-                if (restore_maximized) {
-                    RestoreWindow();
+                if (saved_maximized) {
+                    ClearWindowState(FLAG_WINDOW_MAXIMIZED);
                 }
+                SetWindowState(FLAG_WINDOW_UNDECORATED);
                 if (cw > 0 && ch > 0) {
+                    SetWindowPosition((int)mpos.x, (int)mpos.y);
                     SetWindowSize(cw, ch);
                 }
-                ToggleFullscreen();
+                is_fs = true;
             } else {
-                ToggleFullscreen();
-                SetWindowSize(restore_w, restore_h);
-                if (restore_maximized) {
+                ClearWindowState(FLAG_WINDOW_UNDECORATED);
+                SetWindowSize(saved_w, saved_h);
+                SetWindowPosition(saved_x, saved_y);
+                if (saved_maximized) {
                     MaximizeWindow();
-                } else {
-                    int cm = GetCurrentMonitor();
-                    int cw = GetMonitorWidth(cm);
-                    int ch = GetMonitorHeight(cm);
-                    if (cw > restore_w && ch > restore_h) {
-                        SetWindowPosition((cw - restore_w) / 2, (ch - restore_h) / 2);
-                    }
                 }
+                is_fs = false;
             }
         }
 
@@ -429,13 +435,17 @@ int app_run(const char *db_path) {
             if (IsKeyPressed(KEY_FOUR))  { hud.speed = 4; hud.paused = false; }
             if (IsKeyPressed(KEY_FIVE))  { hud.speed = 5; hud.paused = false; }
             if (IsKeyPressed(KEY_M)) {
-                hud.map_mode = (MapMode)(((int)hud.map_mode + 1) % 3);
+                hud.map_mode = (hud.map_mode == MAP_MODE_SUPPLY)
+                    ? MAP_MODE_POLITICAL
+                    : MAP_MODE_SUPPLY;
             }
             if (IsKeyPressed(KEY_R)) {
                 reset_camera_to_world(&camera, geo.world_bounds);
             }
             if (IsKeyPressed(KEY_ESCAPE)) {
-                if (hud.war_open) {
+                if (hud.active_build_type[0] != '\0') {
+                    hud.active_build_type[0] = '\0';
+                } else if (hud.war_open) {
                     hud.war_open = false;
                 } else if (hud.escalation_open) {
                     hud.escalation_open = false;
@@ -454,8 +464,18 @@ int app_run(const char *db_path) {
             Vector2 world_mouse = GetScreenToWorld2D(mouse, camera);
             hovered_province_id = map_pick_province(&geo, world_mouse);
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                selected_province_id = hovered_province_id;
-                hud_select_province_units(&hud, &world, selected_province_id);
+                if (hud.active_build_type[0] != '\0' && hovered_province_id > 0) {
+                    engine_queue_construction(db, world.player_nation.id,
+                                              hovered_province_id,
+                                              hud.active_build_type,
+                                              hud.status_msg, sizeof(hud.status_msg));
+                    hud.status_timer = 3.0f;
+                    load_world_snapshot(db, &world, &hud);
+                    hud_sync_events(&hud, &world, false);
+                } else {
+                    selected_province_id = hovered_province_id;
+                    hud_select_province_units(&hud, &world, selected_province_id);
+                }
             } else if (rmb_order_click && hovered_province_id > 0 && hud.selected_unit_count > 0) {
                 engine_issue_move_order(db, world.player_nation.id,
                                         hud.selected_unit_ids, hud.selected_unit_count,

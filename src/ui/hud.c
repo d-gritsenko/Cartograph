@@ -152,10 +152,22 @@ static bool is_unit_selected(const HudState *hud, int unit_id) {
     return false;
 }
 
+static Rectangle map_modes_rect(int screen_w, int screen_h) {
+    int sz = ui_s(38);
+    int gap = ui_s(6);
+    int total_h = sz * 4 + gap * 3;
+    int x = screen_w - sz - ui_s(12);
+    int y = screen_h - ui_s(36) - total_h;
+    return (Rectangle){(float)x, (float)y, (float)sz, (float)total_h};
+}
+
 bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int screen_h,
                      int selected_province_id) {
     if (hud->modal_active) return true;
     if (CheckCollisionPointRec(mouse_pos, (Rectangle){0.0f, 0.0f, (float)screen_w, (float)HUD_BAR_TOTAL})) {
+        return true;
+    }
+    if (CheckCollisionPointRec(mouse_pos, map_modes_rect(screen_w, screen_h))) {
         return true;
     }
     if (hud->escalation_open &&
@@ -373,27 +385,7 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         hud->escalation_open = !hud->escalation_open;
     }
 
-    float mm_w = (float)ui_s(78);
-    float mm_gap = (float)ui_s(5);
-    float mx = esc_btn.x - (mm_w * 4.0f + mm_gap * 3.0f + (float)ui_s(8));
-    if (ui_button((Rectangle){mx, (float)(HUD_TOP_H + ui_s(4)), mm_w, (float)ui_s(22)},
-                  i18n_map_mode_name(MAP_MODE_POLITICAL), hud->map_mode == MAP_MODE_POLITICAL)) {
-        hud->map_mode = MAP_MODE_POLITICAL;
-    }
-    if (ui_button((Rectangle){mx + (mm_w + mm_gap), (float)(HUD_TOP_H + ui_s(4)), mm_w, (float)ui_s(22)},
-                  i18n_map_mode_name(MAP_MODE_SUPPLY), hud->map_mode == MAP_MODE_SUPPLY)) {
-        hud->map_mode = MAP_MODE_SUPPLY;
-    }
-    if (ui_button((Rectangle){mx + (mm_w + mm_gap) * 2.0f, (float)(HUD_TOP_H + ui_s(4)), mm_w, (float)ui_s(22)},
-                  i18n_map_mode_name(MAP_MODE_ESCALATION), hud->map_mode == MAP_MODE_ESCALATION)) {
-        hud->map_mode = MAP_MODE_ESCALATION;
-    }
-    if (ui_button((Rectangle){mx + (mm_w + mm_gap) * 3.0f, (float)(HUD_TOP_H + ui_s(4)), mm_w, (float)ui_s(22)},
-                  i18n_map_mode_name(MAP_MODE_RESOURCES), hud->map_mode == MAP_MODE_RESOURCES)) {
-        hud->map_mode = MAP_MODE_RESOURCES;
-    }
-
-    float sx_btn = mx - (float)ui_s(170);
+    float sx_btn = esc_btn.x - (float)ui_s(170);
     if (sx_btn > tx + (float)ui_s(8)) {
         if (ui_button((Rectangle){sx_btn, (float)(HUD_TOP_H + ui_s(4)), (float)ui_s(88), (float)ui_s(22)},
                       i18n_t("Save", "Сохранить"), false)) {
@@ -402,6 +394,75 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         if (ui_button((Rectangle){sx_btn + (float)ui_s(94), (float)(HUD_TOP_H + ui_s(4)), (float)ui_s(68), (float)ui_s(22)},
                       i18n_t("Menu", "Меню"), false)) {
             hud->return_to_menu = true;
+        }
+    }
+}
+
+static void draw_map_mode_icon(MapMode mode, Rectangle r, Color col) {
+    float cx = r.x + r.width * 0.5f;
+    float cy = r.y + r.height * 0.5f;
+    float s = r.width * 0.30f;
+
+    switch (mode) {
+        case MAP_MODE_POLITICAL: {
+            float pole_x = cx - s * 0.45f;
+            DrawLineEx((Vector2){pole_x, cy + s * 0.95f}, (Vector2){pole_x, cy - s * 0.90f}, 2.0f, col);
+            DrawRectangle((int)pole_x, (int)(cy - s * 0.85f), (int)(s * 1.15f), (int)(s * 0.78f), col);
+            break;
+        }
+        case MAP_MODE_SUPPLY: {
+            Rectangle box = {cx - s * 0.78f, cy - s * 0.65f, s * 1.56f, s * 1.30f};
+            DrawRectangleLinesEx(box, 1.8f, col);
+            DrawLineEx((Vector2){box.x, cy}, (Vector2){box.x + box.width, cy}, 1.5f, col);
+            DrawLineEx((Vector2){cx, box.y}, (Vector2){cx, box.y + box.height}, 1.5f, col);
+            break;
+        }
+        case MAP_MODE_ESCALATION: {
+            Vector2 top = {cx, cy - s * 0.85f};
+            Vector2 left = {cx - s * 0.90f, cy + s * 0.72f};
+            Vector2 right = {cx + s * 0.90f, cy + s * 0.72f};
+            DrawTriangleLines(top, left, right, col);
+            DrawLineEx((Vector2){cx, cy - s * 0.28f}, (Vector2){cx, cy + s * 0.22f}, 2.0f, col);
+            DrawCircle((int)cx, (int)(cy + s * 0.48f), 1.6f, col);
+            break;
+        }
+        case MAP_MODE_RESOURCES: {
+            DrawPoly((Vector2){cx, cy}, 4, s * 0.88f, 0.0f, col);
+            DrawPoly((Vector2){cx, cy}, 4, s * 0.42f, 0.0f, COL_BG_DARK);
+            break;
+        }
+    }
+}
+
+static void draw_map_mode_rail(HudState *hud, int screen_w, int screen_h) {
+    Rectangle rail = map_modes_rect(screen_w, screen_h);
+    int sz = ui_s(38);
+    int gap = ui_s(6);
+    Vector2 m = GetMousePosition();
+    MapMode modes[4] = {
+        MAP_MODE_POLITICAL,
+        MAP_MODE_SUPPLY,
+        MAP_MODE_ESCALATION,
+        MAP_MODE_RESOURCES
+    };
+
+    for (int i = 0; i < 4; i++) {
+        Rectangle r = {rail.x, rail.y + (float)(i * (sz + gap)), (float)sz, (float)sz};
+        bool active = (hud->map_mode == modes[i]);
+        bool hov = !g_modal_block && CheckCollisionPointRec(m, r);
+        Color bg = active ? COL_BG_BTN_ACT : (hov ? COL_BG_BTN_HOV : COL_BG_PANEL);
+        Color border = active ? COL_ACCENT : (hov ? COL_TEXT_DIM : COL_BORDER);
+        Color icon_col = active ? COL_ACCENT : (hov ? COL_TEXT : COL_TEXT_DIM);
+
+        DrawRectangleRec(r, bg);
+        DrawRectangleLinesEx(r, active ? 1.8f : 1.0f, border);
+        draw_map_mode_icon(modes[i], r, icon_col);
+
+        if (hov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s", i18n_map_mode_name(modes[i]));
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                hud->map_mode = modes[i];
+            }
         }
     }
 }
@@ -1547,63 +1608,51 @@ static bool draw_side_drawer(HudState *hud,
         ui_draw_text(hdr, x, y, 12, COL_ACCENT);
         y += ui_s(24);
 
-        const DbProvince *sp = *selected_province_id > 0
-                                   ? world_find_province(world, *selected_province_id)
-                                   : NULL;
-        bool can_build_here = (sp && sp->controller_id == world->player_nation.id);
-        if (can_build_here) {
-            char plbl[128];
-            snprintf(plbl, sizeof(plbl), "%s  (%s: %d/5%s)",
-                     i18n_province_name(sp->name), i18n_t("Inf", "Инф"), sp->infrastructure,
-                     sp->has_supply_hub ? i18n_t(" • HUB", " • ЦС") : "");
-            ui_draw_text(plbl, x, y + ui_s(1), 12, COL_TEXT);
-            y += ui_s(22);
+        float bw3 = ((float)w - (float)ui_s(12)) / 3.0f;
+        bool act_civ = (strcmp(hud->active_build_type, "CIV") == 0);
+        bool act_mil = (strcmp(hud->active_build_type, "MIL") == 0);
+        bool act_inf = (strcmp(hud->active_build_type, "INFRA") == 0);
+        bool act_rail = (strcmp(hud->active_build_type, "RAIL") == 0);
+        bool act_hub = (strcmp(hud->active_build_type, "HUB") == 0);
 
-            float bw3 = ((float)w - (float)ui_s(12)) / 3.0f;
-            if (ui_button((Rectangle){(float)x, (float)y, bw3, (float)ui_s(22)},
-                          i18n_t("+CIV (900)", "+ГЗ (900)"), false)) {
-                engine_queue_construction(db, world->player_nation.id, sp->id, "CIV",
-                                          hud->status_msg, sizeof(hud->status_msg));
-                hud->status_timer = 2.5f;
-                dirty = true;
-            }
-            if (ui_button((Rectangle){(float)x + bw3 + (float)ui_s(6), (float)y, bw3, (float)ui_s(22)},
-                          i18n_t("+MIL (600)", "+ВЗ (600)"), false)) {
-                engine_queue_construction(db, world->player_nation.id, sp->id, "MIL",
-                                          hud->status_msg, sizeof(hud->status_msg));
-                hud->status_timer = 2.5f;
-                dirty = true;
-            }
-            if (ui_button((Rectangle){(float)x + (bw3 + (float)ui_s(6)) * 2.0f, (float)y, bw3, (float)ui_s(22)},
-                          i18n_t("+INF (300)", "+ИНФ (300)"), false)) {
-                engine_queue_construction(db, world->player_nation.id, sp->id, "INFRA",
-                                          hud->status_msg, sizeof(hud->status_msg));
-                hud->status_timer = 2.5f;
-                dirty = true;
-            }
-            y += ui_s(27);
+        if (ui_button((Rectangle){(float)x, (float)y, bw3, (float)ui_s(22)},
+                      i18n_t("+CIV (900)", "+ГЗ (900)"), act_civ)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_civ ? "" : "CIV");
+        }
+        if (ui_button((Rectangle){(float)x + bw3 + (float)ui_s(6), (float)y, bw3, (float)ui_s(22)},
+                      i18n_t("+MIL (600)", "+ВЗ (600)"), act_mil)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_mil ? "" : "MIL");
+        }
+        if (ui_button((Rectangle){(float)x + (bw3 + (float)ui_s(6)) * 2.0f, (float)y, bw3, (float)ui_s(22)},
+                      i18n_t("+INF (300)", "+ИНФ (300)"), act_inf)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_inf ? "" : "INFRA");
+        }
+        y += ui_s(27);
 
-            float bw2 = ((float)w - (float)ui_s(6)) / 2.0f;
-            if (ui_button((Rectangle){(float)x, (float)y, bw2, (float)ui_s(22)},
-                          i18n_t("+RAIL (200)", "+ЖД (200)"), false)) {
-                engine_queue_rail_construction(db, world->player_nation.id, sp->id, 0,
-                                               hud->status_msg, sizeof(hud->status_msg));
-                hud->status_timer = 2.5f;
-                dirty = true;
-            }
-            if (ui_button((Rectangle){(float)x + bw2 + (float)ui_s(6), (float)y, bw2, (float)ui_s(22)},
-                          i18n_t("+HUB (400)", "+ЦС (400)"), false)) {
-                engine_queue_construction(db, world->player_nation.id, sp->id, "HUB",
-                                          hud->status_msg, sizeof(hud->status_msg));
-                hud->status_timer = 2.5f;
-                dirty = true;
-            }
-            y += ui_s(28);
+        float bw2 = ((float)w - (float)ui_s(6)) / 2.0f;
+        if (ui_button((Rectangle){(float)x, (float)y, bw2, (float)ui_s(22)},
+                      i18n_t("+RAIL (200)", "+ЖД (200)"), act_rail)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_rail ? "" : "RAIL");
+        }
+        if (ui_button((Rectangle){(float)x + bw2 + (float)ui_s(6), (float)y, bw2, (float)ui_s(22)},
+                      i18n_t("+HUB (400)", "+ЦС (400)"), act_hub)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_hub ? "" : "HUB");
+        }
+        y += ui_s(28);
+
+        if (hud->active_build_type[0] != '\0') {
+            char bhint[128];
+            snprintf(bhint, sizeof(bhint),
+                     i18n_t("Build mode: %s — click a green province on the map",
+                            "Режим стройки: %s — кликните зелёную провинцию на карте"),
+                     hud->active_build_type);
+            ui_draw_text(bhint, x, y + ui_s(2), 11, COL_GREEN);
+            y += ui_s(20);
         } else {
-            ui_draw_text(i18n_t("Select one of your provinces on the map to build.",
-                                "Выберите свою провинцию на карте для стройки."),
-                         x, y + ui_s(3), 11, COL_TEXT_DIM);
-            y += ui_s(26);
+            ui_draw_text(i18n_t("Select a building type above, then click a province.",
+                                "Выберите тип постройки выше, затем кликните провинцию."),
+                         x, y + ui_s(2), 11, COL_TEXT_DIM);
+            y += ui_s(20);
         }
         DrawLine(x, y, x + w, y, COL_BORDER);
         y += ui_s(8);
@@ -2090,6 +2139,7 @@ bool hud_update_and_draw(HudState *hud,
     }
 
     g_modal_block = hud->modal_active;
+    map_render_set_build_mode(hud->active_build_type);
     draw_top_bars(hud, world, sw);
     draw_status_banner(hud, sw);
     draw_event_toasts(hud, sw);
@@ -2103,6 +2153,7 @@ bool hud_update_and_draw(HudState *hud,
         }
     }
     draw_war_notification_and_popup(hud, world, sw, sh);
+    draw_map_mode_rail(hud, sw, sh);
     draw_bottom_right_hint(world, hovered_province_id, sw, sh);
     draw_tooltip(sw);
     g_modal_block = false;

@@ -336,6 +336,43 @@ int map_pick_province(const MapGeometry *geo, Vector2 world_pos) {
 }
 
 static MapMode g_last_map_mode = MAP_MODE_POLITICAL;
+static char g_build_mode[16] = {0};
+
+void map_render_set_build_mode(const char *build_type) {
+    if (!build_type || build_type[0] == '\0') {
+        g_build_mode[0] = '\0';
+        return;
+    }
+    snprintf(g_build_mode, sizeof(g_build_mode), "%s", build_type);
+}
+
+static int build_mode_slot_limit(const DbProvince *prov) {
+    if (!prov) return 3;
+    if (strcmp(prov->terrain, "URBAN") == 0) return 6;
+    if (strcmp(prov->terrain, "PLAINS") == 0) return 4;
+    if (strcmp(prov->terrain, "FOREST") == 0) return 3;
+    if (strcmp(prov->terrain, "MARSH") == 0) return 2;
+    if (strcmp(prov->terrain, "MOUNTAIN") == 0) return 2;
+    return 3;
+}
+
+static bool build_mode_can_build(const WorldSnapshot *world, const DbProvince *prov, const char *btype) {
+    if (!world || !prov || !btype || btype[0] == '\0') return false;
+    if (prov->controller_id != world->player_nation.id) return false;
+    if (strcmp(btype, "CIV") == 0 || strcmp(btype, "MIL") == 0) {
+        return (prov->factories_civ + prov->factories_mil) < build_mode_slot_limit(prov);
+    }
+    if (strcmp(btype, "INFRA") == 0) {
+        return prov->infrastructure < 5;
+    }
+    if (strcmp(btype, "HUB") == 0) {
+        return !prov->has_supply_hub;
+    }
+    if (strcmp(btype, "RAIL") == 0) {
+        return true;
+    }
+    return false;
+}
 
 static Color adjust_color(Color c, int delta) {
     int r = (int)c.r + delta;
@@ -547,7 +584,15 @@ void map_render_world(const MapGeometry *geo,
         Color fill = ctrl ? map_parse_hex_color(ctrl->color_hex) : (Color){70, 74, 80, 255};
         fill = terrain_tint(fill, prov->terrain);
 
-        if (mode == MAP_MODE_SUPPLY) {
+        if (g_build_mode[0] != '\0') {
+            if (prov->controller_id == world->player_nation.id) {
+                fill = build_mode_can_build(world, prov, g_build_mode)
+                           ? (Color){52, 128, 76, 255}
+                           : (Color){126, 56, 58, 255};
+            } else {
+                fill = (Color){30, 34, 40, 255};
+            }
+        } else if (mode == MAP_MODE_SUPPLY) {
             if (prov->controller_id == world->player_nation.id) {
                 const DbProvinceSupply *ps = world_find_supply(world, prov->id);
                 if (!ps || ps->hops < 0 || ps->ratio <= 0.001) {
@@ -1021,7 +1066,34 @@ void map_render_labels(const WorldSnapshot *world,
             ui_draw_text(pname, tx + 1, ty + 1, prov_fs, (Color){12, 14, 18, 225});
             ui_draw_text(pname, tx, ty, prov_fs, (Color){222, 228, 238, 230});
 
-            if (g_last_map_mode == MAP_MODE_RESOURCES) {
+            if (g_build_mode[0] != '\0' && p->controller_id == world->player_nation.id) {
+                char bbuf[24];
+                bool can_b = build_mode_can_build(world, p, g_build_mode);
+                if (strcmp(g_build_mode, "CIV") == 0 || strcmp(g_build_mode, "MIL") == 0) {
+                    snprintf(bbuf, sizeof(bbuf), "%d/%d",
+                             p->factories_civ + p->factories_mil, build_mode_slot_limit(p));
+                } else if (strcmp(g_build_mode, "INFRA") == 0) {
+                    snprintf(bbuf, sizeof(bbuf), "INF %d/5", p->infrastructure);
+                } else if (strcmp(g_build_mode, "HUB") == 0) {
+                    snprintf(bbuf, sizeof(bbuf), "%s", p->has_supply_hub ? "HUB" : "+HUB");
+                } else {
+                    snprintf(bbuf, sizeof(bbuf), "RAIL");
+                }
+                int b_fs = 10;
+                int bw_t = ui_measure_text(bbuf, b_fs);
+                float pw = (float)bw_t + (float)ui_s(10);
+                float ph = (float)ui_s(16);
+                Rectangle bpill = {sc.x - pw * 0.5f, (float)(ty + ui_s(prov_fs + 4)), pw, ph};
+                DrawRectangleRounded(bpill, 0.35f, 4, (Color){18, 22, 28, 228});
+                DrawRectangleRoundedLinesEx(bpill, 0.35f, 4, 1.0f,
+                                            can_b ? (Color){108, 212, 132, 230}
+                                                  : (Color){214, 96, 96, 220});
+                ui_draw_text(bbuf,
+                             (int)(bpill.x + (pw - (float)bw_t) * 0.5f),
+                             (int)(bpill.y + (ph - (float)ui_s(b_fs)) * 0.5f),
+                             b_fs,
+                             can_b ? (Color){180, 236, 190, 255} : (Color){232, 152, 152, 255});
+            } else if (g_last_map_mode == MAP_MODE_RESOURCES) {
                 MapResIcon ricons[4];
                 int rcount = 0;
                 if (p->oil > 0) ricons[rcount++] = MAP_RES_OIL;

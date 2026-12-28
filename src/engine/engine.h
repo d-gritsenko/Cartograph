@@ -113,6 +113,8 @@ int engine_cancel_construction(HoIDB *db,
                                char *out_msg,
                                size_t msg_sz);
 
+int engine_province_slot_limit(sqlite3 *db, int nation_id, const char *terrain);
+
 int engine_step_day(HoIDB *db);
 
 #endif

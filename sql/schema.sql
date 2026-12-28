@@ -176,6 +176,14 @@ CREATE TABLE IF NOT EXISTS construction_queue (
     cost REAL NOT NULL DEFAULT 600.0
 );
 
+CREATE TABLE IF NOT EXISTS nation_tech (
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    tech_code TEXT NOT NULL,
+    level INTEGER NOT NULL DEFAULT 0,
+    progress REAL NOT NULL DEFAULT 0.0,
+    PRIMARY KEY (nation_id, tech_code)
+);
+
 CREATE INDEX IF NOT EXISTS idx_provinces_owner_id ON provinces(owner_id);
 CREATE INDEX IF NOT EXISTS idx_provinces_controller_id ON provinces(controller_id);
 CREATE INDEX IF NOT EXISTS idx_units_province_id ON units(province_id);

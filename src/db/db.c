@@ -301,6 +301,14 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     ensure_column_exists(db, "unit_templates", "req_truck", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "unit_templates", "req_tank", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "unit_templates", "speed", "REAL NOT NULL DEFAULT 1.0");
+    exec_simple(db,
+        "CREATE TABLE IF NOT EXISTS nation_tech ("
+        "    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "    tech_code TEXT NOT NULL,"
+        "    level INTEGER NOT NULL DEFAULT 0,"
+        "    progress REAL NOT NULL DEFAULT 0.0,"
+        "    PRIMARY KEY (nation_id, tech_code)"
+        ");");
 
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, "SELECT COUNT(*) FROM nations;", -1, &stmt, NULL) != SQLITE_OK) {
@@ -1917,6 +1925,47 @@ int db_assign_ai_equipment_factory(sqlite3 *db, int nation_id, const char *eq_ty
     sqlite3_bind_int(stmt, 1, nation_id);
     sqlite3_bind_text(stmt, 2, eq_type, -1, SQLITE_STATIC);
     sqlite3_bind_int(stmt, 3, factories_delta);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_get_nation_tech_level(sqlite3 *db, int nation_id, const char *tech_code) {
+    if (!db || nation_id <= 0 || !tech_code || tech_code[0] == '\0') {
+        return 0;
+    }
+    const char *sql = "SELECT level FROM nation_tech WHERE nation_id = ?1 AND tech_code = ?2;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, tech_code, -1, SQLITE_STATIC);
+    int level = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        level = sqlite3_column_int(stmt, 0);
+    }
+    sqlite3_finalize(stmt);
+    return level;
+}
+
+int db_set_nation_tech(sqlite3 *db, int nation_id, const char *tech_code, int level, double progress) {
+    if (!db || nation_id <= 0 || !tech_code || tech_code[0] == '\0') {
+        return -1;
+    }
+    const char *sql =
+        "INSERT INTO nation_tech (nation_id, tech_code, level, progress) "
+        "VALUES (?1, ?2, ?3, ?4) "
+        "ON CONFLICT(nation_id, tech_code) DO UPDATE SET "
+        "level = excluded.level, progress = excluded.progress;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, tech_code, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 3, level);
+    sqlite3_bind_double(stmt, 4, progress);
     int rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     return rc == SQLITE_DONE ? 0 : -1;

@@ -1162,6 +1162,20 @@ int engine_cancel_training(HoIDB *db,
     return 0;
 }
 
+int engine_province_slot_limit(sqlite3 *db, int nation_id, const char *terrain) {
+    int base = 3;
+    if (terrain) {
+        if (strcmp(terrain, "URBAN") == 0) base = 6;
+        else if (strcmp(terrain, "PLAINS") == 0) base = 4;
+        else if (strcmp(terrain, "FOREST") == 0) base = 3;
+        else if (strcmp(terrain, "MARSH") == 0) base = 2;
+        else if (strcmp(terrain, "MOUNTAIN") == 0) base = 2;
+    }
+    int lvl = db ? db_get_nation_tech_level(db, nation_id, "INDUSTRY_SLOTS") : 0;
+    if (lvl < 0) lvl = 0;
+    return base + 2 * lvl;
+}
+
 int engine_build_factory(HoIDB *db,
                          int nation_id,
                          int province_id,
@@ -1200,6 +1214,19 @@ int engine_queue_construction(HoIDB *db,
     bool is_infra = (strcmp(building_type, "INFRA") == 0);
     bool is_hub   = (strcmp(building_type, "HUB") == 0);
     bool is_mil   = (strcmp(building_type, "MIL") == 0);
+    bool is_civ   = (strcmp(building_type, "CIV") == 0);
+
+    if (is_civ || is_mil) {
+        int limit = engine_province_slot_limit(db_raw_handle(db), nation_id, provs[pi].terrain);
+        if (provs[pi].factories_civ + provs[pi].factories_mil >= limit) {
+            if (out_msg && msg_sz > 0) {
+                snprintf(out_msg, msg_sz, "%s",
+                         et("No free building slots in province",
+                            "Нет свободных слотов строительства в провинции"));
+            }
+            return -1;
+        }
+    }
 
     if (is_hub) {
         int queued_hub = 0;
