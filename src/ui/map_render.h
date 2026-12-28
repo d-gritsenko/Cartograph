@@ -77,6 +77,8 @@ typedef struct {
     int training_count;
     DbConstructionItem construction_queue[64];
     int construction_count;
+    DbUnitWaypoint waypoints[512];
+    int waypoint_count;
     int game_day;
     char game_date[32];
 } WorldSnapshot;

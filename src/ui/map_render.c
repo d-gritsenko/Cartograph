@@ -967,10 +967,49 @@ void map_render_world(const MapGeometry *geo,
         draw_movement_arrow((Vector2){(float)from->center_x, (float)from->center_y},
                             (Vector2){(float)to->center_x, (float)to->center_y},
                             unit->move_progress, is_attack, inv_zoom);
-    }
 
-    (void)selected_unit_ids;
-    (void)selected_unit_count;
+        if (unit->nation_id == world->player_nation.id && world->waypoint_count > 0) {
+            bool is_sel = unit_is_selected(unit->id, selected_unit_ids, selected_unit_count);
+            Color wp_line = is_sel ? (Color){236, 204, 128, 225} : (Color){160, 198, 168, 130};
+            Color wp_node = is_sel ? (Color){248, 220, 146, 240} : (Color){168, 208, 176, 155};
+            float wp_thick = (is_sel ? 2.4f : 1.7f) * inv_zoom;
+            if (wp_thick < 1.2f) wp_thick = 1.2f;
+            if (wp_thick > 3.6f) wp_thick = 3.6f;
+            float dash_len = 8.0f * inv_zoom;
+            float gap_len = 5.0f * inv_zoom;
+            int prev_id = unit->target_province_id;
+
+            for (int w = 0; w < world->waypoint_count; w++) {
+                const DbUnitWaypoint *wp = &world->waypoints[w];
+                if (wp->unit_id != unit->id) {
+                    continue;
+                }
+                const DbProvince *pa = world_find_province(world, prev_id);
+                const DbProvince *pb = world_find_province(world, wp->province_id);
+                if (pa && pb) {
+                    Vector2 a = {(float)pa->center_x, (float)pa->center_y};
+                    Vector2 b = {(float)pb->center_x, (float)pb->center_y};
+                    Vector2 d = {b.x - a.x, b.y - a.y};
+                    float dist = hypotf(d.x, d.y);
+                    if (dist > 4.0f) {
+                        Vector2 dir = {d.x / dist, d.y / dist};
+                        for (float pos = 0.0f; pos < dist; pos += dash_len + gap_len) {
+                            float seg_end = pos + dash_len;
+                            if (seg_end > dist) seg_end = dist;
+                            Vector2 s0 = {a.x + dir.x * pos, a.y + dir.y * pos};
+                            Vector2 s1 = {a.x + dir.x * seg_end, a.y + dir.y * seg_end};
+                            DrawLineEx(s0, s1, wp_thick, wp_line);
+                        }
+                        float nr = (is_sel ? 4.2f : 3.0f) * inv_zoom;
+                        if (nr < 2.2f) nr = 2.2f;
+                        if (nr > 6.0f) nr = 6.0f;
+                        DrawCircleV(b, nr, wp_node);
+                    }
+                }
+                prev_id = wp->province_id;
+            }
+        }
+    }
 }
 
 static double unit_combat_factor(const DbUnit *u) {

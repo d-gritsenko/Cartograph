@@ -131,6 +131,110 @@ static int find_retreat_province(HoIDB *db,
     return 0;
 }
 
+static int find_path_bfs(const DbProvince *provs,
+                         int prov_count,
+                         const DbNeighbor *neighbors,
+                         int neighbor_count,
+                         int nation_id,
+                         const bool *passable,
+                         int start_prov_id,
+                         int goal_prov_id,
+                         bool own_only,
+                         int *out_path,
+                         int max_steps) {
+    if (!provs || !neighbors || !out_path || max_steps <= 0) {
+        return 0;
+    }
+    int start_idx = find_province_idx(provs, prov_count, start_prov_id);
+    int goal_idx = find_province_idx(provs, prov_count, goal_prov_id);
+    if (start_idx < 0 || goal_idx < 0 || start_idx == goal_idx) {
+        return 0;
+    }
+
+    int queue[128];
+    int parent[128];
+    bool visited[128];
+    for (int i = 0; i < prov_count; i++) {
+        parent[i] = -1;
+        visited[i] = false;
+    }
+
+    int head = 0;
+    int tail = 0;
+    queue[tail++] = start_idx;
+    visited[start_idx] = true;
+
+    bool found = false;
+    while (head < tail) {
+        int cur_idx = queue[head++];
+        int cur_id = provs[cur_idx].id;
+        if (cur_idx == goal_idx) {
+            found = true;
+            break;
+        }
+        for (int i = 0; i < neighbor_count; i++) {
+            int next_id = 0;
+            if (neighbors[i].province_a_id == cur_id) next_id = neighbors[i].province_b_id;
+            else if (neighbors[i].province_b_id == cur_id) next_id = neighbors[i].province_a_id;
+            if (next_id <= 0) continue;
+
+            int next_idx = find_province_idx(provs, prov_count, next_id);
+            if (next_idx < 0 || visited[next_idx]) continue;
+            if (next_idx != goal_idx) {
+                if (own_only && provs[next_idx].controller_id != nation_id) {
+                    continue;
+                }
+                if (!own_only && passable && !passable[next_idx]) {
+                    continue;
+                }
+            }
+            visited[next_idx] = true;
+            parent[next_idx] = cur_idx;
+            queue[tail++] = next_idx;
+        }
+    }
+
+    if (!found) {
+        return 0;
+    }
+
+    int rev[128];
+    int len = 0;
+    int cur = goal_idx;
+    while (cur != -1 && cur != start_idx && len < 128) {
+        rev[len++] = provs[cur].id;
+        cur = parent[cur];
+    }
+    if (len == 0 || len > max_steps) {
+        return 0;
+    }
+    for (int i = 0; i < len; i++) {
+        out_path[i] = rev[len - 1 - i];
+    }
+    return len;
+}
+
+static void build_passable_mask(HoIDB *db,
+                                int nation_id,
+                                const DbProvince *provs,
+                                int prov_count,
+                                bool *out_passable) {
+    for (int i = 0; i < prov_count; i++) {
+        int ctrl = provs[i].controller_id;
+        if (ctrl == nation_id) {
+            out_passable[i] = true;
+            continue;
+        }
+        char rel[16] = {0};
+        if (db_get_diplomacy_relation(db, nation_id, ctrl, rel, sizeof(rel)) == 0 &&
+            (strcmp(rel, "ALLIANCE") == 0 || strcmp(rel, "WAR") == 0)) {
+            out_passable[i] = true;
+        } else {
+            out_passable[i] = false;
+        }
+    }
+}
+
 int engine_issue_move_order(HoIDB *db,
                             int nation_id,
                             const int *unit_ids,
@@ -145,7 +249,10 @@ int engine_issue_move_order(HoIDB *db,
 
     DbProvince provs[128];
     int prov_count = 0;
-    if (db_load_provinces(db, provs, 128, &prov_count) != 0) {
+    DbNeighbor neighbors[512];
+    int neighbor_count = 0;
+    if (db_load_provinces(db, provs, 128, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0) {
         return -1;
     }
     int t_idx = find_province_idx(provs, prov_count, target_province_id);
@@ -169,9 +276,12 @@ int engine_issue_move_order(HoIDB *db,
         return -1;
     }
 
-    DbUnit units[256];
+    bool passable[128];
+    build_passable_mask(db, nation_id, provs, prov_count, passable);
+
+    DbUnit units[512];
     int all_count = 0;
-    if (db_load_units(db, units, 256, &all_count) != 0) {
+    if (db_load_units(db, units, 512, &all_count) != 0) {
         return -1;
     }
 
@@ -179,6 +289,7 @@ int engine_issue_move_order(HoIDB *db,
         return -1;
     }
 
+    sqlite3 *conn = db_raw_handle(db);
     sqlite3_stmt *stmt_set = NULL;
     sqlite3_stmt *stmt_clr = NULL;
     const char *sql_set =
@@ -186,8 +297,8 @@ int engine_issue_move_order(HoIDB *db,
     const char *sql_clr =
         "UPDATE units SET target_province_id = NULL, move_progress = 0.0 WHERE id = ?1;";
 
-    if (sqlite3_prepare_v2(db_raw_handle(db), sql_set, -1, &stmt_set, NULL) != SQLITE_OK ||
-        sqlite3_prepare_v2(db_raw_handle(db), sql_clr, -1, &stmt_clr, NULL) != SQLITE_OK) {
+    if (sqlite3_prepare_v2(conn, sql_set, -1, &stmt_set, NULL) != SQLITE_OK ||
+        sqlite3_prepare_v2(conn, sql_clr, -1, &stmt_clr, NULL) != SQLITE_OK) {
         sqlite3_finalize(stmt_set);
         sqlite3_finalize(stmt_clr);
         db_rollback(db);
@@ -208,6 +319,7 @@ int engine_issue_move_order(HoIDB *db,
         if (!u) continue;
 
         if (u->province_id == target_province_id) {
+            db_clear_unit_waypoints(conn, uid);
             sqlite3_reset(stmt_clr);
             sqlite3_bind_int(stmt_clr, 1, uid);
             sqlite3_step(stmt_clr);
@@ -216,11 +328,33 @@ int engine_issue_move_order(HoIDB *db,
         }
 
         if (db_are_neighbors(db, u->province_id, target_province_id, NULL) == 1) {
+            db_clear_unit_waypoints(conn, uid);
             sqlite3_reset(stmt_set);
             sqlite3_bind_int(stmt_set, 1, target_province_id);
             sqlite3_bind_int(stmt_set, 2, uid);
             sqlite3_step(stmt_set);
             ordered++;
+        } else {
+            int path[128];
+            int plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
+                                     nation_id, passable, u->province_id,
+                                     target_province_id, true, path, 128);
+            if (plen <= 0) {
+                plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
+                                     nation_id, passable, u->province_id,
+                                     target_province_id, false, path, 128);
+            }
+            if (plen > 0) {
+                db_clear_unit_waypoints(conn, uid);
+                sqlite3_reset(stmt_set);
+                sqlite3_bind_int(stmt_set, 1, path[0]);
+                sqlite3_bind_int(stmt_set, 2, uid);
+                sqlite3_step(stmt_set);
+                for (int s = 1; s < plen; s++) {
+                    db_push_unit_waypoint(conn, uid, path[s]);
+                }
+                ordered++;
+            }
         }
     }
 
@@ -253,9 +387,164 @@ int engine_issue_move_order(HoIDB *db,
     }
     if (out_msg && msg_sz > 0) {
         if (g_engine_ru) {
-            snprintf(out_msg, msg_sz, "Провинция не является соседней");
+            snprintf(out_msg, msg_sz, "Нет пути к провинции");
         } else {
-            snprintf(out_msg, msg_sz, "%s is not adjacent", provs[t_idx].name);
+            snprintf(out_msg, msg_sz, "No path to %s", provs[t_idx].name);
+        }
+    }
+    return -1;
+}
+
+int engine_append_move_waypoint(HoIDB *db,
+                                int nation_id,
+                                const int *unit_ids,
+                                int unit_count,
+                                int dest_province_id,
+                                char *msg,
+                                int msg_len) {
+    if (!db || !unit_ids || unit_count <= 0 || dest_province_id <= 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("No division selected", "Дивизия не выбрана"));
+        }
+        return -1;
+    }
+
+    DbProvince provs[128];
+    int prov_count = 0;
+    DbNeighbor neighbors[512];
+    int neighbor_count = 0;
+    if (db_load_provinces(db, provs, 128, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0) {
+        return -1;
+    }
+
+    int d_idx = find_province_idx(provs, prov_count, dest_province_id);
+    if (d_idx < 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Invalid target province", "Неверная целевая провинция"));
+        }
+        return -1;
+    }
+
+    int dest_ctrl = provs[d_idx].controller_id;
+    char rel[16] = {0};
+    if (db_get_diplomacy_relation(db, nation_id, dest_ctrl, rel, sizeof(rel)) != 0) {
+        return -1;
+    }
+    if (dest_ctrl != nation_id &&
+        strcmp(rel, "WAR") != 0 &&
+        strcmp(rel, "ALLIANCE") != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len,
+                     et("Cannot enter %s: not at war", "Нельзя войти: нет войны"),
+                     provs[d_idx].name);
+        }
+        return -1;
+    }
+
+    bool passable[128];
+    build_passable_mask(db, nation_id, provs, prov_count, passable);
+
+    DbUnit units[512];
+    int all_count = 0;
+    if (db_load_units(db, units, 512, &all_count) != 0) {
+        return -1;
+    }
+
+    if (db_begin(db) != 0) {
+        return -1;
+    }
+
+    sqlite3 *conn = db_raw_handle(db);
+    sqlite3_stmt *stmt_set = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE units SET target_province_id = ?1, move_progress = 0.0 WHERE id = ?2;",
+            -1, &stmt_set, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+
+    int appended = 0;
+    for (int i = 0; i < unit_count; i++) {
+        int uid = unit_ids[i];
+        const DbUnit *u = NULL;
+        for (int k = 0; k < all_count; k++) {
+            if (units[k].id == uid && units[k].nation_id == nation_id) {
+                u = &units[k];
+                break;
+            }
+        }
+        if (!u) continue;
+
+        int existing_wp[128];
+        int wp_cnt = 0;
+        if (db_load_unit_waypoints(conn, uid, existing_wp, 128, &wp_cnt) != 0) {
+            wp_cnt = 0;
+        }
+
+        int anchor_prov = u->province_id;
+        if (wp_cnt > 0) {
+            anchor_prov = existing_wp[wp_cnt - 1];
+        } else if (u->target_province_id > 0) {
+            anchor_prov = u->target_province_id;
+        }
+
+        if (anchor_prov == dest_province_id) {
+            continue;
+        }
+
+        int path[128];
+        int plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
+                                 nation_id, passable, anchor_prov,
+                                 dest_province_id, true, path, 128);
+        if (plen <= 0) {
+            plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
+                                 nation_id, passable, anchor_prov,
+                                 dest_province_id, false, path, 128);
+        }
+        if (plen <= 0) {
+            continue;
+        }
+
+        if (u->target_province_id <= 0) {
+            sqlite3_reset(stmt_set);
+            sqlite3_bind_int(stmt_set, 1, path[0]);
+            sqlite3_bind_int(stmt_set, 2, uid);
+            sqlite3_step(stmt_set);
+            for (int s = 1; s < plen; s++) {
+                db_push_unit_waypoint(conn, uid, path[s]);
+            }
+        } else {
+            for (int s = 0; s < plen; s++) {
+                db_push_unit_waypoint(conn, uid, path[s]);
+            }
+        }
+        appended++;
+    }
+
+    sqlite3_finalize(stmt_set);
+
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    if (appended > 0) {
+        if (msg && msg_len > 0) {
+            if (g_engine_ru) {
+                snprintf(msg, (size_t)msg_len, "Маршрут продлён (%d див.)", appended);
+            } else {
+                snprintf(msg, (size_t)msg_len, "Waypoint queued to %s (%d div)",
+                         provs[d_idx].name, appended);
+            }
+        }
+        return 0;
+    }
+    if (msg && msg_len > 0) {
+        if (g_engine_ru) {
+            snprintf(msg, (size_t)msg_len, "Нет пути к точке маршрута");
+        } else {
+            snprintf(msg, (size_t)msg_len, "No path to waypoint %s", provs[d_idx].name);
         }
     }
     return -1;
@@ -2069,59 +2358,11 @@ static int find_first_step_bfs(const DbProvince *provs,
                                int start_prov_id,
                                int goal_prov_id,
                                bool own_only) {
-    int start_idx = find_province_idx(provs, prov_count, start_prov_id);
-    int goal_idx = find_province_idx(provs, prov_count, goal_prov_id);
-    if (start_idx < 0 || goal_idx < 0 || start_idx == goal_idx) {
-        return 0;
-    }
-
-    int queue[128];
-    int parent[128];
-    bool visited[128];
-    for (int i = 0; i < prov_count; i++) {
-        parent[i] = -1;
-        visited[i] = false;
-    }
-
-    int head = 0;
-    int tail = 0;
-    queue[tail++] = start_idx;
-    visited[start_idx] = true;
-
-    bool found = false;
-    while (head < tail) {
-        int cur_idx = queue[head++];
-        int cur_id = provs[cur_idx].id;
-        if (cur_idx == goal_idx) {
-            found = true;
-            break;
-        }
-        for (int i = 0; i < neighbor_count; i++) {
-            int next_id = 0;
-            if (neighbors[i].province_a_id == cur_id) next_id = neighbors[i].province_b_id;
-            else if (neighbors[i].province_b_id == cur_id) next_id = neighbors[i].province_a_id;
-            if (next_id <= 0) continue;
-
-            int next_idx = find_province_idx(provs, prov_count, next_id);
-            if (next_idx < 0 || visited[next_idx]) continue;
-            if (own_only && next_idx != goal_idx && provs[next_idx].controller_id != nation_id) {
-                continue;
-            }
-            visited[next_idx] = true;
-            parent[next_idx] = cur_idx;
-            queue[tail++] = next_idx;
-        }
-    }
-
-    if (!found) {
-        return 0;
-    }
-
-    int step = goal_idx;
-    while (parent[step] != -1 && parent[step] != start_idx) {
-        step = parent[step];
-    }
-    return provs[step].id;
+    int path[128];
+    int len = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
+                            nation_id, NULL, start_prov_id, goal_prov_id,
+                            own_only, path, 128);
+    return len > 0 ? path[0] : 0;
 }
 
 int engine_distribute_army_to_frontline(HoIDB *db,
@@ -2673,6 +2914,7 @@ int engine_step_day(HoIDB *db) {
         if (tp_idx < 0 || db_are_neighbors(db, units[i].province_id, target_id, &has_river) != 1) {
             units[i].target_province_id = 0;
             units[i].move_progress = 0.0;
+            db_clear_unit_waypoints(conn, units[i].id);
             continue;
         }
 
@@ -2684,6 +2926,7 @@ int engine_step_day(HoIDB *db) {
         if (!can_enter) {
             units[i].target_province_id = 0;
             units[i].move_progress = 0.0;
+            db_clear_unit_waypoints(conn, units[i].id);
             continue;
         }
 
@@ -2843,8 +3086,13 @@ int engine_step_day(HoIDB *db) {
             units[i].move_progress += speed;
             if (units[i].move_progress >= 1.0) {
                 units[i].province_id = target_id;
-                units[i].target_province_id = 0;
                 units[i].move_progress = 0.0;
+                int next_wp = 0;
+                if (db_pop_unit_waypoint(conn, units[i].id, &next_wp) == 1 && next_wp > 0) {
+                    units[i].target_province_id = next_wp;
+                } else {
+                    units[i].target_province_id = 0;
+                }
 
                 if (strcmp(rel, "WAR") == 0 && provs[tp_idx].controller_id != units[i].nation_id) {
                     int old_ctrl = provs[tp_idx].controller_id;

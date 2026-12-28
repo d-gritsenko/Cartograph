@@ -106,6 +106,13 @@ CREATE TABLE IF NOT EXISTS units (
     is_encircled INTEGER NOT NULL DEFAULT 0 CHECK (is_encircled IN (0, 1))
 );
 
+CREATE TABLE IF NOT EXISTS unit_waypoints (
+    unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,
+    step_order INTEGER NOT NULL,
+    province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
+    PRIMARY KEY (unit_id, step_order)
+);
+
 CREATE TABLE IF NOT EXISTS production_lines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,

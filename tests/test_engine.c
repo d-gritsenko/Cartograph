@@ -635,6 +635,58 @@ int main(void) {
     assert(strcmp(wp_rel, "NEUTRAL") == 0);
     db_close(wp_db);
 
+    HoIDB *route_db = NULL;
+    assert(db_open(&route_db, ":memory:") == 0);
+    assert(db_init_world(route_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation rt_ger = {0};
+    assert(db_get_nation_by_tag(route_db, "GER", &rt_ger) == 0);
+    sqlite3 *rt_conn = db_raw_handle(route_db);
+    assert(sqlite3_exec(rt_conn,
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 15, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    DbUnit rt_units[8];
+    int rt_ucnt = 0;
+    assert(db_load_units(route_db, rt_units, 8, &rt_ucnt) == 0);
+    assert(rt_ucnt == 1);
+    int rt_uid = rt_units[0].id;
+
+    assert(engine_issue_move_order(route_db, rt_ger.id, &rt_uid, 1, 18, msg, sizeof(msg)) == 0);
+    assert(db_load_units(route_db, rt_units, 8, &rt_ucnt) == 0);
+    assert(rt_units[0].province_id == 15);
+    assert(rt_units[0].target_province_id == 17);
+    int rt_wps[16];
+    int rt_wp_cnt = 0;
+    assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
+    assert(rt_wp_cnt == 2);
+    assert(rt_wps[0] == 19 && rt_wps[1] == 18);
+
+    assert(engine_append_move_waypoint(route_db, rt_ger.id, &rt_uid, 1, 20, msg, (int)sizeof(msg)) == 0);
+    assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
+    assert(rt_wp_cnt == 4);
+    assert(rt_wps[2] == 19 && rt_wps[3] == 20);
+
+    bool stepped_to_next = false;
+    for (int d = 0; d < 10; d++) {
+        assert(engine_step_day(route_db) == 0);
+        assert(db_load_units(route_db, rt_units, 8, &rt_ucnt) == 0);
+        if (rt_units[0].province_id == 17) {
+            assert(rt_units[0].target_province_id == 19);
+            assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
+            assert(rt_wp_cnt == 3);
+            assert(rt_wps[0] == 18 && rt_wps[1] == 19 && rt_wps[2] == 20);
+            stepped_to_next = true;
+            break;
+        }
+    }
+    assert(stepped_to_next);
+
+    assert(engine_issue_move_order(route_db, rt_ger.id, &rt_uid, 1, 14, msg, sizeof(msg)) == 0);
+    assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
+    assert(rt_wp_cnt == 0);
+    db_close(route_db);
+
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",
            date_str, side_a[0].manpower_lost, ca, cb);

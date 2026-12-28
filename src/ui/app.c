@@ -128,6 +128,11 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         world->frontline_count = 0;
     }
 
+    if (db_load_all_waypoints(db_raw_handle(db), world->waypoints, 512,
+                              &world->waypoint_count) != 0) {
+        world->waypoint_count = 0;
+    }
+
     world->ally_count = 0;
     world->enemy_count = 0;
     for (int i = 0; i < hud->diplomacy_count; i++) {
@@ -552,10 +557,17 @@ int app_run(const char *db_path) {
                     hud_select_province_units(&hud, &world, selected_province_id);
                 }
             } else if (rmb_order_click && hovered_province_id > 0 && hud.selected_unit_count > 0) {
-                engine_issue_move_order(db, world.player_nation.id,
-                                        hud.selected_unit_ids, hud.selected_unit_count,
-                                        hovered_province_id,
-                                        hud.status_msg, sizeof(hud.status_msg));
+                if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) {
+                    engine_append_move_waypoint(db, world.player_nation.id,
+                                                hud.selected_unit_ids, hud.selected_unit_count,
+                                                hovered_province_id,
+                                                hud.status_msg, (int)sizeof(hud.status_msg));
+                } else {
+                    engine_issue_move_order(db, world.player_nation.id,
+                                            hud.selected_unit_ids, hud.selected_unit_count,
+                                            hovered_province_id,
+                                            hud.status_msg, sizeof(hud.status_msg));
+                }
                 hud.status_timer = 3.0f;
                 load_world_snapshot(db, &world, &hud);
                 hud_sync_events(&hud, &world, false);

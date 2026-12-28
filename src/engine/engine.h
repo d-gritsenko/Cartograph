@@ -15,6 +15,14 @@ int engine_issue_move_order(HoIDB *db,
                             char *out_msg,
                             size_t msg_sz);
 
+int engine_append_move_waypoint(HoIDB *db,
+                                int nation_id,
+                                const int *unit_ids,
+                                int unit_count,
+                                int dest_province_id,
+                                char *msg,
+                                int msg_len);
+
 int engine_set_diplomacy(HoIDB *db,
                          int actor_id,
                          int target_id,

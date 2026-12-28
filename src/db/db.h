@@ -370,4 +370,16 @@ int db_delete_army(sqlite3 *db, int nation_id, int army_id);
 int db_assign_army_commander(sqlite3 *db, int nation_id, int army_id, int commander_id);
 int db_assign_units_to_army(sqlite3 *db, int nation_id, const int *unit_ids, int unit_count, int army_id);
 
+typedef struct {
+    int unit_id;
+    int step_order;
+    int province_id;
+} DbUnitWaypoint;
+
+int db_clear_unit_waypoints(sqlite3 *db, int unit_id);
+int db_push_unit_waypoint(sqlite3 *db, int unit_id, int province_id);
+int db_pop_unit_waypoint(sqlite3 *db, int unit_id, int *out_province_id);
+int db_load_unit_waypoints(sqlite3 *db, int unit_id, int *out_province_ids, int max_count, int *out_count);
+int db_load_all_waypoints(sqlite3 *db, DbUnitWaypoint *out, int max_count, int *out_count);
+
 #endif

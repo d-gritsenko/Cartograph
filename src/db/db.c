@@ -387,6 +387,13 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "CREATE INDEX IF NOT EXISTS idx_armies_nation_id ON armies(nation_id);");
     ensure_column_exists(db, "units", "army_id", "INTEGER REFERENCES armies(id) ON DELETE SET NULL");
     exec_simple(db, "CREATE INDEX IF NOT EXISTS idx_units_army_id ON units(army_id);");
+    exec_simple(db,
+        "CREATE TABLE IF NOT EXISTS unit_waypoints ("
+        "    unit_id INTEGER NOT NULL REFERENCES units(id) ON DELETE CASCADE,"
+        "    step_order INTEGER NOT NULL,"
+        "    province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,"
+        "    PRIMARY KEY (unit_id, step_order)"
+        ");");
 
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, "SELECT COUNT(*) FROM nations;", -1, &stmt, NULL) != SQLITE_OK) {
@@ -2354,5 +2361,148 @@ int db_assign_units_to_army(sqlite3 *db, int nation_id, const int *unit_ids, int
         }
     }
     sqlite3_finalize(stmt);
+    return 0;
+}
+
+int db_clear_unit_waypoints(sqlite3 *db, int unit_id) {
+    if (!db || unit_id <= 0) {
+        return -1;
+    }
+    const char *sql = "DELETE FROM unit_waypoints WHERE unit_id = ?1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, unit_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_push_unit_waypoint(sqlite3 *db, int unit_id, int province_id) {
+    if (!db || unit_id <= 0 || province_id <= 0) {
+        return -1;
+    }
+    const char *sql =
+        "INSERT INTO unit_waypoints (unit_id, step_order, province_id) "
+        "VALUES (?1, COALESCE((SELECT MAX(step_order) + 1 FROM unit_waypoints WHERE unit_id = ?1), 0), ?2);";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, unit_id);
+    sqlite3_bind_int(stmt, 2, province_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_pop_unit_waypoint(sqlite3 *db, int unit_id, int *out_province_id) {
+    if (!db || unit_id <= 0 || !out_province_id) {
+        return -1;
+    }
+    *out_province_id = 0;
+    const char *sql_sel =
+        "SELECT step_order, province_id FROM unit_waypoints "
+        "WHERE unit_id = ?1 ORDER BY step_order ASC LIMIT 1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql_sel, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, unit_id);
+    int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_DONE) {
+        sqlite3_finalize(stmt);
+        return 0;
+    }
+    if (rc != SQLITE_ROW) {
+        sqlite3_finalize(stmt);
+        return -1;
+    }
+    int step_order = sqlite3_column_int(stmt, 0);
+    int province_id = sqlite3_column_int(stmt, 1);
+    sqlite3_finalize(stmt);
+
+    const char *sql_del =
+        "DELETE FROM unit_waypoints WHERE unit_id = ?1 AND step_order = ?2;";
+    if (sqlite3_prepare_v2(db, sql_del, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, unit_id);
+    sqlite3_bind_int(stmt, 2, step_order);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        return -1;
+    }
+    *out_province_id = province_id;
+    return 1;
+}
+
+int db_load_unit_waypoints(sqlite3 *db, int unit_id, int *out_province_ids, int max_count, int *out_count) {
+    if (!db || unit_id <= 0 || !out_count || max_count < 0 || (max_count > 0 && !out_province_ids)) {
+        return -1;
+    }
+    *out_count = 0;
+    if (max_count == 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT province_id FROM unit_waypoints "
+        "WHERE unit_id = ?1 ORDER BY step_order ASC;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, unit_id);
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            out_province_ids[count++] = sqlite3_column_int(stmt, 0);
+        } else {
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_all_waypoints(sqlite3 *db, DbUnitWaypoint *out, int max_count, int *out_count) {
+    if (!db || !out_count || max_count < 0 || (max_count > 0 && !out)) {
+        return -1;
+    }
+    *out_count = 0;
+    if (max_count == 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT unit_id, step_order, province_id FROM unit_waypoints "
+        "ORDER BY unit_id ASC, step_order ASC;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbUnitWaypoint *wp = &out[count++];
+            wp->unit_id = sqlite3_column_int(stmt, 0);
+            wp->step_order = sqlite3_column_int(stmt, 1);
+            wp->province_id = sqlite3_column_int(stmt, 2);
+        } else {
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        return -1;
+    }
+    *out_count = count;
     return 0;
 }
