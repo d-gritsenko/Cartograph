@@ -418,21 +418,68 @@ int main(void) {
     assert(db_init_world(slot_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
     DbNation slot_ger = {0};
     assert(db_get_nation_by_tag(slot_db, "GER", &slot_ger) == 0);
-    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "URBAN") == 6);
-    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "PLAINS") == 4);
-    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "MOUNTAIN") == 2);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "URBAN") == 12);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "PLAINS") == 10);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "FOREST") == 9);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "MARSH") == 7);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "MOUNTAIN") == 7);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "OTHER") == 9);
     assert(sqlite3_exec(db_raw_handle(slot_db),
-        "UPDATE provinces SET terrain = 'MOUNTAIN', factories_civ = 1, factories_mil = 1 WHERE id = 16;",
+        "UPDATE provinces SET terrain = 'MOUNTAIN', factories_civ = 4, factories_mil = 3 WHERE id = 16;",
         NULL, NULL, NULL) == SQLITE_OK);
     assert(engine_queue_construction(slot_db, slot_ger.id, 16, "CIV", msg, sizeof(msg)) < 0);
     assert(engine_queue_construction(slot_db, slot_ger.id, 16, "MIL", msg, sizeof(msg)) < 0);
     assert(db_set_nation_tech(db_raw_handle(slot_db), slot_ger.id, "INDUSTRY_SLOTS", 1, 0.0) == 0);
-    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "URBAN") == 8);
-    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "PLAINS") == 6);
-    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "MOUNTAIN") == 4);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "URBAN") == 14);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "PLAINS") == 12);
+    assert(engine_province_slot_limit(db_raw_handle(slot_db), slot_ger.id, "MOUNTAIN") == 9);
     assert(engine_queue_construction(slot_db, slot_ger.id, 16, "CIV", msg, sizeof(msg)) == 0);
     assert(engine_queue_construction(slot_db, slot_ger.id, 16, "MIL", msg, sizeof(msg)) == 0);
     db_close(slot_db);
+
+    HoIDB *res_db = NULL;
+    assert(db_open(&res_db, ":memory:") == 0);
+    assert(db_init_world(res_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation res_ger = {0};
+    assert(db_get_nation_by_tag(res_db, "GER", &res_ger) == 0);
+    assert(engine_start_research(db_raw_handle(res_db), res_ger.id, "BAD_TECH", msg, sizeof(msg)) < 0);
+    assert(engine_start_research(db_raw_handle(res_db), res_ger.id, "INDUSTRY_EFF", msg, sizeof(msg)) == 0);
+    assert(engine_start_research(db_raw_handle(res_db), res_ger.id, "INDUSTRY_EFF", msg, sizeof(msg)) < 0);
+    int t_lvl = -1;
+    double t_prog = -1.0;
+    assert(db_get_nation_tech_entry(db_raw_handle(res_db), res_ger.id, "INDUSTRY_EFF", &t_lvl, &t_prog) == 0);
+    assert(t_lvl == 0 && t_prog == 0.5);
+    assert(engine_step_day(res_db) == 0);
+    assert(db_get_nation_tech_entry(db_raw_handle(res_db), res_ger.id, "INDUSTRY_EFF", &t_lvl, &t_prog) == 0);
+    assert(t_lvl == 0 && t_prog > 0.90 && t_prog < 0.97);
+    for (int d = 0; d < 229; d++) {
+        assert(engine_step_day(res_db) == 0);
+    }
+    assert(db_get_nation_tech_entry(db_raw_handle(res_db), res_ger.id, "INDUSTRY_EFF", &t_lvl, &t_prog) == 0);
+    assert(t_lvl == 1 && t_prog == 0.0);
+    assert(db_set_nation_tech(db_raw_handle(res_db), res_ger.id, "MIL_TANK", 5, 0.0) == 0);
+    assert(engine_start_research(db_raw_handle(res_db), res_ger.id, "MIL_TANK", msg, sizeof(msg)) < 0);
+    assert(engine_start_research(db_raw_handle(res_db), res_ger.id, "MIL_TRUCK", msg, sizeof(msg)) == 0);
+    assert(db_set_nation_tech(db_raw_handle(res_db), res_ger.id, "MIL_TRUCK", 2, 0.0) == 0);
+    assert(sqlite3_exec(db_raw_handle(res_db),
+        "DELETE FROM units;"
+        "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
+        "(1, 1, 16, 20, 0.0, 60.0, 100.0, 1.0, 0);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_step_day(res_db) == 0);
+    DbUnit r_units[8];
+    int r_cnt = 0;
+    assert(db_load_units(res_db, r_units, 8, &r_cnt) == 0);
+    assert(r_cnt == 1);
+    double trk_prog = r_units[0].move_progress;
+    assert(db_set_nation_tech(db_raw_handle(res_db), res_ger.id, "MIL_TRUCK", 0, 0.0) == 0);
+    assert(sqlite3_exec(db_raw_handle(res_db),
+        "UPDATE units SET province_id = 16, target_province_id = 20, move_progress = 0.0;",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_step_day(res_db) == 0);
+    assert(db_load_units(res_db, r_units, 8, &r_cnt) == 0);
+    assert(trk_prog > r_units[0].move_progress);
+    db_close(res_db);
 
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",

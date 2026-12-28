@@ -1163,17 +1163,86 @@ int engine_cancel_training(HoIDB *db,
 }
 
 int engine_province_slot_limit(sqlite3 *db, int nation_id, const char *terrain) {
-    int base = 3;
+    int base = 9;
     if (terrain) {
-        if (strcmp(terrain, "URBAN") == 0) base = 6;
-        else if (strcmp(terrain, "PLAINS") == 0) base = 4;
-        else if (strcmp(terrain, "FOREST") == 0) base = 3;
-        else if (strcmp(terrain, "MARSH") == 0) base = 2;
-        else if (strcmp(terrain, "MOUNTAIN") == 0) base = 2;
+        if (strcmp(terrain, "URBAN") == 0) base = 12;
+        else if (strcmp(terrain, "PLAINS") == 0) base = 10;
+        else if (strcmp(terrain, "FOREST") == 0) base = 9;
+        else if (strcmp(terrain, "MARSH") == 0) base = 7;
+        else if (strcmp(terrain, "MOUNTAIN") == 0) base = 7;
     }
     int lvl = db ? db_get_nation_tech_level(db, nation_id, "INDUSTRY_SLOTS") : 0;
     if (lvl < 0) lvl = 0;
     return base + 2 * lvl;
+}
+
+static double tech_daily_progress(const char *tech_code) {
+    if (!tech_code) return 100.0 / 230.0;
+    if (strcmp(tech_code, "MIL_INF_KIT") == 0) return 100.0 / 200.0;
+    if (strcmp(tech_code, "MIL_TRUCK") == 0) return 100.0 / 230.0;
+    if (strcmp(tech_code, "MIL_TANK") == 0) return 100.0 / 250.0;
+    if (strcmp(tech_code, "INDUSTRY_SLOTS") == 0) return 100.0 / 270.0;
+    if (strcmp(tech_code, "INDUSTRY_EFF") == 0) return 100.0 / 230.0;
+    return 100.0 / 230.0;
+}
+
+static bool is_valid_tech_code(const char *tech_code) {
+    if (!tech_code) return false;
+    return strcmp(tech_code, "MIL_INF_KIT") == 0 ||
+           strcmp(tech_code, "MIL_TRUCK") == 0 ||
+           strcmp(tech_code, "MIL_TANK") == 0 ||
+           strcmp(tech_code, "INDUSTRY_SLOTS") == 0 ||
+           strcmp(tech_code, "INDUSTRY_EFF") == 0;
+}
+
+int engine_start_research(sqlite3 *db, int nation_id, const char *tech_code, char *msg, int msg_len) {
+    if (!db || nation_id <= 0 || !is_valid_tech_code(tech_code)) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s",
+                     et("Invalid technology code", "Неверный код технологии"));
+        }
+        return -1;
+    }
+    int level = 0;
+    double progress = 0.0;
+    if (db_get_nation_tech_entry(db, nation_id, tech_code, &level, &progress) != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s",
+                     et("Failed to read technology state", "Ошибка чтения технологии"));
+        }
+        return -1;
+    }
+    if (level >= 5) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s",
+                     et("Technology already at max level (5)", "Технология уже на макс. уровне (5)"));
+        }
+        return -1;
+    }
+    if (progress > 0.0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s",
+                     et("Research already in progress", "Исследование уже идёт"));
+        }
+        return -1;
+    }
+    if (db_set_nation_tech(db, nation_id, tech_code, level, 0.5) != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s",
+                     et("Failed to start research", "Не удалось начать исследование"));
+        }
+        return -1;
+    }
+    if (msg && msg_len > 0) {
+        if (g_engine_ru) {
+            snprintf(msg, (size_t)msg_len, "Начато исследование: %s (ур. %d→%d)",
+                     tech_code, level, level + 1);
+        } else {
+            snprintf(msg, (size_t)msg_len, "Started research: %s (Lv %d->%d)",
+                     tech_code, level, level + 1);
+        }
+    }
+    return 0;
 }
 
 int engine_build_factory(HoIDB *db,
@@ -1797,7 +1866,10 @@ static int step_economy_and_production(HoIDB *db,
             if (infra < 0) infra = 0;
             if (infra > 5) infra = 5;
             
-            prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1) * morale_civ_mult(nations[ni].morale);
+            int ind_eff_lvl = db_get_nation_tech_level(conn, nid, "INDUSTRY_EFF");
+            if (ind_eff_lvl < 0) ind_eff_lvl = 0;
+            double eff_mult = 1.0 + 0.10 * (double)ind_eff_lvl;
+            prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1) * morale_civ_mult(nations[ni].morale) * eff_mult;
 
             if (prog >= cost) {
                 if (is_rail) {
@@ -2012,6 +2084,28 @@ int engine_step_day(HoIDB *db) {
     
     sqlite3 *conn = db_raw_handle(db);
     for (int ni = 0; ni < nation_count; ni++) {
+        DbNationTech techs[16];
+        int tech_cnt = 0;
+        if (db_load_nation_techs(conn, nations[ni].id, techs, 16, &tech_cnt) == 0) {
+            for (int ti = 0; ti < tech_cnt; ti++) {
+                if (techs[ti].progress > 0.0 && techs[ti].level < 5) {
+                    double new_prog = techs[ti].progress + tech_daily_progress(techs[ti].tech_code);
+                    int new_level = techs[ti].level;
+                    if (new_prog >= 100.0) {
+                        new_level += 1;
+                        new_prog = 0.0;
+                        char rmsg[180];
+                        snprintf(rmsg, sizeof(rmsg), "%s researched %s (Lv %d)",
+                                 nations[ni].tag, techs[ti].tech_code, new_level);
+                        log_event(db, "RESEARCH", rmsg);
+                    }
+                    db_set_nation_tech(conn, nations[ni].id, techs[ti].tech_code, new_level, new_prog);
+                }
+            }
+        }
+    }
+
+    for (int ni = 0; ni < nation_count; ni++) {
         if (nations[ni].is_player) continue;
         DbNationEconomy econ = {0};
         if (db_get_nation_economy(db, nations[ni].id, &econ) != 0) continue;
@@ -2224,7 +2318,9 @@ int engine_step_day(HoIDB *db) {
         double unit_speed = units[i].speed > 0.0
                                 ? units[i].speed
                                 : template_speed_mult_from_req(units[i].req_inf_kit, units[i].req_truck, units[i].req_tank);
-        double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed;
+        int a_trk_lvl = db_get_nation_tech_level(conn, units[i].nation_id, "MIL_TRUCK");
+        if (a_trk_lvl < 0) a_trk_lvl = 0;
+        double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed * (1.0 + 0.06 * (double)a_trk_lvl);
         if (has_river) speed *= 0.75;
         if (units[i].is_encircled) speed *= 0.50;
 
@@ -2247,8 +2343,14 @@ int engine_step_day(HoIDB *db) {
                 double d_sup_mult = units[di].is_encircled ? 0.50 : (0.65 + 0.35 * d_sup_r);
                 int dni = find_nation_idx(nations, nation_count, units[di].nation_id);
                 double d_mor_mult = (dni >= 0) ? morale_combat_mult(nations[dni].morale) : 1.0;
-                double eff_def = units[di].soft_defense * (1.0 - atk_hard)
-                               + units[di].hard_defense * atk_hard;
+                int d_inf_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_INF_KIT");
+                int d_tnk_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_TANK");
+                if (d_inf_lvl < 0) d_inf_lvl = 0;
+                if (d_tnk_lvl < 0) d_tnk_lvl = 0;
+                double d_soft_def = units[di].soft_defense * (1.0 + 0.08 * (double)d_inf_lvl);
+                double d_hard_def = units[di].hard_defense * (1.0 + 0.10 * (double)d_tnk_lvl);
+                double eff_def = d_soft_def * (1.0 - atk_hard)
+                               + d_hard_def * atk_hard;
                 double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
                              * d_sup_mult * d_mor_mult
                              * terr_bonus;
@@ -2260,8 +2362,14 @@ int engine_step_day(HoIDB *db) {
             double stack_mult = (def_count > 1) ? (1.0 / (1.0 + 0.14 * (double)(def_count - 1))) : 1.0;
             double eff_total_def = total_def_str * stack_mult;
 
-            double eff_atk = units[i].soft_attack * (1.0 - avg_def_hard)
-                           + units[i].hard_attack * avg_def_hard;
+            int a_inf_lvl = db_get_nation_tech_level(conn, units[i].nation_id, "MIL_INF_KIT");
+            int a_tnk_lvl = db_get_nation_tech_level(conn, units[i].nation_id, "MIL_TANK");
+            if (a_inf_lvl < 0) a_inf_lvl = 0;
+            if (a_tnk_lvl < 0) a_tnk_lvl = 0;
+            double a_soft_atk = units[i].soft_attack * (1.0 + 0.08 * (double)a_inf_lvl);
+            double a_hard_atk = units[i].hard_attack * (1.0 + 0.10 * (double)a_tnk_lvl);
+            double eff_atk = a_soft_atk * (1.0 - avg_def_hard)
+                           + a_hard_atk * avg_def_hard;
             int ap_idx = find_province_idx(provs, prov_count, units[i].province_id);
             double a_sup_r = (ap_idx >= 0) ? prov_sup_ratio[ap_idx] : 1.0;
             double a_sup_mult = units[i].is_encircled ? 0.50 : (0.65 + 0.35 * a_sup_r);

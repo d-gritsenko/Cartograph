@@ -351,13 +351,14 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         int w;
     } tabs[] = {
         {HUD_DRAWER_DIPLOMACY,    "Diplomacy",    "Дипломатия",   104},
-        {HUD_DRAWER_PRODUCTION,   "Production",   "Производство", 118},
-        {HUD_DRAWER_ARMY,         "Army",         "Армия",         88},
+        {HUD_DRAWER_RESEARCH,     "Research",     "Исследования", 108},
         {HUD_DRAWER_RESOURCES,    "Resources",    "Ресурсы",       98},
-        {HUD_DRAWER_CONSTRUCTION, "Construction", "Стройка",       92}
+        {HUD_DRAWER_CONSTRUCTION, "Construction", "Стройка",       92},
+        {HUD_DRAWER_PRODUCTION,   "Production",   "Производство", 118},
+        {HUD_DRAWER_ARMY,         "Army",         "Армия",         88}
     };
     float tx = (float)ui_s(10);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         float bw = (float)ui_s(tabs[i].w);
         if (ui_button((Rectangle){tx, (float)(HUD_TOP_H + ui_s(4)), bw, (float)ui_s(22)},
                       i18n_t(tabs[i].en, tabs[i].ru), hud->active_drawer == tabs[i].tab)) {
@@ -1012,6 +1013,9 @@ static bool draw_side_drawer(HudState *hud,
         case HUD_DRAWER_CONSTRUCTION:
             title = i18n_t("Construction Queue (0 PP, 0 Resources)",
                            "Очередь строительства (0 ПВ, без ресурсов)");
+            break;
+        case HUD_DRAWER_RESEARCH:
+            title = i18n_t("Research Branches", "Ветки исследований");
             break;
         default: break;
     }
@@ -1738,6 +1742,95 @@ static bool draw_side_drawer(HudState *hud,
                 }
                 y += step_c;
             }
+        }
+    } else if (hud->active_drawer == HUD_DRAWER_RESEARCH) {
+        sqlite3 *raw = db_raw_handle(db);
+        DbNationTech techs[16];
+        int tech_count = 0;
+        if (raw) {
+            db_load_nation_techs(raw, world->player_nation.id, techs, 16, &tech_count);
+        }
+
+        struct {
+            const char *code;
+            const char *en_name;
+            const char *ru_name;
+            const char *en_bonus;
+            const char *ru_bonus;
+            Color col;
+            int branch;
+        } defs[] = {
+            {"MIL_INF_KIT",    "Infantry Equipment",  "Пехотное снаряжение",    "+8% soft atk/def", "+8% пех. атк/защ", COL_BLUE,   0},
+            {"MIL_TRUCK",      "Trucks",              "Грузовики",              "+6% speed",        "+6% скорость",     COL_GREEN,  0},
+            {"MIL_TANK",       "Tanks",               "Танки",                  "+10% hard atk/def","+10% броне. атк/защ", COL_ORANGE, 0},
+            {"INDUSTRY_SLOTS", "Industrial Dev.",     "Развитие промышленности","+2 slots",         "+2 слота",         COL_ACCENT, 1},
+            {"INDUSTRY_EFF",   "Industrial Eff.",     "Индустр. эффективность", "+10% build speed", "+10% скорость",    COL_BLUE,   1}
+        };
+
+        int card_h = ui_s(58);
+        int gap_y = ui_s(6);
+
+        for (int branch = 0; branch < 2; branch++) {
+            ui_draw_text(branch == 0 ? i18n_t("Military Branch", "Военная ветка")
+                                     : i18n_t("Industry Branch", "Промышленная ветка"),
+                         x, y, 12, COL_ACCENT);
+            y += ui_s(18);
+
+            for (int d = 0; d < 5; d++) {
+                if (defs[d].branch != branch) continue;
+                int level = 0;
+                double progress = 0.0;
+                for (int t = 0; t < tech_count; t++) {
+                    if (strcmp(techs[t].tech_code, defs[d].code) == 0) {
+                        level = techs[t].level;
+                        progress = techs[t].progress;
+                        break;
+                    }
+                }
+
+                Rectangle card = {(float)x, (float)y, (float)w, (float)card_h};
+                DrawRectangleRec(card, COL_BG_CARD);
+                DrawRectangleLinesEx(card, 1.0f, COL_BORDER);
+                DrawRectangle(x, y, ui_s(4), card_h, defs[d].col);
+
+                ui_draw_text(i18n_t(defs[d].en_name, defs[d].ru_name),
+                             x + ui_s(10), y + ui_s(6), 12, COL_TEXT);
+
+                char lv_buf[32];
+                snprintf(lv_buf, sizeof(lv_buf), "Lv %d/5", level);
+                int lv_w = ui_measure_text(lv_buf, 11);
+                ui_draw_text(lv_buf, x + w - lv_w - ui_s(10), y + ui_s(7), 11,
+                             level >= 5 ? COL_GREEN : COL_ACCENT);
+
+                ui_draw_text(i18n_t(defs[d].en_bonus, defs[d].ru_bonus),
+                             x + ui_s(10), y + ui_s(24), 10, COL_TEXT_DIM);
+
+                if (progress > 0.0) {
+                    Rectangle pbar = {(float)(x + ui_s(10)), (float)(y + ui_s(41)),
+                                      (float)(w - ui_s(132)), (float)ui_s(10)};
+                    draw_progress_bar(pbar, progress, 100.0, defs[d].col);
+                    char pbuf[16];
+                    snprintf(pbuf, sizeof(pbuf), "%.0f%%", progress);
+                    ui_draw_text(pbuf, x + w - ui_s(118), y + ui_s(40), 10, defs[d].col);
+                }
+
+                Rectangle btn_r = {(float)(x + w - ui_s(96)), (float)(y + ui_s(31)),
+                                   (float)ui_s(88), (float)ui_s(21)};
+                const char *btn_lbl = level >= 5
+                                          ? i18n_t("MAX", "МАКС")
+                                          : (progress > 0.0 ? i18n_t("Active", "В работе")
+                                                            : i18n_t("Research", "Исследовать"));
+                bool can_start = (raw != NULL && level < 5 && progress <= 0.0);
+                if (ui_button(btn_r, btn_lbl, progress > 0.0) && can_start) {
+                    engine_start_research(raw, world->player_nation.id, defs[d].code,
+                                          hud->status_msg, (int)sizeof(hud->status_msg));
+                    hud->status_timer = 3.0f;
+                    dirty = true;
+                }
+
+                y += card_h + gap_y;
+            }
+            if (branch == 0) y += ui_s(6);
         }
     }
     return dirty;

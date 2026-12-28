@@ -324,7 +324,16 @@ int db_load_training_queue(HoIDB *db, int nation_id, DbTrainingItem *out_arr, in
 int db_load_construction_queue(HoIDB *db, int nation_id, DbConstructionItem *out_arr, int max_count, int *out_count);
 int db_update_unit_template(HoIDB *db, const DbUnitTemplate *tpl);
 int db_assign_ai_equipment_factory(sqlite3 *db, int nation_id, const char *eq_type, int factories_delta);
+typedef struct {
+    int nation_id;
+    char tech_code[32];
+    int level;
+    double progress;
+} DbNationTech;
+
 int db_get_nation_tech_level(sqlite3 *db, int nation_id, const char *tech_code);
+int db_get_nation_tech_entry(sqlite3 *db, int nation_id, const char *tech_code, int *out_level, double *out_progress);
+int db_load_nation_techs(sqlite3 *db, int nation_id, DbNationTech *out, int max_count, int *out_count);
 int db_set_nation_tech(sqlite3 *db, int nation_id, const char *tech_code, int level, double progress);
 
 #endif

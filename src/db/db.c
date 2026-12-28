@@ -1949,6 +1949,76 @@ int db_get_nation_tech_level(sqlite3 *db, int nation_id, const char *tech_code) 
     return level;
 }
 
+int db_get_nation_tech_entry(sqlite3 *db, int nation_id, const char *tech_code, int *out_level, double *out_progress) {
+    if (!db || nation_id <= 0 || !tech_code || tech_code[0] == '\0') {
+        return -1;
+    }
+    if (out_level) {
+        *out_level = 0;
+    }
+    if (out_progress) {
+        *out_progress = 0.0;
+    }
+    const char *sql = "SELECT level, progress FROM nation_tech WHERE nation_id = ?1 AND tech_code = ?2;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, tech_code, -1, SQLITE_STATIC);
+    int rc = sqlite3_step(stmt);
+    if (rc == SQLITE_ROW) {
+        if (out_level) {
+            *out_level = sqlite3_column_int(stmt, 0);
+        }
+        if (out_progress) {
+            *out_progress = sqlite3_column_double(stmt, 1);
+        }
+        sqlite3_finalize(stmt);
+        return 0;
+    }
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_load_nation_techs(sqlite3 *db, int nation_id, DbNationTech *out, int max_count, int *out_count) {
+    if (!db || nation_id <= 0 || !out_count || max_count < 0 || (max_count > 0 && !out)) {
+        return -1;
+    }
+    *out_count = 0;
+    if (max_count == 0) {
+        return 0;
+    }
+    const char *sql =
+        "SELECT nation_id, tech_code, level, progress "
+        "FROM nation_tech WHERE nation_id = ?1 ORDER BY tech_code;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbNationTech *item = &out[count++];
+            memset(item, 0, sizeof(*item));
+            item->nation_id = sqlite3_column_int(stmt, 0);
+            copy_str(item->tech_code, sizeof(item->tech_code), sqlite3_column_text(stmt, 1));
+            item->level = sqlite3_column_int(stmt, 2);
+            item->progress = sqlite3_column_double(stmt, 3);
+        } else {
+            break;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE && rc != SQLITE_ROW) {
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
 int db_set_nation_tech(sqlite3 *db, int nation_id, const char *tech_code, int level, double progress) {
     if (!db || nation_id <= 0 || !tech_code || tech_code[0] == '\0') {
         return -1;

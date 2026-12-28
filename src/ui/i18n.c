@@ -416,6 +416,7 @@ static const RuEntry EVENT_TYPE_RU[] = {
     {"CAPTURE", "ЗАХВАТ"},
     {"CAPITULATION", "КАПИТУЛЯЦИЯ"},
     {"BUILD", "СТРОЙКА"},
+    {"RESEARCH", "ИССЛЕДОВАНИЯ"},
     {"MORALE", "ДУХ"},
 };
 
