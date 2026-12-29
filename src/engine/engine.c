@@ -152,7 +152,7 @@ static int find_retreat_province(HoIDB *db,
                                  int neighbor_count,
                                  const DbProvince *provs,
                                  int prov_count) {
-    (void)db;
+    int ally_cand = 0;
     for (int i = 0; i < neighbor_count; i++) {
         int cand = 0;
         if (neighbors[i].province_a_id == from_prov_id) cand = neighbors[i].province_b_id;
@@ -160,11 +160,19 @@ static int find_retreat_province(HoIDB *db,
         if (cand <= 0) continue;
 
         int pi = find_province_idx(provs, prov_count, cand);
-        if (pi >= 0 && provs[pi].controller_id == nation_id) {
+        if (pi < 0) continue;
+        if (provs[pi].controller_id == nation_id) {
             return cand;
         }
+        if (ally_cand == 0 && db) {
+            char rel[16] = {0};
+            if (db_get_diplomacy_relation(db, nation_id, provs[pi].controller_id, rel, sizeof(rel)) == 0 &&
+                strcmp(rel, "ALLIANCE") == 0) {
+                ally_cand = cand;
+            }
+        }
     }
-    return 0;
+    return ally_cand;
 }
 
 static int find_path_bfs(const DbProvince *provs,
@@ -2639,6 +2647,60 @@ static int step_ai_orders(HoIDB *db,
         DbFrontlineEdge edges[256];
         int edge_count = 0;
         if (db_load_frontline(db, nations[ni].id, edges, 256, &edge_count) != 0 || edge_count == 0) {
+            int shared_front_prov = 0;
+            int shared_enemy_prov = 0;
+            bool passable_ally[256];
+            build_passable_mask(db, nations[ni].id, provs, prov_count, passable_ally);
+            for (int nb = 0; nb < neighbor_count && shared_front_prov == 0; nb++) {
+                int ia = find_province_idx(provs, prov_count, neighbors[nb].province_a_id);
+                int ib = find_province_idx(provs, prov_count, neighbors[nb].province_b_id);
+                if (ia < 0 || ib < 0) continue;
+                int pa = provs[ia].controller_id;
+                int pb = provs[ib].controller_id;
+                if (pa == pb) continue;
+                char ra[16] = {0}, rb[16] = {0};
+                db_get_diplomacy_relation(db, nations[ni].id, pa, ra, sizeof(ra));
+                db_get_diplomacy_relation(db, nations[ni].id, pb, rb, sizeof(rb));
+                if (strcmp(ra, "ALLIANCE") == 0 && strcmp(rb, "WAR") == 0) {
+                    shared_front_prov = neighbors[nb].province_a_id;
+                    shared_enemy_prov = neighbors[nb].province_b_id;
+                } else if (strcmp(rb, "ALLIANCE") == 0 && strcmp(ra, "WAR") == 0) {
+                    shared_front_prov = neighbors[nb].province_b_id;
+                    shared_enemy_prov = neighbors[nb].province_a_id;
+                }
+            }
+            if (shared_front_prov > 0 && shared_enemy_prov > 0) {
+                for (int u = 0; u < unit_count; u++) {
+                    if (units[u].nation_id != nations[ni].id ||
+                        units[u].target_province_id > 0 ||
+                        units[u].is_encircled) {
+                        continue;
+                    }
+                    double max_org = units[u].max_org > 0.0 ? units[u].max_org : 1.0;
+                    if ((units[u].org / max_org) < 0.30) continue;
+                    int next_step = 0;
+                    if (units[u].province_id == shared_front_prov) {
+                        next_step = shared_enemy_prov;
+                    } else {
+                        int path[256];
+                        int plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
+                                                 nations[ni].id, passable_ally,
+                                                 units[u].province_id, shared_front_prov,
+                                                 false, path, 256);
+                        if (plen > 0) {
+                            next_step = path[0];
+                        }
+                    }
+                    if (next_step > 0) {
+                        sqlite3_reset(stmt_set);
+                        sqlite3_bind_int(stmt_set, 1, next_step);
+                        sqlite3_bind_int(stmt_set, 2, units[u].id);
+                        sqlite3_step(stmt_set);
+                        units[u].target_province_id = next_step;
+                        units[u].move_progress = 0.0;
+                    }
+                }
+            }
             continue;
         }
 
