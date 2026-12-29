@@ -109,6 +109,22 @@ static void apply_morale_hit(HoIDB *db, int nation_id, double delta, const char 
     }
 }
 
+static void apply_capture_morale_hit(HoIDB *db,
+                                     const DbNation *nations,
+                                     int nation_count,
+                                     const DbProvince *prov,
+                                     int old_ctrl) {
+    if (!db || !prov || old_ctrl <= 0 || prov->owner_id != old_ctrl) {
+        return;
+    }
+    int ni = find_nation_idx(nations, nation_count, old_ctrl);
+    if (ni < 0) {
+        return;
+    }
+    int is_cap = (prov->id == nations[ni].capital_province_id);
+    apply_morale_hit(db, old_ctrl, is_cap ? -15.0 : -4.0, NULL);
+}
+
 static int find_retreat_province(HoIDB *db,
                                  int nation_id,
                                  int from_prov_id,
@@ -5452,6 +5468,7 @@ int engine_step_day(HoIDB *db) {
 
             if (strcmp(rel, "WAR") == 0 && provs[tp_idx].controller_id != units[i].nation_id) {
                 int old_ctrl = provs[tp_idx].controller_id;
+                apply_capture_morale_hit(db, nations, nation_count, &provs[tp_idx], old_ctrl);
                 if (db_set_province_controller(db, target_id, units[i].nation_id) != 0) {
                     db_rollback(db);
                     return -1;
@@ -5664,6 +5681,7 @@ int engine_step_day(HoIDB *db) {
         if (defs_alive == 0 && first_host_alive >= 0) {
             int old_ctrl = provs[p].controller_id;
             int new_ctrl = units[first_host_alive].nation_id;
+            apply_capture_morale_hit(db, nations, nation_count, &provs[p], old_ctrl);
             if (db_set_province_controller(db, pid, new_ctrl) != 0) {
                 db_rollback(db);
                 return -1;
@@ -5735,7 +5753,6 @@ int engine_step_day(HoIDB *db) {
     
     for (int ni = 0; ni < nation_count; ni++) {
         DbNation *n = &nations[ni];
-        if (n->morale >= 20.0) continue;
 
         int owned = 0, held_own = 0, cap_held = 0;
         for (int p = 0; p < prov_count; p++) {
@@ -5748,7 +5765,12 @@ int engine_step_day(HoIDB *db) {
             }
         }
         if (owned <= 0) continue;
-        if (!cap_held || (held_own * 4 < owned)) {
+        int morale_collapse = (n->morale <= 25.0) && (!cap_held || (held_own * 3 <= owned));
+        int terr_collapse = (!cap_held) && (
+            (owned >= 3 && held_own * 5 <= owned * 2) ||
+            (owned == 2 && held_own <= 1 && n->morale < 58.0));
+        int near_total_loss = (owned >= 4 && held_own * 3 < owned);
+        if (morale_collapse || terr_collapse || near_total_loss) {
             int victor_id = 0;
             sqlite3_stmt *sv = NULL;
             if (sqlite3_prepare_v2(conn,
