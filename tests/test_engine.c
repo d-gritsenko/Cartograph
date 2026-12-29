@@ -270,7 +270,7 @@ int main(void) {
     
     assert(engine_queue_construction(db, ger.id, 20, "HUB", msg, sizeof(msg)) != 0);
 
-    for (int d = 0; d < 35; d++) {
+    for (int d = 0; d < 45; d++) {
         assert(engine_step_day(db) == 0);
     }
     assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
@@ -954,13 +954,13 @@ int main(void) {
     int rt_wps[16];
     int rt_wp_cnt = 0;
     assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
-    assert(rt_wp_cnt == 2);
-    assert(rt_wps[0] == 19 && rt_wps[1] == 18);
+    assert(rt_wp_cnt == 3);
+    assert(rt_wps[0] == 19 && rt_wps[1] == 70 && rt_wps[2] == 18);
 
     assert(engine_append_move_waypoint(route_db, rt_ger.id, &rt_uid, 1, 20, msg, (int)sizeof(msg)) == 0);
     assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
-    assert(rt_wp_cnt == 4);
-    assert(rt_wps[2] == 19 && rt_wps[3] == 20);
+    assert(rt_wp_cnt == 6);
+    assert(rt_wps[3] == 70 && rt_wps[4] == 19 && rt_wps[5] == 20);
 
     bool stepped_to_next = false;
     for (int d = 0; d < 10; d++) {
@@ -969,8 +969,8 @@ int main(void) {
         if (rt_units[0].province_id == 17) {
             assert(rt_units[0].target_province_id == 19);
             assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
-            assert(rt_wp_cnt == 3);
-            assert(rt_wps[0] == 18 && rt_wps[1] == 19 && rt_wps[2] == 20);
+            assert(rt_wp_cnt == 5);
+            assert(rt_wps[0] == 70 && rt_wps[1] == 18 && rt_wps[2] == 70 && rt_wps[3] == 19 && rt_wps[4] == 20);
             stepped_to_next = true;
             break;
         }
@@ -1004,7 +1004,7 @@ int main(void) {
         "DELETE FROM units;"
         "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
         "(1, 1, 21, 30, 0.0, 60.0, 100.0, 1.0, 0),"
-        "(1, 1, 17, 30, 0.0, 60.0, 100.0, 1.0, 0),"
+        "(1, 1, 69, 30, 0.0, 60.0, 100.0, 1.0, 0),"
         "(6, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
         NULL, NULL, NULL) == SQLITE_OK);
     assert(engine_step_day(cmb1_db) == 0);

@@ -1489,7 +1489,8 @@ int db_province_region_id(int province_id) {
         province_id == 53 || (province_id >= 62 && province_id <= 65)) return 3;
     if ((province_id >= 17 && province_id <= 21) || (province_id >= 30 && province_id <= 33) ||
         (province_id >= 42 && province_id <= 48) || province_id == 50 || province_id == 52 ||
-        province_id == 56 || province_id == 57 || province_id == 60) return 4;
+        province_id == 56 || province_id == 57 || province_id == 60 ||
+        (province_id >= 69 && province_id <= 73) || (province_id >= 79 && province_id <= 81)) return 4;
     return 1;
 }
 

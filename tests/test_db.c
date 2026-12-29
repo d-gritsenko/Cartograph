@@ -62,7 +62,7 @@ int main(void) {
     DbProvince provinces[128];
     int prov_count = 0;
     assert(db_load_provinces(db, provinces, 128, &prov_count) == 0);
-    assert(prov_count == 65);
+    assert(prov_count == 81);
 
     DbNation ger = {0}, pol = {0}, sov = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
@@ -73,7 +73,7 @@ int main(void) {
 
     DbNationEconomy ger_econ = {0};
     assert(db_get_nation_economy(db, ger.id, &ger_econ) == 0);
-    assert(ger_econ.provinces_controlled == 8);
+    assert(ger_econ.provinces_controlled == 16);
     assert(ger_econ.factories_mil == 26);
     assert(ger_econ.steel == 50);
     assert(ger_econ.raw_materials == 53);
@@ -135,7 +135,7 @@ int main(void) {
     DbProvinceSupply ger_sup[128];
     int ger_sup_cnt = 0;
     assert(db_compute_nation_supply(db, ger.id, ger_sup, 128, &ger_sup_cnt) == 0);
-    assert(ger_sup_cnt == 8);
+    assert(ger_sup_cnt == 16);
     double cap_cap = 0.0, cap_far = 0.0;
     for (int i = 0; i < ger_sup_cnt; i++) {
         if (ger_sup[i].province_id == 17) {
@@ -236,6 +236,8 @@ int main(void) {
         "VALUES (6, 31, NULL, 'MIL', 50.0, 600.0);",
         NULL, NULL, NULL) == SQLITE_OK);
     assert(db_set_province_controller(db, 21, pol.id) == 0);
+    assert(db_set_province_controller(db, 79, ger.id) == 0);
+    assert(db_set_province_controller(db, 80, ger.id) == 0);
     assert(db_set_province_controller(db, 31, ger.id) == 0);
     assert(db_commit(db) == 0);
 
@@ -465,6 +467,6 @@ int main(void) {
     assert(emb_cnt == 0);
 
     db_close(db);
-    printf("DB tests passed: 65 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
+    printf("DB tests passed: 81 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
     return 0;
 }
