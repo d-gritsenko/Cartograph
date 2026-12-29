@@ -173,8 +173,6 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (11, 9, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (9, 14, 1);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (14, 9, 1);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (9, 66, 1);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (66, 9, 1);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (9, 76, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (76, 9, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (9, 77, 0);
@@ -191,8 +189,6 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (78, 10, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (11, 12, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (12, 11, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (11, 14, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (14, 11, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (11, 66, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (66, 11, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (12, 66, 1);

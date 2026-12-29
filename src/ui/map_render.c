@@ -435,12 +435,6 @@ static const MapProvinceGeo *find_province_geo(const MapGeometry *geo, int provi
     return NULL;
 }
 
-static bool pts_close(Vector2 a, Vector2 b, float eps_sq) {
-    float dx = a.x - b.x;
-    float dy = a.y - b.y;
-    return (dx * dx + dy * dy) <= eps_sq;
-}
-
 static bool pair_seen(const int (*pairs)[2], int pair_count, int a, int b) {
     int lo = a < b ? a : b;
     int hi = a < b ? b : a;
@@ -450,6 +444,51 @@ static bool pair_seen(const int (*pairs)[2], int pair_count, int a, int b) {
         }
     }
     return false;
+}
+
+static bool collinear_edge_overlap(Vector2 a0, Vector2 a1, Vector2 b0, Vector2 b1,
+                                   float max_dist, float min_overlap,
+                                   Vector2 *out_s0, Vector2 *out_s1) {
+    Vector2 da = {a1.x - a0.x, a1.y - a0.y};
+    float len_a = hypotf(da.x, da.y);
+    if (len_a < 1.0f) {
+        return false;
+    }
+
+    Vector2 db = {b1.x - b0.x, b1.y - b0.y};
+    float len_b = hypotf(db.x, db.y);
+    if (len_b < 1.0f) {
+        return false;
+    }
+
+    Vector2 ua = {da.x / len_a, da.y / len_a};
+    Vector2 ub = {db.x / len_b, db.y / len_b};
+    float dot = fabsf(ua.x * ub.x + ua.y * ub.y);
+    if (dot < 0.96f) {
+        return false;
+    }
+
+    Vector2 na = {-ua.y, ua.x};
+    float d0 = fabsf((b0.x - a0.x) * na.x + (b0.y - a0.y) * na.y);
+    float d1 = fabsf((b1.x - a0.x) * na.x + (b1.y - a0.y) * na.y);
+    if (d0 > max_dist || d1 > max_dist) {
+        return false;
+    }
+
+    float tb0 = ((b0.x - a0.x) * ua.x + (b0.y - a0.y) * ua.y) / len_a;
+    float tb1 = ((b1.x - a0.x) * ua.x + (b1.y - a0.y) * ua.y) / len_a;
+    float tmin = tb0 < tb1 ? tb0 : tb1;
+    float tmax = tb0 > tb1 ? tb0 : tb1;
+    float t0 = tmin > 0.0f ? tmin : 0.0f;
+    float t1 = tmax < 1.0f ? tmax : 1.0f;
+
+    if ((t1 - t0) * len_a <= min_overlap) {
+        return false;
+    }
+
+    *out_s0 = (Vector2){a0.x + da.x * t0, a0.y + da.y * t0};
+    *out_s1 = (Vector2){a0.x + da.x * t1, a0.y + da.y * t1};
+    return true;
 }
 
 static void draw_offset_front_seg(Vector2 a, Vector2 b, Vector2 player_center,
@@ -490,7 +529,8 @@ static void draw_army_frontlines(const MapGeometry *geo,
     if (step_offset < 2.0f) step_offset = 2.0f;
     if (step_offset > 6.5f) step_offset = 6.5f;
 
-    const float eps_sq = 9.0f;
+    const float max_dist = 3.5f;
+    const float min_overlap = 2.0f;
 
     for (int f = 0; f < g_army_frontline_count; f++) {
         const ArmyFrontline *fl = &g_army_frontlines[f];
@@ -543,43 +583,22 @@ static void draw_army_frontlines(const MapGeometry *geo,
 
             const MapProvinceGeo *gp = find_province_geo(geo, p_player->id);
             const MapProvinceGeo *gt = find_province_geo(geo, p_target->id);
-            Vector2 pc = {(float)p_player->center_x, (float)p_player->center_y};
-            Vector2 tc = {(float)p_target->center_x, (float)p_target->center_y};
-
-            int shared_segs = 0;
-            if (gp && gt && gp->vert_count >= 2 && gt->vert_count >= 2) {
-                for (int ei = 0; ei < gp->vert_count; ei++) {
-                    Vector2 a0 = gp->verts[ei];
-                    Vector2 a1 = gp->verts[(ei + 1) % gp->vert_count];
-                    bool matched = false;
-                    for (int ej = 0; ej < gt->vert_count; ej++) {
-                        Vector2 b0 = gt->verts[ej];
-                        Vector2 b1 = gt->verts[(ej + 1) % gt->vert_count];
-                        if ((pts_close(a0, b0, eps_sq) && pts_close(a1, b1, eps_sq)) ||
-                            (pts_close(a0, b1, eps_sq) && pts_close(a1, b0, eps_sq))) {
-                            matched = true;
-                            break;
-                        }
-                    }
-                    if (matched) {
-                        draw_offset_front_seg(a0, a1, pc, offset, line_thick, inv_zoom, col);
-                        shared_segs++;
-                    }
-                }
+            if (!gp || !gt || gp->vert_count < 2 || gt->vert_count < 2) {
+                continue;
             }
 
-            if (shared_segs == 0) {
-                Vector2 diff = {tc.x - pc.x, tc.y - pc.y};
-                float len = hypotf(diff.x, diff.y);
-                if (len > 1.0f) {
-                    Vector2 mid = {(pc.x + tc.x) * 0.5f, (pc.y + tc.y) * 0.5f};
-                    Vector2 perp = {-diff.y / len, diff.x / len};
-                    float half = 16.0f * inv_zoom;
-                    if (half < 10.0f) half = 10.0f;
-                    if (half > 26.0f) half = 26.0f;
-                    Vector2 s0 = {mid.x - perp.x * half, mid.y - perp.y * half};
-                    Vector2 s1 = {mid.x + perp.x * half, mid.y + perp.y * half};
-                    draw_offset_front_seg(s0, s1, pc, offset, line_thick, inv_zoom, col);
+            Vector2 pc = {(float)p_player->center_x, (float)p_player->center_y};
+
+            for (int ei = 0; ei < gp->vert_count; ei++) {
+                Vector2 a0 = gp->verts[ei];
+                Vector2 a1 = gp->verts[(ei + 1) % gp->vert_count];
+                for (int ej = 0; ej < gt->vert_count; ej++) {
+                    Vector2 b0 = gt->verts[ej];
+                    Vector2 b1 = gt->verts[(ej + 1) % gt->vert_count];
+                    Vector2 s0, s1;
+                    if (collinear_edge_overlap(a0, a1, b0, b1, max_dist, min_overlap, &s0, &s1)) {
+                        draw_offset_front_seg(s0, s1, pc, offset, line_thick, inv_zoom, col);
+                    }
                 }
             }
         }

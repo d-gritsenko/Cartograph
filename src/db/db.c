@@ -2987,7 +2987,7 @@ int db_get_nation_trade_surplus(sqlite3 *db, int nation_id, const char *resource
     if (db_get_nation_decision_active(db, nation_id, "CIVILIAN_RATION")) {
         civ_food_use *= 0.65;
     }
-    double army_food_use = (double)unit_count * 0.5;
+    double army_food_use = (double)unit_count * 1.0;
     int surplus = (int)(food_prod - civ_food_use - army_food_use - (double)exports);
     *out_surplus = surplus > 0 ? surplus : 0;
     return 0;
