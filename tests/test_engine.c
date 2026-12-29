@@ -356,7 +356,32 @@ int main(void) {
     assert(engine_set_diplomacy(mor_db, swe0.id, den0.id, "WAR", msg, sizeof(msg)) == 0);
     assert(db_get_nation_by_tag(mor_db, "DEN", &den1) == 0);
     assert(den1.resolve_base == den0.resolve_base + 5.0);
-    assert(engine_set_diplomacy(mor_db, swe0.id, den0.id, "PEACE", msg, sizeof(msg)) == 0);
+    assert(engine_request_white_peace(mor_db, swe0.id, den0.id, msg, sizeof(msg)) != 0);
+    assert(db_set_game_day(mor_db, 400) == 0);
+    assert(sqlite3_exec(db_raw_handle(mor_db),
+        "UPDATE nations SET morale = 35.0, stability = 35.0 WHERE tag = 'DEN';",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_request_white_peace(mor_db, swe0.id, den0.id, msg, sizeof(msg)) == 0);
+
+    assert(engine_is_major_nation(mor_db, ger.id) == true);
+    DbNation hol_t = {0};
+    assert(db_get_nation_by_tag(mor_db, "HOL", &hol_t) == 0);
+    assert(engine_is_major_nation(mor_db, hol_t.id) == false);
+
+    assert(db_upsert_peace_conference(db_raw_handle(mor_db), swe0.id, den0.id, 100.0) == 0);
+    DbPeaceConference pcs[4];
+    int pc_cnt = 0;
+    assert(db_load_peace_conferences(db_raw_handle(mor_db), swe0.id, pcs, 4, &pc_cnt) == 0);
+    assert(pc_cnt == 1);
+    assert(pcs[0].round == 1);
+    assert(engine_peace_next_round(mor_db, pcs[0].id, msg, sizeof(msg)) == 0);
+    assert(db_load_peace_conferences(db_raw_handle(mor_db), swe0.id, pcs, 4, &pc_cnt) == 0);
+    assert(pcs[0].round == 2);
+    assert(engine_peace_reparations(mor_db, pcs[0].id, msg, sizeof(msg)) == 0);
+    assert(engine_peace_puppet(mor_db, pcs[0].id, msg, sizeof(msg)) == 0);
+    DbNation den_p = {0};
+    assert(db_get_nation_by_tag(mor_db, "DEN", &den_p) == 0);
+    assert(den_p.puppet_master_id == swe0.id);
 
     assert(sqlite3_exec(db_raw_handle(mor_db),
         "UPDATE nation_resources SET food_stock = 0.0 WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');"
@@ -1391,15 +1416,19 @@ int main(void) {
     int cap_pcnt = 0;
     assert(db_load_provinces(cap_db, cap_provs, 256, &cap_pcnt) == 0);
     int pol_held_by_sov = 0;
+    int pol_held_by_ger = 0;
     for (int i = 0; i < cap_pcnt; i++) {
         if (cap_provs[i].id == 31 || cap_provs[i].id == 32 || cap_provs[i].id == 79 ||
-            cap_provs[i].id == 80 || cap_provs[i].id == 81 || cap_provs[i].id == 30) {
-            assert(cap_provs[i].owner_id == cap_sov.id);
+            cap_provs[i].id == 80 || cap_provs[i].id == 81) {
             assert(cap_provs[i].controller_id == cap_sov.id);
             pol_held_by_sov++;
+        } else if (cap_provs[i].id == 30) {
+            assert(cap_provs[i].controller_id == cap_ger.id);
+            pol_held_by_ger++;
         }
     }
-    assert(pol_held_by_sov == 6);
+    assert(pol_held_by_sov == 5);
+    assert(pol_held_by_ger == 1);
     db_close(cap_db);
 
     {

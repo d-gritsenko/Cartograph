@@ -266,17 +266,15 @@ int main(void) {
     sqlite3_finalize(stmt);
     char pol_rel[16] = {0};
     assert(db_get_diplomacy_relation(db, ger.id, pol.id, pol_rel, sizeof(pol_rel)) == 0);
-    assert(strcmp(pol_rel, "NEUTRAL") == 0);
+    assert(strcmp(pol_rel, "WAR") == 0);
     assert(db_load_frontline(db, ger.id, front, 64, &front_count) == 0);
     for (int i = 0; i < front_count; i++) {
         assert(front[i].enemy_nation_id != pol.id);
     }
     assert(db_load_provinces(db, provinces, 256, &prov_count) == 0);
     for (int i = 0; i < prov_count; i++) {
-        assert(provinces[i].owner_id != pol.id);
         assert(provinces[i].controller_id != pol.id);
         if (provinces[i].id == 21 || provinces[i].id == 30 || provinces[i].id == 31 || provinces[i].id == 32) {
-            assert(provinces[i].owner_id == ger.id);
             assert(provinces[i].controller_id == ger.id);
         }
     }

@@ -1841,8 +1841,11 @@ static bool draw_side_drawer(HudState *hud,
             else if (strcmp(rel, "ALLIANCE") == 0) rel_col = COL_BLUE;
 
             char info[128];
-            snprintf(info, sizeof(info), "%s  %s (%+d)",
-                     i18n_nation_short(n->tag), i18n_relation(rel), op);
+            const char *badge = "";
+            if (n->puppet_master_id > 0) badge = i18n_t(" [P]", " [МАР]");
+            else if (engine_is_major_nation(db, n->id)) badge = i18n_t(" [M]", " [ВЕД]");
+            snprintf(info, sizeof(info), "%s%s  %s (%+d)",
+                     i18n_nation_short(n->tag), badge, i18n_relation(rel), op);
             ui_draw_text(info, x + ui_s(13), y + ui_s(3), 11, rel_col);
             if (leader_line[0] != '\0') {
                 ui_draw_text(leader_line, x + ui_s(13), y + ui_s(18), 10, COL_TEXT_DIM);
@@ -1851,10 +1854,10 @@ static bool draw_side_drawer(HudState *hud,
             float bx = (float)(x + w - ui_s(196));
             float bh = (float)ui_s(18);
             if (strcmp(rel, "WAR") == 0) {
-                if (ui_button((Rectangle){bx, (float)y, (float)ui_s(60), bh}, i18n_t("Peace", "Мир"), false)) {
-                    engine_set_diplomacy(db, world->player_nation.id, n->id, "PEACE",
-                                         hud->status_msg, sizeof(hud->status_msg));
-                    hud->status_timer = 3.0f;
+                if (ui_button((Rectangle){bx, (float)y, (float)ui_s(60), bh}, i18n_t("WP", "БМ"), false)) {
+                    engine_request_white_peace(db, world->player_nation.id, n->id,
+                                               hud->status_msg, sizeof(hud->status_msg));
+                    hud->status_timer = 3.5f;
                     dirty = true;
                 }
             } else {
@@ -3515,13 +3518,15 @@ static void draw_war_side_table(int x, int y, int w, int max_y,
     ui_draw_text(side_title, x + ui_s(10), y + (hdr_h - ui_s(12)) / 2, 12, header_col);
     y += hdr_h + ui_s(6);
 
-    int col_div = x + (int)((float)w * 0.48f);
-    int col_ind = x + (int)((float)w * 0.63f);
-    int col_los = x + (int)((float)w * 0.78f);
+    int col_div = x + (int)((float)w * 0.40f);
+    int col_ind = x + (int)((float)w * 0.53f);
+    int col_ws  = x + (int)((float)w * 0.66f);
+    int col_los = x + (int)((float)w * 0.80f);
 
     ui_draw_text(i18n_t("Nation", "Страна"), x + ui_s(4), y, 11, COL_TEXT_DIM);
     ui_draw_text(i18n_t("Div.", "Див."), col_div, y, 11, COL_TEXT_DIM);
     ui_draw_text(i18n_t("Ind.", "Пром."), col_ind, y, 11, COL_TEXT_DIM);
+    ui_draw_text(i18n_t("WS", "ОВ"), col_ws, y, 11, COL_TEXT_DIM);
     ui_draw_text(i18n_t("Losses", "Потери"), col_los, y, 11, COL_TEXT_DIM);
     y += ui_s(18);
     DrawLine(x, y, x + w, y, COL_BORDER);
@@ -3578,6 +3583,9 @@ static void draw_war_side_table(int x, int y, int w, int max_y,
 
         snprintf(vbuf, sizeof(vbuf), "%d", p->total_factories);
         ui_draw_text(vbuf, col_ind, y + ui_s(5), 11, COL_ACCENT);
+
+        snprintf(vbuf, sizeof(vbuf), "%.0f", p->war_score);
+        ui_draw_text(vbuf, col_ws, y + ui_s(5), 11, p->war_score > 0.0 ? COL_BLUE : COL_TEXT_DIM);
 
         format_losses(p->manpower_lost, vbuf, sizeof(vbuf));
         ui_draw_text(vbuf, col_los, y + ui_s(5), 11, p->manpower_lost > 0 ? COL_RED : COL_TEXT_DIM);
@@ -3898,6 +3906,120 @@ static void draw_war_notification_and_popup(HudState *hud, HoIDB *db, const Worl
                         world->war_side_b, world->war_side_b_count, hud->war_scroll);
 }
 
+static bool draw_peace_conference_modal(HudState *hud,
+                                        HoIDB *db,
+                                        const WorldSnapshot *world,
+                                        int sw,
+                                        int sh) {
+    if (!hud || !db || !world || world->player_nation.id <= 0) {
+        return false;
+    }
+    DbPeaceConference confs[8];
+    int ccnt = 0;
+    if (db_load_peace_conferences(db_raw_handle(db), world->player_nation.id, confs, 8, &ccnt) != 0 || ccnt <= 0) {
+        return false;
+    }
+    DbPeaceConference *c = &confs[0];
+    const DbNation *loser = world_find_nation(world, c->loser_id);
+    if (!loser) return false;
+
+    hud->paused = true;
+    hud->modal_active = true;
+    bool dirty = false;
+    bool prev_block = g_modal_block;
+    g_modal_block = false;
+    DrawRectangle(0, 0, sw, sh, (Color){4, 6, 10, 175});
+
+    int mw = ui_s(540);
+    int mh = ui_s(400);
+    int mx = (sw - mw) / 2;
+    int my = (sh - mh) / 2;
+    Rectangle panel = {(float)mx, (float)my, (float)mw, (float)mh};
+    DrawRectangleRec(panel, COL_BG_DARK);
+    DrawRectangleLinesEx(panel, 2.0f, COL_ACCENT);
+
+    ui_draw_text(i18n_t("PEACE CONFERENCE", "МИРНАЯ КОНФЕРЕНЦИЯ"), mx + ui_s(18), my + ui_s(14), 16, COL_ACCENT);
+    char hdr[180];
+    if (c->round <= 5) {
+        snprintf(hdr, sizeof(hdr),
+                 i18n_t("Victor: %s | Defeated: %s | WS: %.0f | R %d/5",
+                        "Победитель: %s | Проигр.: %s | ОВ: %.0f | Р %d/5"),
+                 i18n_nation_short(world->player_nation.tag),
+                 i18n_nation_short(loser->tag), c->war_score_left, c->round);
+    } else {
+        snprintf(hdr, sizeof(hdr),
+                 i18n_t("Victor: %s | Defeated: %s | WS: %.0f | AI yielded",
+                        "Победитель: %s | Проигр.: %s | ОВ: %.0f | ИИ уступил"),
+                 i18n_nation_short(world->player_nation.tag),
+                 i18n_nation_short(loser->tag), c->war_score_left);
+    }
+    ui_draw_text(hdr, mx + ui_s(18), my + ui_s(38), 12, COL_TEXT);
+
+    int py = my + ui_s(66);
+    int max_rows = 7;
+    int shown = 0;
+    for (int i = 0; i < world->province_count && shown < max_rows; i++) {
+        const DbProvince *p = &world->provinces[i];
+        if (p->owner_id != c->loser_id) continue;
+        ui_draw_text(i18n_province_name(p->name), mx + ui_s(20), py + ui_s(3), 11, COL_TEXT);
+        if (ui_button((Rectangle){(float)(mx + mw - ui_s(155)), (float)py, (float)ui_s(135), (float)ui_s(20)},
+                      i18n_t("Annex (15)", "Аннекс (15)"), false)) {
+            engine_peace_annex_province(db, c->id, p->id, hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.0f;
+            dirty = true;
+        }
+        py += ui_s(24);
+        shown++;
+    }
+
+    int by = my + mh - ui_s(94);
+    float bw = (float)ui_s(160);
+    float bh = (float)ui_s(28);
+    if (ui_button((Rectangle){(float)(mx + ui_s(18)), (float)by, bw, bh},
+                  i18n_t("Puppet (35)", "Марионетка (35)"), false)) {
+        engine_peace_puppet(db, c->id, hud->status_msg, sizeof(hud->status_msg));
+        hud->status_timer = 3.5f;
+        dirty = true;
+    }
+    if (ui_button((Rectangle){(float)(mx + ui_s(190)), (float)by, bw, bh},
+                  i18n_t("Change Gov (20)", "Смена прав. (20)"), false)) {
+        engine_peace_change_gov(db, c->id, hud->status_msg, sizeof(hud->status_msg));
+        hud->status_timer = 3.5f;
+        dirty = true;
+    }
+    if (ui_button((Rectangle){(float)(mx + ui_s(362)), (float)by, bw, bh},
+                  i18n_t("Reparations (20)", "Репарации (20)"), false)) {
+        engine_peace_reparations(db, c->id, hud->status_msg, sizeof(hud->status_msg));
+        hud->status_timer = 3.5f;
+        dirty = true;
+    }
+
+    if (c->round <= 5) {
+        if (ui_button((Rectangle){(float)(mx + ui_s(18)), (float)(my + mh - ui_s(48)), (float)((mw - ui_s(44)) / 2), (float)ui_s(30)},
+                      i18n_t("Next Round (AI)", "След. раунд (ИИ)"), false)) {
+            engine_peace_next_round(db, c->id, hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.5f;
+            dirty = true;
+        }
+        if (ui_button((Rectangle){(float)(mx + ui_s(26) + (mw - ui_s(44)) / 2), (float)(my + mh - ui_s(48)), (float)((mw - ui_s(44)) / 2), (float)ui_s(30)},
+                      i18n_t("Finish (Annex Rest)", "Завершить (аннекс)"), true)) {
+            engine_peace_finish(db, c->id, hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.5f;
+            dirty = true;
+        }
+    } else {
+        if (ui_button((Rectangle){(float)(mx + ui_s(18)), (float)(my + mh - ui_s(48)), (float)(mw - ui_s(36)), (float)ui_s(30)},
+                      i18n_t("Finish Conference (Annex Remaining)", "Завершить конференцию (аннексировать остаток)"), true)) {
+            engine_peace_finish(db, c->id, hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.5f;
+            dirty = true;
+        }
+    }
+
+    g_modal_block = prev_block;
+    return dirty;
+}
+
 bool hud_update_and_draw(HudState *hud,
                          HoIDB *db,
                          const WorldSnapshot *world,
@@ -3934,6 +4056,20 @@ bool hud_update_and_draw(HudState *hud,
         player_cap_modal = true;
     }
 
+    bool has_peace_conf = false;
+    if (db && world && world->player_nation.id > 0) {
+        DbPeaceConference pchk[1];
+        int pchk_cnt = 0;
+        if (db_load_peace_conferences(db_raw_handle(db), world->player_nation.id, pchk, 1, &pchk_cnt) == 0 && pchk_cnt > 0) {
+            has_peace_conf = true;
+            hud->paused = true;
+            hud->modal_active = true;
+        }
+    }
+    if (!player_cap_modal && !has_peace_conf && hud->modal_active) {
+        hud->modal_active = false;
+    }
+
     g_modal_block = hud->modal_active;
     if (world && world->player_nation.id > 0 &&
         (g_army_nation_id != world->player_nation.id || dirty)) {
@@ -3964,6 +4100,11 @@ bool hud_update_and_draw(HudState *hud,
     g_modal_block = false;
     if (player_cap_modal) {
         draw_player_capitulation_modal(hud, world, sw, sh);
+    } else if (has_peace_conf) {
+        hud->modal_active = false;
+        if (draw_peace_conference_modal(hud, db, world, sw, sh)) {
+            dirty = true;
+        }
     } else {
         draw_capitulation_modal(hud, sw, sh);
     }

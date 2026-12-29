@@ -26,6 +26,8 @@ typedef struct {
     int is_player;
     char leader_name[64];
     char leader_title[48];
+    int puppet_master_id;
+    int is_capitulated;
 } DbNation;
 
 typedef struct {
@@ -80,6 +82,7 @@ typedef struct {
     int inf_kit_lost;
     int trucks_lost;
     int tanks_lost;
+    double war_score;
 } DbWarParticipant;
 
 typedef struct {
@@ -240,6 +243,9 @@ typedef struct {
     char tag_b[8];
     char relation_type[16];
     int opinion;
+    int war_start_day;
+    double war_score_a;
+    double war_score_b;
 } DbDiplomacy;
 
 typedef struct {
@@ -420,5 +426,37 @@ typedef struct {
 int db_load_army_frontlines(sqlite3 *db, int nation_id, DbArmyFrontline *out, int max_count, int *out_count);
 int db_upsert_army_frontline(sqlite3 *db, int nation_id, int army_id, int target_nation_id, int autoplan);
 int db_delete_army_frontline(sqlite3 *db, int army_id);
+
+typedef struct {
+    int id;
+    int victor_id;
+    int loser_id;
+    double war_score_left;
+    int round;
+    int active;
+} DbPeaceConference;
+
+typedef struct {
+    int payer_id;
+    int receiver_id;
+    double daily_amount;
+    int days_left;
+} DbWarReparation;
+
+int db_load_peace_conferences(sqlite3 *db, int victor_id, DbPeaceConference *out, int max_count, int *out_count);
+int db_upsert_peace_conference(sqlite3 *db, int victor_id, int loser_id, double war_score);
+int db_spend_peace_conference_score(sqlite3 *db, int conf_id, double cost, int close_if_done);
+int db_close_peace_conference(sqlite3 *db, int conf_id);
+int db_set_peace_conference_round(sqlite3 *db, int conf_id, int round);
+int db_set_nation_puppet(sqlite3 *db, int nation_id, int master_id);
+int db_set_nation_ideology(sqlite3 *db, int nation_id, const char *ideology);
+int db_set_nation_capitulated(sqlite3 *db, int nation_id, int is_cap);
+int db_add_war_reparations(sqlite3 *db, int payer_id, int receiver_id, double daily_amount, int days_left);
+int db_load_war_reparations(sqlite3 *db, DbWarReparation *out, int max_count, int *out_count);
+int db_delete_war_reparation(sqlite3 *db, int payer_id, int receiver_id);
+int db_decrement_war_reparation(sqlite3 *db, int payer_id, int receiver_id, int days_left);
+int db_load_diplomacy_war_entry(sqlite3 *db, int a_id, int b_id, int *out_start_day, double *out_score_a, double *out_score_b);
+int db_add_war_score(sqlite3 *db, int attacker_id, int defender_id, double delta);
+int db_set_war_start_day(sqlite3 *db, int nation_a, int nation_b, int start_day);
 
 #endif

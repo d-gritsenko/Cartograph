@@ -803,6 +803,8 @@ static void read_nation_row(sqlite3_stmt *stmt, DbNation *n) {
     n->rally_bonus_applied = sqlite3_column_int(stmt, 15);
     copy_str(n->leader_name, sizeof(n->leader_name), sqlite3_column_text(stmt, 16));
     copy_str(n->leader_title, sizeof(n->leader_title), sqlite3_column_text(stmt, 17));
+    n->puppet_master_id = sqlite3_column_int(stmt, 18);
+    n->is_capitulated = sqlite3_column_int(stmt, 19);
 }
 
 int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
@@ -813,7 +815,7 @@ int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
         "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
-        "leader_name, leader_title "
+        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0) "
         "FROM nations WHERE tag = ?1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -841,7 +843,7 @@ int db_get_player_nation(HoIDB *db, DbNation *out_nation) {
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
         "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
-        "leader_name, leader_title "
+        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0) "
         "FROM nations WHERE is_player = 1 ORDER BY id LIMIT 1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -1008,7 +1010,7 @@ int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count)
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
         "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
-        "leader_name, leader_title "
+        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0) "
         "FROM nations ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -1228,7 +1230,8 @@ int db_load_diplomacy(HoIDB *db, int nation_id, DbDiplomacy *out_arr, int max_co
         return -1;
     }
     const char *sql =
-        "SELECT d.nation_a_id, d.nation_b_id, na.tag, nb.tag, d.relation_type, d.opinion "
+        "SELECT d.nation_a_id, d.nation_b_id, na.tag, nb.tag, d.relation_type, d.opinion, "
+        "COALESCE(d.war_start_day, 0), COALESCE(d.war_score_a, 0.0), COALESCE(d.war_score_b, 0.0) "
         "FROM diplomacy d "
         "JOIN nations na ON na.id = d.nation_a_id "
         "JOIN nations nb ON nb.id = d.nation_b_id "
@@ -1253,6 +1256,9 @@ int db_load_diplomacy(HoIDB *db, int nation_id, DbDiplomacy *out_arr, int max_co
             copy_str(d->tag_b, sizeof(d->tag_b), sqlite3_column_text(stmt, 3));
             copy_str(d->relation_type, sizeof(d->relation_type), sqlite3_column_text(stmt, 4));
             d->opinion = sqlite3_column_int(stmt, 5);
+            d->war_start_day = sqlite3_column_int(stmt, 6);
+            d->war_score_a = sqlite3_column_double(stmt, 7);
+            d->war_score_b = sqlite3_column_double(stmt, 8);
             count++;
         }
     }
@@ -2088,6 +2094,27 @@ int db_load_war_summary(HoIDB *db,
     if (rc != SQLITE_DONE) {
         set_err(db, NULL);
         return -1;
+    }
+
+    for (int i = 0; i < ca; i++) {
+        double ws = 0.0;
+        for (int j = 0; j < cb; j++) {
+            double sa = 0.0, sb = 0.0;
+            if (db_load_diplomacy_war_entry(db->conn, out_side_a[i].nation_id, out_side_b[j].nation_id, NULL, &sa, &sb) == 0) {
+                ws += sa;
+            }
+        }
+        out_side_a[i].war_score = ws;
+    }
+    for (int i = 0; i < cb; i++) {
+        double ws = 0.0;
+        for (int j = 0; j < ca; j++) {
+            double sa = 0.0, sb = 0.0;
+            if (db_load_diplomacy_war_entry(db->conn, out_side_b[i].nation_id, out_side_a[j].nation_id, NULL, &sa, &sb) == 0) {
+                ws += sa;
+            }
+        }
+        out_side_b[i].war_score = ws;
     }
 
     *out_count_a = ca;
@@ -3065,6 +3092,327 @@ int db_delete_army_frontline(sqlite3 *db, int army_id) {
         return -1;
     }
     sqlite3_bind_int(stmt, 1, army_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_load_peace_conferences(sqlite3 *db, int victor_id, DbPeaceConference *out, int max_count, int *out_count) {
+    if (!db || !out || !out_count || max_count <= 0) {
+        return -1;
+    }
+    const char *sql =
+        "SELECT id, victor_id, loser_id, war_score_left, COALESCE(round, 1), active "
+        "FROM peace_conferences WHERE active = 1 AND (?1 <= 0 OR victor_id = ?1) ORDER BY id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, victor_id);
+    int count = 0;
+    while (sqlite3_step(stmt) == SQLITE_ROW && count < max_count) {
+        out[count].id = sqlite3_column_int(stmt, 0);
+        out[count].victor_id = sqlite3_column_int(stmt, 1);
+        out[count].loser_id = sqlite3_column_int(stmt, 2);
+        out[count].war_score_left = sqlite3_column_double(stmt, 3);
+        out[count].round = sqlite3_column_int(stmt, 4);
+        out[count].active = sqlite3_column_int(stmt, 5);
+        count++;
+    }
+    sqlite3_finalize(stmt);
+    *out_count = count;
+    return 0;
+}
+
+int db_upsert_peace_conference(sqlite3 *db, int victor_id, int loser_id, double war_score) {
+    if (!db || victor_id <= 0 || loser_id <= 0 || victor_id == loser_id) {
+        return -1;
+    }
+    sqlite3_stmt *s_chk = NULL;
+    int existing_id = 0;
+    if (sqlite3_prepare_v2(db,
+            "SELECT id FROM peace_conferences WHERE victor_id = ?1 AND loser_id = ?2 AND active = 1 LIMIT 1;",
+            -1, &s_chk, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s_chk, 1, victor_id);
+        sqlite3_bind_int(s_chk, 2, loser_id);
+        if (sqlite3_step(s_chk) == SQLITE_ROW) {
+            existing_id = sqlite3_column_int(s_chk, 0);
+        }
+        sqlite3_finalize(s_chk);
+    }
+    if (existing_id > 0) {
+        sqlite3_stmt *s_upd = NULL;
+        if (sqlite3_prepare_v2(db,
+                "UPDATE peace_conferences SET war_score_left = MAX(war_score_left, ?1) WHERE id = ?2;",
+                -1, &s_upd, NULL) != SQLITE_OK) {
+            return -1;
+        }
+        sqlite3_bind_double(s_upd, 1, war_score);
+        sqlite3_bind_int(s_upd, 2, existing_id);
+        int rc = sqlite3_step(s_upd);
+        sqlite3_finalize(s_upd);
+        return rc == SQLITE_DONE ? 0 : -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "INSERT INTO peace_conferences (victor_id, loser_id, war_score_left, active) VALUES (?1, ?2, ?3, 1);",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, victor_id);
+    sqlite3_bind_int(stmt, 2, loser_id);
+    sqlite3_bind_double(stmt, 3, war_score);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_spend_peace_conference_score(sqlite3 *db, int conf_id, double cost, int close_if_done) {
+    if (!db || conf_id <= 0 || cost < 0.0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE peace_conferences SET war_score_left = MAX(0.0, war_score_left - ?1), "
+            "active = CASE WHEN (?2 <> 0 AND war_score_left - ?1 <= 0.01) THEN 0 ELSE active END "
+            "WHERE id = ?3;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_double(stmt, 1, cost);
+    sqlite3_bind_int(stmt, 2, close_if_done ? 1 : 0);
+    sqlite3_bind_int(stmt, 3, conf_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_close_peace_conference(sqlite3 *db, int conf_id) {
+    if (!db || conf_id <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE peace_conferences SET active = 0 WHERE id = ?1;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, conf_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_peace_conference_round(sqlite3 *db, int conf_id, int round) {
+    if (!db || conf_id <= 0 || round < 1) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE peace_conferences SET round = ?1 WHERE id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, round);
+    sqlite3_bind_int(stmt, 2, conf_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_nation_puppet(sqlite3 *db, int nation_id, int master_id) {
+    if (!db || nation_id <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE nations SET puppet_master_id = NULLIF(?1, 0) WHERE id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, master_id);
+    sqlite3_bind_int(stmt, 2, nation_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_nation_ideology(sqlite3 *db, int nation_id, const char *ideology) {
+    if (!db || nation_id <= 0 || !ideology) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE nations SET ideology = ?1 WHERE id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_text(stmt, 1, ideology, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 2, nation_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_nation_capitulated(sqlite3 *db, int nation_id, int is_cap) {
+    if (!db || nation_id <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE nations SET is_capitulated = ?1 WHERE id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, is_cap ? 1 : 0);
+    sqlite3_bind_int(stmt, 2, nation_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_add_war_reparations(sqlite3 *db, int payer_id, int receiver_id, double daily_amount, int days_left) {
+    if (!db || payer_id <= 0 || receiver_id <= 0 || payer_id == receiver_id || daily_amount <= 0.0 || days_left <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "INSERT INTO war_reparations (payer_id, receiver_id, daily_amount, days_left) "
+            "VALUES (?1, ?2, ?3, ?4) "
+            "ON CONFLICT(payer_id, receiver_id) DO UPDATE SET "
+            "daily_amount = excluded.daily_amount, days_left = excluded.days_left;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, payer_id);
+    sqlite3_bind_int(stmt, 2, receiver_id);
+    sqlite3_bind_double(stmt, 3, daily_amount);
+    sqlite3_bind_int(stmt, 4, days_left);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_load_war_reparations(sqlite3 *db, DbWarReparation *out, int max_count, int *out_count) {
+    if (!db || !out || !out_count || max_count <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "SELECT payer_id, receiver_id, daily_amount, days_left FROM war_reparations;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    int count = 0;
+    while (sqlite3_step(stmt) == SQLITE_ROW && count < max_count) {
+        out[count].payer_id = sqlite3_column_int(stmt, 0);
+        out[count].receiver_id = sqlite3_column_int(stmt, 1);
+        out[count].daily_amount = sqlite3_column_double(stmt, 2);
+        out[count].days_left = sqlite3_column_int(stmt, 3);
+        count++;
+    }
+    sqlite3_finalize(stmt);
+    *out_count = count;
+    return 0;
+}
+
+int db_delete_war_reparation(sqlite3 *db, int payer_id, int receiver_id) {
+    if (!db || payer_id <= 0 || receiver_id <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "DELETE FROM war_reparations WHERE payer_id = ?1 AND receiver_id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, payer_id);
+    sqlite3_bind_int(stmt, 2, receiver_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_decrement_war_reparation(sqlite3 *db, int payer_id, int receiver_id, int days_left) {
+    if (!db || payer_id <= 0 || receiver_id <= 0) {
+        return -1;
+    }
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE war_reparations SET days_left = ?1 WHERE payer_id = ?2 AND receiver_id = ?3;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, days_left);
+    sqlite3_bind_int(stmt, 2, payer_id);
+    sqlite3_bind_int(stmt, 3, receiver_id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_load_diplomacy_war_entry(sqlite3 *db, int a_id, int b_id, int *out_start_day, double *out_score_a, double *out_score_b) {
+    if (!db || a_id <= 0 || b_id <= 0 || a_id == b_id) {
+        return -1;
+    }
+    int lo = a_id < b_id ? a_id : b_id;
+    int hi = a_id < b_id ? b_id : a_id;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "SELECT COALESCE(war_start_day, 0), COALESCE(war_score_a, 0.0), COALESCE(war_score_b, 0.0) "
+            "FROM diplomacy WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, lo);
+    sqlite3_bind_int(stmt, 2, hi);
+    int found = -1;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        if (out_start_day) *out_start_day = sqlite3_column_int(stmt, 0);
+        if (out_score_a) *out_score_a = (a_id == lo) ? sqlite3_column_double(stmt, 1) : sqlite3_column_double(stmt, 2);
+        if (out_score_b) *out_score_b = (a_id == lo) ? sqlite3_column_double(stmt, 2) : sqlite3_column_double(stmt, 1);
+        found = 0;
+    }
+    sqlite3_finalize(stmt);
+    return found;
+}
+
+int db_add_war_score(sqlite3 *db, int attacker_id, int defender_id, double delta) {
+    if (!db || attacker_id <= 0 || defender_id <= 0 || attacker_id == defender_id || delta <= 0.0) {
+        return -1;
+    }
+    int lo = attacker_id < defender_id ? attacker_id : defender_id;
+    int hi = attacker_id < defender_id ? defender_id : attacker_id;
+    sqlite3_stmt *stmt = NULL;
+    const char *sql = (attacker_id == lo)
+        ? "UPDATE diplomacy SET war_score_a = war_score_a + ?1 WHERE nation_a_id = ?2 AND nation_b_id = ?3;"
+        : "UPDATE diplomacy SET war_score_b = war_score_b + ?1 WHERE nation_a_id = ?2 AND nation_b_id = ?3;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_double(stmt, 1, delta);
+    sqlite3_bind_int(stmt, 2, lo);
+    sqlite3_bind_int(stmt, 3, hi);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_war_start_day(sqlite3 *db, int nation_a, int nation_b, int start_day) {
+    if (!db || nation_a <= 0 || nation_b <= 0 || nation_a == nation_b) {
+        return -1;
+    }
+    int lo = nation_a < nation_b ? nation_a : nation_b;
+    int hi = nation_a < nation_b ? nation_b : nation_a;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE diplomacy SET war_start_day = ?1 WHERE nation_a_id = ?2 AND nation_b_id = ?3 AND war_start_day = 0;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, start_day);
+    sqlite3_bind_int(stmt, 2, lo);
+    sqlite3_bind_int(stmt, 3, hi);
     int rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     return rc == SQLITE_DONE ? 0 : -1;

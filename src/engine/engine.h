@@ -162,4 +162,43 @@ int engine_enact_decision(HoIDB *db,
 
 int engine_step_day(HoIDB *db);
 
+bool engine_is_major_nation(HoIDB *db, int nation_id);
+
+int engine_request_white_peace(HoIDB *db,
+                               int actor_id,
+                               int target_id,
+                               char *out_msg,
+                               size_t msg_sz);
+
+int engine_peace_annex_province(HoIDB *db,
+                                int conf_id,
+                                int province_id,
+                                char *out_msg,
+                                size_t msg_sz);
+
+int engine_peace_puppet(HoIDB *db,
+                        int conf_id,
+                        char *out_msg,
+                        size_t msg_sz);
+
+int engine_peace_change_gov(HoIDB *db,
+                            int conf_id,
+                            char *out_msg,
+                            size_t msg_sz);
+
+int engine_peace_reparations(HoIDB *db,
+                             int conf_id,
+                             char *out_msg,
+                             size_t msg_sz);
+
+int engine_peace_next_round(HoIDB *db,
+                            int conf_id,
+                            char *out_msg,
+                            size_t msg_sz);
+
+int engine_peace_finish(HoIDB *db,
+                        int conf_id,
+                        char *out_msg,
+                        size_t msg_sz);
+
 #endif

@@ -92,6 +92,12 @@ static double morale_manpower_mult(double morale) {
 }
 
 static int log_event(HoIDB *db, const char *type, const char *desc);
+static bool alliance_has_active_major(HoIDB *db,
+                                      const DbNation *nations,
+                                      int nation_count,
+                                      const DbProvince *provs,
+                                      int prov_count,
+                                      int nation_id);
 
 static void apply_morale_hit(HoIDB *db, int nation_id, double delta, const char *log_desc) {
     sqlite3 *conn = db_raw_handle(db);
@@ -123,6 +129,20 @@ static void apply_capture_morale_hit(HoIDB *db,
     }
     int is_cap = (prov->id == nations[ni].capital_province_id);
     apply_morale_hit(db, old_ctrl, is_cap ? -15.0 : -4.0, NULL);
+}
+
+static void record_capture_war_score(HoIDB *db,
+                                     const DbNation *nations,
+                                     int nation_count,
+                                     const DbProvince *prov,
+                                     int attacker_id,
+                                     int old_ctrl) {
+    if (!db || !prov || attacker_id <= 0 || old_ctrl <= 0 || attacker_id == old_ctrl) {
+        return;
+    }
+    int ni = find_nation_idx(nations, nation_count, old_ctrl);
+    int is_cap = (ni >= 0 && prov->id == nations[ni].capital_province_id);
+    db_add_war_score(db_raw_handle(db), attacker_id, old_ctrl, is_cap ? 12.0 : 4.0);
 }
 
 static int find_retreat_province(HoIDB *db,
@@ -960,13 +980,7 @@ int engine_set_diplomacy(HoIDB *db,
         new_rel = "ALLIANCE";
         set_opinion = 75;
     } else if (strcmp(action, "PEACE") == 0) {
-        if (strcmp(cur_rel, "WAR") != 0) {
-            if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("Not at war with %s", "Нет войны с %s"), nations[ti].tag);
-            return -1;
-        }
-        pp_cost = 40.0;
-        new_rel = "NEUTRAL";
-        set_opinion = -10;
+        return engine_request_white_peace(db, actor_id, target_id, out_msg, msg_sz);
     } else if (strcmp(action, "IMPROVE") == 0) {
         pp_cost = 15.0;
         new_rel = (strcmp(cur_rel, "SELF") == 0) ? "NEUTRAL" : cur_rel;
@@ -1050,6 +1064,9 @@ int engine_set_diplomacy(HoIDB *db,
         log_event(db, action, desc);
         int reg = db_province_region_id(nations[ti].capital_province_id);
         if (strcmp(action, "WAR") == 0) {
+            int cur_day = 1;
+            db_get_game_day(db, &cur_day);
+            db_set_war_start_day(conn, actor_id, target_id, cur_day);
             add_region_escalation(db, reg, 16.0);
             add_nation_threat(db, actor_id, 14.0);
             
@@ -4761,17 +4778,134 @@ static int find_nation_idx_by_tag(const DbNation *nations, int n, const char *ta
 static void force_war_relation(sqlite3 *conn, int nation_a, int nation_b) {
     int a = nation_a < nation_b ? nation_a : nation_b;
     int b = nation_a < nation_b ? nation_b : nation_a;
+    int cur_day = 1;
+    sqlite3_stmt *s_day = NULL;
+    if (sqlite3_prepare_v2(conn, "SELECT current_day FROM game_state WHERE id = 1;", -1, &s_day, NULL) == SQLITE_OK) {
+        if (sqlite3_step(s_day) == SQLITE_ROW) cur_day = sqlite3_column_int(s_day, 0);
+        sqlite3_finalize(s_day);
+    }
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(conn,
-            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
-            "VALUES (?1, ?2, 'WAR', -100) "
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion, war_start_day) "
+            "VALUES (?1, ?2, 'WAR', -100, ?3) "
             "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
-            "relation_type = 'WAR', opinion = -100;",
+            "relation_type = 'WAR', opinion = -100, "
+            "war_start_day = CASE WHEN diplomacy.relation_type = 'WAR' AND diplomacy.war_start_day > 0 "
+            "THEN diplomacy.war_start_day ELSE excluded.war_start_day END;",
             -1, &stmt, NULL) == SQLITE_OK) {
         sqlite3_bind_int(stmt, 1, a);
         sqlite3_bind_int(stmt, 2, b);
+        sqlite3_bind_int(stmt, 3, cur_day);
         sqlite3_step(stmt);
         sqlite3_finalize(stmt);
+    }
+}
+
+static void step_historical_axis_join(HoIDB *db,
+                                      int new_day,
+                                      const DbNation *nations,
+                                      int nation_count,
+                                      const DbProvince *provs,
+                                      int prov_count) {
+    if (new_day != 183) {
+        return;
+    }
+    int ger_i = find_nation_idx_by_tag(nations, nation_count, "GER");
+    int ita_i = find_nation_idx_by_tag(nations, nation_count, "ITA");
+    if (ger_i < 0 || ita_i < 0) {
+        return;
+    }
+    int ger_id = nations[ger_i].id;
+    int ita_id = nations[ita_i].id;
+    if (!nation_controls_any_province(provs, prov_count, ger_id) ||
+        !nation_controls_any_province(provs, prov_count, ita_id)) {
+        return;
+    }
+    char rel[16] = {0};
+    if (db_get_diplomacy_relation(db, ger_id, ita_id, rel, sizeof(rel)) != 0 ||
+        strcmp(rel, "NEUTRAL") != 0) {
+        return;
+    }
+    int lo = ger_id < ita_id ? ger_id : ita_id;
+    int hi = ger_id < ita_id ? ita_id : ger_id;
+    sqlite3 *conn = db_raw_handle(db);
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+            "VALUES (?1, ?2, 'ALLIANCE', 85) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
+            "relation_type = 'ALLIANCE', opinion = 85;",
+            -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, lo);
+        sqlite3_bind_int(stmt, 2, hi);
+        sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+    }
+    sync_alliance_bloc(db, ger_id, ita_id);
+    log_event(db, "ALLIANCE", "01.07.39: Italy joins Germany in the Axis alliance.");
+}
+
+static void step_war_reparations_and_puppets(HoIDB *db, const DbNation *nations, int nation_count) {
+    sqlite3 *conn = db_raw_handle(db);
+    DbWarReparation reps[64];
+    int rep_cnt = 0;
+    if (db_load_war_reparations(conn, reps, 64, &rep_cnt) == 0) {
+        for (int i = 0; i < rep_cnt; i++) {
+            sqlite3_stmt *s_sub = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE nation_resources SET budget_treasury = MAX(0.0, budget_treasury - ?1) WHERE nation_id = ?2;",
+                    -1, &s_sub, NULL) == SQLITE_OK) {
+                sqlite3_bind_double(s_sub, 1, reps[i].daily_amount);
+                sqlite3_bind_int(s_sub, 2, reps[i].payer_id);
+                sqlite3_step(s_sub);
+                sqlite3_finalize(s_sub);
+            }
+            sqlite3_stmt *s_add = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE nation_resources SET budget_treasury = budget_treasury + ?1 WHERE nation_id = ?2;",
+                    -1, &s_add, NULL) == SQLITE_OK) {
+                sqlite3_bind_double(s_add, 1, reps[i].daily_amount);
+                sqlite3_bind_int(s_add, 2, reps[i].receiver_id);
+                sqlite3_step(s_add);
+                sqlite3_finalize(s_add);
+            }
+            if (reps[i].days_left <= 1) {
+                db_delete_war_reparation(conn, reps[i].payer_id, reps[i].receiver_id);
+            } else {
+                db_decrement_war_reparation(conn, reps[i].payer_id, reps[i].receiver_id, reps[i].days_left - 1);
+            }
+        }
+    }
+    for (int i = 0; i < nation_count; i++) {
+        if (nations[i].puppet_master_id <= 0 || nations[i].is_capitulated) {
+            continue;
+        }
+        DbNationEconomy econ = {0};
+        if (db_get_nation_economy(db, nations[i].id, &econ) != 0 || econ.provinces_controlled <= 0) {
+            continue;
+        }
+        double tribute = (double)econ.budget_income * 0.25;
+        if (tribute <= 0.0) {
+            continue;
+        }
+        sqlite3_stmt *s_sub = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "UPDATE nation_resources SET budget_treasury = MAX(0.0, budget_treasury - ?1) WHERE nation_id = ?2;",
+                -1, &s_sub, NULL) == SQLITE_OK) {
+            sqlite3_bind_double(s_sub, 1, tribute);
+            sqlite3_bind_int(s_sub, 2, nations[i].id);
+            sqlite3_step(s_sub);
+            sqlite3_finalize(s_sub);
+        }
+        sqlite3_stmt *s_add = NULL;
+        if (sqlite3_prepare_v2(conn,
+                "UPDATE nation_resources SET budget_treasury = budget_treasury + ?1 WHERE nation_id = ?2;",
+                -1, &s_add, NULL) == SQLITE_OK) {
+            sqlite3_bind_double(s_add, 1, tribute);
+            sqlite3_bind_int(s_add, 2, nations[i].puppet_master_id);
+            sqlite3_step(s_add);
+            sqlite3_finalize(s_add);
+        }
     }
 }
 
@@ -4881,7 +5015,9 @@ int engine_step_day(HoIDB *db) {
         }
     }
 
+    step_historical_axis_join(db, day + 1, nations, nation_count, provs, prov_count);
     step_historical_war_start(db, day + 1, nations, nation_count, provs, prov_count);
+    step_war_reparations_and_puppets(db, nations, nation_count);
 
     for (int ni = 0; ni < nation_count; ni++) {
         DbNationTech techs[16];
@@ -5469,6 +5605,7 @@ int engine_step_day(HoIDB *db) {
             if (strcmp(rel, "WAR") == 0 && provs[tp_idx].controller_id != units[i].nation_id) {
                 int old_ctrl = provs[tp_idx].controller_id;
                 apply_capture_morale_hit(db, nations, nation_count, &provs[tp_idx], old_ctrl);
+                record_capture_war_score(db, nations, nation_count, &provs[tp_idx], units[i].nation_id, old_ctrl);
                 if (db_set_province_controller(db, target_id, units[i].nation_id) != 0) {
                     db_rollback(db);
                     return -1;
@@ -5612,6 +5749,7 @@ int engine_step_day(HoIDB *db) {
                 double d_lost = prev_d_hp - (units[di].hp > 0.0 ? units[di].hp : 0.0);
                 if (d_lost > 0.0) {
                     record_unit_losses(db, &units[di], d_lost, 0);
+                    db_add_war_score(conn, units[host_indices[0]].nation_id, units[di].nation_id, d_lost * 0.08);
                     units[di].equip_ratio -= (d_lost / d_max_hp) * 0.55;
                     if (units[di].equip_ratio < 0.05) units[di].equip_ratio = 0.05;
                 }
@@ -5644,6 +5782,7 @@ int engine_step_day(HoIDB *db) {
                 double atk_lost = prev_atk_hp - (units[ai].hp > 0.0 ? units[ai].hp : 0.0);
                 if (atk_lost > 0.0) {
                     record_unit_losses(db, &units[ai], atk_lost, 0);
+                    db_add_war_score(conn, units[def_indices[0]].nation_id, units[ai].nation_id, atk_lost * 0.08);
                     units[ai].equip_ratio -= (atk_lost / atk_max_hp) * 0.50;
                     if (units[ai].equip_ratio < 0.05) units[ai].equip_ratio = 0.05;
                 }
@@ -5682,6 +5821,7 @@ int engine_step_day(HoIDB *db) {
             int old_ctrl = provs[p].controller_id;
             int new_ctrl = units[first_host_alive].nation_id;
             apply_capture_morale_hit(db, nations, nation_count, &provs[p], old_ctrl);
+            record_capture_war_score(db, nations, nation_count, &provs[p], new_ctrl, old_ctrl);
             if (db_set_province_controller(db, pid, new_ctrl) != 0) {
                 db_rollback(db);
                 return -1;
@@ -5753,6 +5893,7 @@ int engine_step_day(HoIDB *db) {
     
     for (int ni = 0; ni < nation_count; ni++) {
         DbNation *n = &nations[ni];
+        if (n->is_capitulated) continue;
 
         int owned = 0, held_own = 0, cap_held = 0;
         for (int p = 0; p < prov_count; p++) {
@@ -5770,25 +5911,29 @@ int engine_step_day(HoIDB *db) {
             (owned >= 3 && held_own * 5 <= owned * 2) ||
             (owned == 2 && held_own <= 1 && n->morale < 58.0));
         int near_total_loss = (owned >= 4 && held_own * 3 < owned);
-        if (morale_collapse || terr_collapse || near_total_loss) {
+        if (held_own == 0 || morale_collapse || terr_collapse || near_total_loss) {
             int victor_id = 0;
+            double best_ws = -1.0;
+            int best_occ = -1;
             sqlite3_stmt *sv = NULL;
             if (sqlite3_prepare_v2(conn,
-                    "SELECT w.opp_id FROM ("
-                    "    SELECT CASE WHEN d.nation_a_id = ?1 THEN d.nation_b_id ELSE d.nation_a_id END AS opp_id "
-                    "    FROM diplomacy d "
-                    "    WHERE (d.nation_a_id = ?1 OR d.nation_b_id = ?1) AND d.relation_type = 'WAR'"
-                    ") w "
-                    "ORDER BY ("
-                    "    SELECT COUNT(*) FROM provinces p "
-                    "    WHERE p.owner_id = ?1 AND p.controller_id = w.opp_id"
-                    ") DESC, w.opp_id ASC "
-                    "LIMIT 1;",
+                    "SELECT CASE WHEN d.nation_a_id = ?1 THEN d.nation_b_id ELSE d.nation_a_id END AS opp_id, "
+                    "       CASE WHEN d.nation_a_id = ?1 THEN COALESCE(d.war_score_b, 0.0) ELSE COALESCE(d.war_score_a, 0.0) END AS ws, "
+                    "       (SELECT COUNT(*) FROM provinces p WHERE p.owner_id = ?1 AND p.controller_id = CASE WHEN d.nation_a_id = ?1 THEN d.nation_b_id ELSE d.nation_a_id END) AS occ "
+                    "FROM diplomacy d "
+                    "WHERE (d.nation_a_id = ?1 OR d.nation_b_id = ?1) AND d.relation_type = 'WAR' "
+                    "ORDER BY ws DESC, occ DESC, opp_id ASC;",
                     -1, &sv, NULL) == SQLITE_OK) {
                 sqlite3_bind_int(sv, 1, n->id);
-                if (sqlite3_step(sv) == SQLITE_ROW) victor_id = sqlite3_column_int(sv, 0);
+                if (sqlite3_step(sv) == SQLITE_ROW) {
+                    victor_id = sqlite3_column_int(sv, 0);
+                    best_ws = sqlite3_column_double(sv, 1);
+                    best_occ = sqlite3_column_int(sv, 2);
+                }
                 sqlite3_finalize(sv);
             }
+            (void)best_ws;
+            (void)best_occ;
             if (victor_id <= 0) continue;
 
             sqlite3_stmt *sc = NULL;
@@ -5808,18 +5953,57 @@ int engine_step_day(HoIDB *db) {
                 sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
             }
             if (sqlite3_prepare_v2(conn,
-                    "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = 0 "
-                    "WHERE (nation_a_id = ?1 OR nation_b_id = ?1) AND relation_type = 'WAR';",
-                    -1, &sc, NULL) == SQLITE_OK) {
-                sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
-            }
-            if (sqlite3_prepare_v2(conn,
-                    "UPDATE provinces SET owner_id = ?2, controller_id = ?2 WHERE owner_id = ?1 OR controller_id = ?1;",
+                    "UPDATE provinces SET controller_id = ?2 WHERE controller_id = ?1;",
                     -1, &sc, NULL) == SQLITE_OK) {
                 sqlite3_bind_int(sc, 1, n->id);
                 sqlite3_bind_int(sc, 2, victor_id);
                 sqlite3_step(sc);
                 sqlite3_finalize(sc);
+            }
+            db_set_nation_capitulated(conn, n->id, 1);
+            n->is_capitulated = 1;
+
+            int v_idx = find_nation_idx(nations, nation_count, victor_id);
+            bool v_is_player = (v_idx >= 0 && nations[v_idx].is_player != 0);
+            int ws_start_day = 0;
+            double ws_v = 0.0, ws_l = 0.0;
+            db_load_diplomacy_war_entry(conn, victor_id, n->id, &ws_start_day, &ws_v, &ws_l);
+            double conf_score = ws_v + 40.0;
+            if (conf_score < 60.0) conf_score = 60.0;
+
+            if (v_is_player) {
+                if (!alliance_has_active_major(db, nations, nation_count, provs, prov_count, n->id)) {
+                    db_upsert_peace_conference(conn, victor_id, n->id, conf_score);
+                    for (int li = 0; li < nation_count; li++) {
+                        if (nations[li].id == n->id || nations[li].id == victor_id) continue;
+                        if (!nations[li].is_capitulated) continue;
+                        char lrel[16] = {0};
+                        if (db_get_diplomacy_relation(db, victor_id, nations[li].id, lrel, sizeof(lrel)) == 0 &&
+                            strcmp(lrel, "WAR") == 0) {
+                            double lws_v = 0.0, lws_l = 0.0;
+                            db_load_diplomacy_war_entry(conn, victor_id, nations[li].id, NULL, &lws_v, &lws_l);
+                            double lscore = lws_v + 40.0;
+                            if (lscore < 60.0) lscore = 60.0;
+                            db_upsert_peace_conference(conn, victor_id, nations[li].id, lscore);
+                        }
+                    }
+                }
+            } else if (!alliance_has_active_major(db, nations, nation_count, provs, prov_count, n->id)) {
+                if (sqlite3_prepare_v2(conn,
+                        "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = 0, war_start_day = 0, "
+                        "war_score_a = 0.0, war_score_b = 0.0 "
+                        "WHERE (nation_a_id = ?1 OR nation_b_id = ?1) AND relation_type = 'WAR';",
+                        -1, &sc, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
+                }
+                if (sqlite3_prepare_v2(conn,
+                        "UPDATE provinces SET owner_id = controller_id WHERE owner_id = ?1;",
+                        -1, &sc, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(sc, 1, n->id);
+                    sqlite3_step(sc);
+                    sqlite3_finalize(sc);
+                }
+                db_set_nation_capitulated(conn, n->id, 0);
             }
             char cdesc[160];
             snprintf(cdesc, sizeof(cdesc), "%s (%s) collapsed and capitulated!", n->name, n->tag);
@@ -5834,5 +6018,557 @@ int engine_step_day(HoIDB *db) {
         db_rollback(db);
         return -1;
     }
+    return 0;
+}
+
+static int nation_total_factories_db(HoIDB *db, int nation_id) {
+    DbNationEconomy econ = {0};
+    if (db_get_nation_economy(db, nation_id, &econ) != 0) {
+        return 0;
+    }
+    return econ.factories_civ + econ.factories_mil;
+}
+
+static bool is_major_in_bloc(HoIDB *db,
+                             const DbNation *nations,
+                             int nation_count,
+                             int nation_id) {
+    int my_fac = nation_total_factories_db(db, nation_id);
+    if (my_fac >= 18) {
+        return true;
+    }
+    int max_fac = my_fac;
+    int ally_cnt = 0;
+    for (int i = 0; i < nation_count; i++) {
+        if (nations[i].id == nation_id) continue;
+        char rel[16] = {0};
+        if (db_get_diplomacy_relation(db, nation_id, nations[i].id, rel, sizeof(rel)) == 0 &&
+            strcmp(rel, "ALLIANCE") == 0) {
+            ally_cnt++;
+            int f = nation_total_factories_db(db, nations[i].id);
+            if (f > max_fac) max_fac = f;
+        }
+    }
+    return ally_cnt > 0 && my_fac > 0 && my_fac >= max_fac;
+}
+
+bool engine_is_major_nation(HoIDB *db, int nation_id) {
+    if (!db || nation_id <= 0) return false;
+    DbNation nations[64];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0) return false;
+    return is_major_in_bloc(db, nations, ncount, nation_id);
+}
+
+static bool alliance_has_active_major(HoIDB *db,
+                                      const DbNation *nations,
+                                      int nation_count,
+                                      const DbProvince *provs,
+                                      int prov_count,
+                                      int nation_id) {
+    for (int i = 0; i < nation_count; i++) {
+        if (nations[i].id == nation_id) continue;
+        char rel[16] = {0};
+        if (db_get_diplomacy_relation(db, nation_id, nations[i].id, rel, sizeof(rel)) != 0 ||
+            strcmp(rel, "ALLIANCE") != 0) {
+            continue;
+        }
+        if (nations[i].is_capitulated) continue;
+        if (!nation_controls_any_province(provs, prov_count, nations[i].id)) continue;
+        if (is_major_in_bloc(db, nations, nation_count, nations[i].id)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static double compute_nation_war_power(HoIDB *db, int nation_id) {
+    DbUnit units[512];
+    int ucount = 0;
+    if (db_load_units(db, units, 512, &ucount) != 0) return 0.0;
+    double power = 0.0;
+    for (int i = 0; i < ucount; i++) {
+        if (units[i].nation_id != nation_id) continue;
+        double max_hp = units[i].max_hp > 1.0 ? units[i].max_hp : 100.0;
+        double max_org = units[i].max_org > 1.0 ? units[i].max_org : 60.0;
+        power += (units[i].soft_attack + units[i].soft_defense) * 0.5
+               * (units[i].hp / max_hp) * (0.4 + 0.6 * (units[i].org / max_org))
+               * (0.35 + 0.65 * units[i].equip_ratio);
+    }
+    return power;
+}
+
+int engine_request_white_peace(HoIDB *db,
+                               int actor_id,
+                               int target_id,
+                               char *out_msg,
+                               size_t msg_sz) {
+    if (!db || actor_id <= 0 || target_id <= 0 || actor_id == target_id) {
+        return -1;
+    }
+    DbNation nations[64];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0) return -1;
+    int ai = find_nation_idx(nations, ncount, actor_id);
+    int ti = find_nation_idx(nations, ncount, target_id);
+    if (ai < 0 || ti < 0) return -1;
+
+    char cur_rel[16] = {0};
+    if (db_get_diplomacy_relation(db, actor_id, target_id, cur_rel, sizeof(cur_rel)) != 0 ||
+        strcmp(cur_rel, "WAR") != 0) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("Not at war with %s", "Нет войны с %s"), nations[ti].tag);
+        return -1;
+    }
+
+    int cur_day = 1;
+    db_get_game_day(db, &cur_day);
+    int war_start = 0;
+    double ws_a = 0.0, ws_b = 0.0;
+    sqlite3 *conn = db_raw_handle(db);
+    db_load_diplomacy_war_entry(conn, actor_id, target_id, &war_start, &ws_a, &ws_b);
+    int war_days = (war_start > 0 && cur_day >= war_start) ? (cur_day - war_start) : 0;
+
+    if (war_days < 365) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz,
+                     et("White peace requires 365d war (%d/365d)",
+                        "Белый мир: нужно 365 дн. войны (%d/365)"),
+                     war_days);
+        }
+        return -1;
+    }
+
+    bool target_is_player = (nations[ti].is_player != 0);
+    if (!target_is_player) {
+        bool low_stab_mor = (nations[ti].stability < 45.0 || nations[ti].morale < 40.0);
+        double actor_pow = compute_nation_war_power(db, actor_id);
+        double target_pow = compute_nation_war_power(db, target_id);
+        bool actor_stronger = (actor_pow >= target_pow * 1.15);
+        bool long_war = (war_days >= 540);
+        bool accept = false;
+        if (actor_stronger && (low_stab_mor || long_war)) {
+            accept = true;
+        } else if (!actor_stronger) {
+            accept = (low_stab_mor && long_war);
+        } else {
+            accept = true;
+        }
+        if (!accept) {
+            if (out_msg && msg_sz > 0) {
+                snprintf(out_msg, msg_sz,
+                         et("%s rejected white peace offer",
+                            "%s отклоняет предложение белого мира"),
+                         nations[ti].tag);
+            }
+            return -1;
+        }
+    }
+
+    if (db_begin(db) != 0) return -1;
+    if (spend_political_power(db, actor_id, 40.0, out_msg, msg_sz) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    int lo = actor_id < target_id ? actor_id : target_id;
+    int hi = actor_id < target_id ? target_id : actor_id;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = -10, war_start_day = 0, "
+            "war_score_a = 0.0, war_score_b = 0.0 WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+            -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, lo);
+        sqlite3_bind_int(stmt, 2, hi);
+        sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+    }
+
+    sqlite3_stmt *s_halt = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE units SET target_province_id = NULL, move_progress = 0.0 "
+            "WHERE (nation_id = ?1 AND target_province_id IN (SELECT id FROM provinces WHERE controller_id = ?2)) "
+            "   OR (nation_id = ?2 AND target_province_id IN (SELECT id FROM provinces WHERE controller_id = ?1));",
+            -1, &s_halt, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s_halt, 1, actor_id);
+        sqlite3_bind_int(s_halt, 2, target_id);
+        sqlite3_step(s_halt);
+        sqlite3_finalize(s_halt);
+    }
+
+    int reg = db_province_region_id(nations[ti].capital_province_id);
+    add_region_escalation(db, reg, -8.0);
+    add_nation_threat(db, actor_id, -4.0);
+
+    char desc[160];
+    snprintf(desc, sizeof(desc), "%s signed white peace with %s.", nations[ai].name, nations[ti].name);
+    log_event(db, "PEACE", desc);
+
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, et("White peace signed with %s", "Подписан белый мир с %s"), nations[ti].tag);
+    }
+    return 0;
+}
+
+static int load_conf_by_id(sqlite3 *conn, int conf_id, DbPeaceConference *out) {
+    if (!conn || conf_id <= 0 || !out) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT id, victor_id, loser_id, war_score_left, COALESCE(round, 1), active "
+            "FROM peace_conferences WHERE id = ?1 AND active = 1;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, conf_id);
+    int rc = -1;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        out->id = sqlite3_column_int(stmt, 0);
+        out->victor_id = sqlite3_column_int(stmt, 1);
+        out->loser_id = sqlite3_column_int(stmt, 2);
+        out->war_score_left = sqlite3_column_double(stmt, 3);
+        out->round = sqlite3_column_int(stmt, 4);
+        out->active = sqlite3_column_int(stmt, 5);
+        rc = 0;
+    }
+    sqlite3_finalize(stmt);
+    return rc;
+}
+
+static void clear_loser_wars(sqlite3 *conn, int loser_id) {
+    sqlite3_stmt *sc = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = 0, war_start_day = 0, "
+            "war_score_a = 0.0, war_score_b = 0.0 "
+            "WHERE (nation_a_id = ?1 OR nation_b_id = ?1) AND relation_type = 'WAR';",
+            -1, &sc, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(sc, 1, loser_id);
+        sqlite3_step(sc);
+        sqlite3_finalize(sc);
+    }
+}
+
+int engine_peace_annex_province(HoIDB *db,
+                                int conf_id,
+                                int province_id,
+                                char *out_msg,
+                                size_t msg_sz) {
+    if (!db || conf_id <= 0 || province_id <= 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    DbPeaceConference conf = {0};
+    if (load_conf_by_id(conn, conf_id, &conf) != 0) return -1;
+    const double cost = 15.0;
+    if (conf.war_score_left < cost) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Not enough war score", "Недостаточно очков войны"));
+        return -1;
+    }
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *s_p = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE provinces SET owner_id = ?1, controller_id = ?1 WHERE id = ?2 AND owner_id = ?3;",
+            -1, &s_p, NULL) != SQLITE_OK) {
+        db_rollback(db);
+        return -1;
+    }
+    sqlite3_bind_int(s_p, 1, conf.victor_id);
+    sqlite3_bind_int(s_p, 2, province_id);
+    sqlite3_bind_int(s_p, 3, conf.loser_id);
+    int rc = sqlite3_step(s_p);
+    int changed = sqlite3_changes(conn);
+    sqlite3_finalize(s_p);
+    if (rc != SQLITE_DONE || changed <= 0) {
+        db_rollback(db);
+        return -1;
+    }
+    db_spend_peace_conference_score(conn, conf_id, cost, 0);
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Province annexed", "Провинция аннексирована"));
+    return 0;
+}
+
+int engine_peace_puppet(HoIDB *db,
+                        int conf_id,
+                        char *out_msg,
+                        size_t msg_sz) {
+    if (!db || conf_id <= 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    DbPeaceConference conf = {0};
+    if (load_conf_by_id(conn, conf_id, &conf) != 0) return -1;
+    const double cost = 35.0;
+    if (conf.war_score_left < cost) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Not enough war score (35)", "Недостаточно очков войны (35)"));
+        return -1;
+    }
+    DbNation nations[64];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0) return -1;
+    int vi = find_nation_idx(nations, ncount, conf.victor_id);
+    int li = find_nation_idx(nations, ncount, conf.loser_id);
+    if (vi < 0 || li < 0) return -1;
+
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *s_ret = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE provinces SET controller_id = ?1 WHERE owner_id = ?1;",
+            -1, &s_ret, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s_ret, 1, conf.loser_id);
+        sqlite3_step(s_ret);
+        sqlite3_finalize(s_ret);
+    }
+    db_set_nation_puppet(conn, conf.loser_id, conf.victor_id);
+    db_set_nation_ideology(conn, conf.loser_id, nations[vi].ideology);
+    db_set_nation_capitulated(conn, conf.loser_id, 0);
+    clear_loser_wars(conn, conf.loser_id);
+
+    int lo = conf.victor_id < conf.loser_id ? conf.victor_id : conf.loser_id;
+    int hi = conf.victor_id < conf.loser_id ? conf.loser_id : conf.victor_id;
+    sqlite3_stmt *s_a = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+            "VALUES (?1, ?2, 'ALLIANCE', 80) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'ALLIANCE', opinion = 80;",
+            -1, &s_a, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s_a, 1, lo);
+        sqlite3_bind_int(s_a, 2, hi);
+        sqlite3_step(s_a);
+        sqlite3_finalize(s_a);
+    }
+    sync_alliance_bloc(db, conf.victor_id, conf.loser_id);
+    db_spend_peace_conference_score(conn, conf_id, cost, 0);
+    db_close_peace_conference(conn, conf_id);
+
+    char desc[160];
+    snprintf(desc, sizeof(desc), "%s became a puppet of %s.", nations[li].name, nations[vi].name);
+    log_event(db, "PEACE", desc);
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("%s puppeted", "%s стала марионеткой"), nations[li].tag);
+    return 0;
+}
+
+int engine_peace_change_gov(HoIDB *db,
+                            int conf_id,
+                            char *out_msg,
+                            size_t msg_sz) {
+    if (!db || conf_id <= 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    DbPeaceConference conf = {0};
+    if (load_conf_by_id(conn, conf_id, &conf) != 0) return -1;
+    const double cost = 20.0;
+    if (conf.war_score_left < cost) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Not enough war score (20)", "Недостаточно очков войны (20)"));
+        return -1;
+    }
+    DbNation nations[64];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0) return -1;
+    int vi = find_nation_idx(nations, ncount, conf.victor_id);
+    int li = find_nation_idx(nations, ncount, conf.loser_id);
+    if (vi < 0 || li < 0) return -1;
+
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *s_ret = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE provinces SET controller_id = ?1 WHERE owner_id = ?1;",
+            -1, &s_ret, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s_ret, 1, conf.loser_id);
+        sqlite3_step(s_ret);
+        sqlite3_finalize(s_ret);
+    }
+    db_set_nation_ideology(conn, conf.loser_id, nations[vi].ideology);
+    db_set_nation_capitulated(conn, conf.loser_id, 0);
+    clear_loser_wars(conn, conf.loser_id);
+    int lo = conf.victor_id < conf.loser_id ? conf.victor_id : conf.loser_id;
+    int hi = conf.victor_id < conf.loser_id ? conf.loser_id : conf.victor_id;
+    sqlite3_stmt *s_op = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE diplomacy SET opinion = 50 WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+            -1, &s_op, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s_op, 1, lo);
+        sqlite3_bind_int(s_op, 2, hi);
+        sqlite3_step(s_op);
+        sqlite3_finalize(s_op);
+    }
+    db_spend_peace_conference_score(conn, conf_id, cost, 0);
+
+    char desc[160];
+    snprintf(desc, sizeof(desc), "%s changed government of %s.", nations[vi].name, nations[li].name);
+    log_event(db, "PEACE", desc);
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("%s government changed", "Правительство %s сменено"), nations[li].tag);
+    return 0;
+}
+
+int engine_peace_reparations(HoIDB *db,
+                             int conf_id,
+                             char *out_msg,
+                             size_t msg_sz) {
+    if (!db || conf_id <= 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    DbPeaceConference conf = {0};
+    if (load_conf_by_id(conn, conf_id, &conf) != 0) return -1;
+    const double cost = 20.0;
+    if (conf.war_score_left < cost) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Not enough war score (20)", "Недостаточно очков войны (20)"));
+        return -1;
+    }
+    DbNationEconomy econ = {0};
+    db_get_nation_economy(db, conf.loser_id, &econ);
+    double daily = (double)econ.budget_income * 0.25;
+    if (daily < 1.0) daily = 1.0;
+
+    if (db_begin(db) != 0) return -1;
+    db_add_war_reparations(conn, conf.loser_id, conf.victor_id, daily, 365);
+    db_spend_peace_conference_score(conn, conf_id, cost, 0);
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Reparations imposed (365d)", "Наложены репарации (365 дн.)"));
+    return 0;
+}
+
+int engine_peace_next_round(HoIDB *db,
+                            int conf_id,
+                            char *out_msg,
+                            size_t msg_sz) {
+    if (!db || conf_id <= 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    DbPeaceConference conf = {0};
+    if (load_conf_by_id(conn, conf_id, &conf) != 0) return -1;
+    if (conf.round > 5) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("AI yielded all remaining provinces", "Боты уступили все оставшиеся территории"));
+        }
+        return 0;
+    }
+
+    DbNation nations[64];
+    int ncount = 0;
+    DbProvince provs[256];
+    int pcount = 0;
+    DbNeighbor nbrs[1024];
+    int nbcount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0 ||
+        db_load_provinces(db, provs, 256, &pcount) != 0 ||
+        db_load_neighbors(db, nbrs, 1024, &nbcount) != 0) {
+        return -1;
+    }
+
+    int claimed = 0;
+    if (db_begin(db) != 0) return -1;
+    for (int ni = 0; ni < ncount; ni++) {
+        int aid = nations[ni].id;
+        if (aid == conf.victor_id || aid == conf.loser_id || nations[ni].is_player) continue;
+        char rel[16] = {0};
+        if (db_get_diplomacy_relation(db, conf.victor_id, aid, rel, sizeof(rel)) != 0 ||
+            strcmp(rel, "ALLIANCE") != 0) {
+            continue;
+        }
+        if (nations[ni].is_capitulated) continue;
+
+        int best_pid = 0;
+        int best_adj = -1;
+        double best_dist = 1e18;
+        for (int p = 0; p < pcount; p++) {
+            if (provs[p].owner_id != conf.loser_id) continue;
+            int adj = 0;
+            double min_d = 1e18;
+            for (int q = 0; q < pcount; q++) {
+                if (provs[q].owner_id != aid) continue;
+                if (are_neighbors_mem(nbrs, nbcount, provs[p].id, provs[q].id)) {
+                    adj = 1;
+                }
+                double dx = provs[p].center_x - provs[q].center_x;
+                double dy = provs[p].center_y - provs[q].center_y;
+                double d = dx * dx + dy * dy;
+                if (d < min_d) min_d = d;
+            }
+            if (adj > best_adj || (adj == best_adj && min_d < best_dist)) {
+                best_adj = adj;
+                best_dist = min_d;
+                best_pid = provs[p].id;
+            }
+        }
+        if (best_pid > 0) {
+            sqlite3_stmt *s_cl = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE provinces SET owner_id = ?1, controller_id = ?1 WHERE id = ?2 AND owner_id = ?3;",
+                    -1, &s_cl, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(s_cl, 1, aid);
+                sqlite3_bind_int(s_cl, 2, best_pid);
+                sqlite3_bind_int(s_cl, 3, conf.loser_id);
+                if (sqlite3_step(s_cl) == SQLITE_DONE && sqlite3_changes(conn) > 0) {
+                    claimed++;
+                    int pi = find_province_idx(provs, pcount, best_pid);
+                    if (pi >= 0) {
+                        provs[pi].owner_id = aid;
+                        provs[pi].controller_id = aid;
+                    }
+                }
+                sqlite3_finalize(s_cl);
+            }
+        }
+    }
+
+    int next_round = conf.round + 1;
+    db_set_peace_conference_round(conn, conf_id, next_round);
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+
+    if (out_msg && msg_sz > 0) {
+        if (next_round > 5) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Round 5 done — AI yielded remaining provinces",
+                        "5 раундов завершено — боты уступили остаток"));
+        } else {
+            snprintf(out_msg, msg_sz,
+                     et("Round %d/5 (AI claimed %d prov.)",
+                        "Раунд %d/5 (ИИ забрал пров.: %d)"),
+                     next_round, claimed);
+        }
+    }
+    return 0;
+}
+
+int engine_peace_finish(HoIDB *db,
+                        int conf_id,
+                        char *out_msg,
+                        size_t msg_sz) {
+    if (!db || conf_id <= 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    DbPeaceConference conf = {0};
+    if (load_conf_by_id(conn, conf_id, &conf) != 0) return -1;
+    if (db_begin(db) != 0) return -1;
+    sqlite3_stmt *s_anx = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE provinces SET owner_id = ?2, controller_id = ?2 WHERE owner_id = ?1;",
+            -1, &s_anx, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s_anx, 1, conf.loser_id);
+        sqlite3_bind_int(s_anx, 2, conf.victor_id);
+        sqlite3_step(s_anx);
+        sqlite3_finalize(s_anx);
+    }
+    clear_loser_wars(conn, conf.loser_id);
+    db_set_nation_capitulated(conn, conf.loser_id, 0);
+    db_close_peace_conference(conn, conf_id);
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Peace conference concluded", "Мирная конференция завершена"));
     return 0;
 }

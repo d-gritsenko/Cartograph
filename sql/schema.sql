@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS nations (
     leader_name TEXT NOT NULL DEFAULT '',
     leader_title TEXT NOT NULL DEFAULT '',
     capital_province_id INTEGER REFERENCES provinces(id) DEFERRABLE INITIALLY DEFERRED,
+    puppet_master_id INTEGER REFERENCES nations(id) ON DELETE SET NULL,
+    is_capitulated INTEGER NOT NULL DEFAULT 0 CHECK (is_capitulated IN (0, 1)),
     is_player INTEGER NOT NULL DEFAULT 0 CHECK (is_player IN (0, 1))
 );
 
@@ -126,8 +128,28 @@ CREATE TABLE IF NOT EXISTS diplomacy (
     nation_b_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
     relation_type TEXT NOT NULL DEFAULT 'NEUTRAL' CHECK (relation_type IN ('NEUTRAL', 'ALLIANCE', 'WAR')),
     opinion INTEGER NOT NULL DEFAULT 0,
+    war_start_day INTEGER NOT NULL DEFAULT 0,
+    war_score_a REAL NOT NULL DEFAULT 0.0,
+    war_score_b REAL NOT NULL DEFAULT 0.0,
     PRIMARY KEY (nation_a_id, nation_b_id),
     CHECK (nation_a_id < nation_b_id)
+);
+
+CREATE TABLE IF NOT EXISTS war_reparations (
+    payer_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    receiver_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    daily_amount REAL NOT NULL DEFAULT 0.0,
+    days_left INTEGER NOT NULL DEFAULT 365,
+    PRIMARY KEY (payer_id, receiver_id)
+);
+
+CREATE TABLE IF NOT EXISTS peace_conferences (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    victor_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    loser_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    war_score_left REAL NOT NULL DEFAULT 100.0,
+    round INTEGER NOT NULL DEFAULT 1,
+    active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1))
 );
 
 CREATE TABLE IF NOT EXISTS event_log (
@@ -439,21 +461,8 @@ BEGIN
     WHERE nation_id = OLD.controller_id
       AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 
-    UPDATE diplomacy
-    SET relation_type = 'NEUTRAL', opinion = 0
-    WHERE (nation_a_id = OLD.controller_id OR nation_b_id = OLD.controller_id)
-      AND relation_type = 'WAR'
-      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
-
     UPDATE provinces
-    SET controller_id = owner_id
+    SET controller_id = NEW.controller_id
     WHERE controller_id = OLD.controller_id
-      AND owner_id <> OLD.controller_id
-      AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
-
-    UPDATE provinces
-    SET owner_id = CASE WHEN controller_id = OLD.controller_id THEN NEW.controller_id ELSE controller_id END,
-        controller_id = CASE WHEN controller_id = OLD.controller_id THEN NEW.controller_id ELSE controller_id END
-    WHERE owner_id = OLD.controller_id
       AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 END;
