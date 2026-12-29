@@ -30,6 +30,7 @@ INSERT INTO nations (id, tag, name, color_hex, ideology, political_power, manpow
 INSERT INTO nations (id, tag, name, color_hex, ideology, political_power, manpower, leader_name, leader_title, capital_province_id, is_player) VALUES (25, 'PER', 'Imperial State of Iran', '#4F7A63', 'NON_ALIGNED', 30.0, 320000, 'Reza Shah Pahlavi', 'Shah', NULL, 0);
 INSERT INTO nations (id, tag, name, color_hex, ideology, political_power, manpower, leader_name, leader_title, capital_province_id, is_player) VALUES (26, 'SAU', 'Saudi Arabia', '#6D7B4A', 'NON_ALIGNED', 20.0, 140000, 'Ibn Saud', 'King', NULL, 0);
 INSERT INTO nations (id, tag, name, color_hex, ideology, political_power, manpower, leader_name, leader_title, capital_province_id, is_player) VALUES (27, 'AFG', 'Afghanistan', '#7D6A52', 'NON_ALIGNED', 20.0, 160000, 'Mohammed Zahir Shah', 'King', NULL, 0);
+INSERT INTO nations (id, tag, name, color_hex, ideology, political_power, manpower, leader_name, leader_title, capital_province_id, is_player) VALUES (28, 'ALB', 'Kingdom of Albania', '#8C2D2D', 'NON_ALIGNED', 15.0, 80000, 'King Zog I', 'King', NULL, 0);
 
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (1, 'Scotland', 4, 4, 'HILLS', 1, 1, 3, 2, 0, 0, 168.0, 547.9, '[[184.0,574.2],[149.5,584.1],[151.8,577.5],[135.7,567.6],[119.6,528.0],[121.7,521.9],[205.5,521.9],[197.8,537.9],[213.9,541.2],[223.1,551.1],[207.0,564.3]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (2, 'Southern England', 4, 4, 'URBAN', 3, 3, 3, 5, 0, 1, 259.0, 680.2, '[[271.4,646.8],[303.6,656.7],[296.7,706.2],[232.3,719.4],[222.7,721.4],[222.7,645.2],[271.1,645.2]]');
@@ -162,6 +163,7 @@ INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (129, 'Riyadh', 26, 26, 'PLAINS', 1, 1, 2, 0, 2, 0, 1159.7, 1376.2, '[[1038.0,1306.0],[1082.0,1318.0],[1126.0,1308.0],[1178.0,1316.0],[1222.0,1312.0],[1228.0,1326.0],[1222.0,1362.0],[1238.0,1408.0],[1248.0,1456.0],[1196.0,1460.0],[1148.0,1444.0],[1116.0,1412.0],[1086.0,1376.0],[1058.0,1342.0]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (130, 'Al-Hasa', 26, 26, 'PLAINS', 1, 0, 2, 0, 4, 0, 1282.6, 1398.3, '[[1228.0,1326.0],[1244.0,1336.0],[1272.0,1354.0],[1296.0,1348.0],[1306.0,1372.0],[1338.0,1386.0],[1366.0,1398.0],[1344.0,1428.0],[1306.0,1448.0],[1248.0,1456.0],[1238.0,1408.0],[1222.0,1362.0]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (131, 'Kabul', 27, 27, 'MOUNTAIN', 1, 1, 2, 1, 0, 0, 1618.3, 1134.1, '[[1558.0,1002.0],[1628.0,1002.0],[1694.0,1018.0],[1704.0,1086.0],[1684.0,1148.0],[1654.0,1216.0],[1614.0,1268.0],[1582.0,1296.0],[1546.0,1308.0],[1552.0,1198.0],[1576.0,1098.0]]');
+INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (132, 'Albania', 28, 28, 'MOUNTAIN', 1, 1, 2, 1, 0, 0, 702.0, 1034.0, '[[695.6,966.6],[690.0,993.3],[710.7,1019.7],[715.3,1056.0],[734.9,1094.0],[712.0,1098.0],[692.0,1068.0],[681.0,1026.0],[679.0,986.0]]');
 
 UPDATE nations SET capital_province_id = 17 WHERE id = 1;
 UPDATE nations SET capital_province_id = 44 WHERE id = 2;
@@ -178,7 +180,7 @@ UPDATE nations SET capital_province_id = 13 WHERE id = 12;
 UPDATE nations SET capital_province_id = 25 WHERE id = 13;
 UPDATE nations SET capital_province_id = 26 WHERE id = 14;
 UPDATE nations SET capital_province_id = 27 WHERE id = 15;
-UPDATE nations SET capital_province_id = 28 WHERE id = 16;
+UPDATE nations SET capital_province_id = 96 WHERE id = 16;
 UPDATE nations SET capital_province_id = 33 WHERE id = 17;
 UPDATE nations SET capital_province_id = 34 WHERE id = 18;
 UPDATE nations SET capital_province_id = 36 WHERE id = 19;
@@ -190,6 +192,7 @@ UPDATE nations SET capital_province_id = 125 WHERE id = 24;
 UPDATE nations SET capital_province_id = 128 WHERE id = 25;
 UPDATE nations SET capital_province_id = 129 WHERE id = 26;
 UPDATE nations SET capital_province_id = 131 WHERE id = 27;
+UPDATE nations SET capital_province_id = 132 WHERE id = 28;
 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (1, 61, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (1, 82, 0);
@@ -749,6 +752,14 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (130, 129, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (131, 120, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (131, 128, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (132, 38, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (38, 132, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (132, 40, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (40, 132, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (132, 99, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (99, 132, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (132, 64, 1);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (64, 132, 1);
 
 INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (1, 'Infantry Division', 13.3, 18.6, 58.0, 1.04, 48.0, 18.4, 25.2, 3.8, 6.4, 108.0, 800, 0, 0);
 INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (2, 'Motorized Infantry', 16.8, 21.7, 63.2, 1.8, 90.0, 22.6, 28.2, 5.9, 9.5, 120.0, 700, 60, 0);
@@ -925,6 +936,7 @@ INSERT INTO nation_resources (nation_id, budget_treasury, food_stock) VALUES (24
 INSERT INTO nation_resources (nation_id, budget_treasury, food_stock) VALUES (25, 250.0, 100.0);
 INSERT INTO nation_resources (nation_id, budget_treasury, food_stock) VALUES (26, 250.0, 100.0);
 INSERT INTO nation_resources (nation_id, budget_treasury, food_stock) VALUES (27, 250.0, 100.0);
+INSERT INTO nation_resources (nation_id, budget_treasury, food_stock) VALUES (28, 150.0, 80.0);
 
 INSERT INTO event_log (game_day, event_type, description) VALUES (1, 'INFO', '01.01.39: Tense peace in Europe as nations rearm.');
 
@@ -972,5 +984,6 @@ INSERT INTO units (nation_id, template_id, province_id, target_province_id, move
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (1, 2, 66, NULL, 0.0, 60.0, 100.0, 0);
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (1, 1, 67, NULL, 0.0, 60.0, 100.0, 0);
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (1, 3, 68, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (28, 1, 132, NULL, 0.0, 60.0, 100.0, 0);
 
 COMMIT;

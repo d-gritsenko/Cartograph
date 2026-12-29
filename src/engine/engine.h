@@ -201,4 +201,21 @@ int engine_peace_finish(HoIDB *db,
                         char *out_msg,
                         size_t msg_sz);
 
+typedef struct {
+    char code[32];
+    int nation_id;
+    int days_left;
+    int ai_choice;
+    int has_opt_b;
+    char title[128];
+    char body[320];
+    char opt_a[96];
+    char opt_b[96];
+    char tip_a[192];
+    char tip_b[192];
+} EnginePendingEvent;
+
+int engine_load_pending_event(HoIDB *db, int nation_id, EnginePendingEvent *out_ev);
+int engine_resolve_event(HoIDB *db, int nation_id, const char *event_code, int choice, char *out_msg, size_t msg_sz);
+
 #endif

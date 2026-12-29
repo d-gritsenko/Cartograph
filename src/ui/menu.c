@@ -311,10 +311,10 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
     float detail_w = (float)w - grid_w - (float)ui_s(18);
     float body_h = panel.y + ph - (float)y - (float)ui_s(24);
 
-    int cols = 2;
+    int cols = 3;
     float gap = (float)ui_s(8);
     float cell_w = (grid_w - gap * (float)(cols - 1)) / (float)cols;
-    float cell_h = (float)ui_s(34);
+    float cell_h = (float)ui_s(32);
     Vector2 mouse = GetMousePosition();
 
     int sel_idx = 0;

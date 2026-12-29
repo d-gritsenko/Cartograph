@@ -721,11 +721,15 @@ static void call_allies_to_war(HoIDB *db, int attacker_id, int defender_id) {
             -1, &stmt_allies, NULL) != SQLITE_OK) {
         return;
     }
+    int cur_day = 1;
+    db_get_game_day(db, &cur_day);
     if (sqlite3_prepare_v2(conn,
-            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
-            "VALUES (?1, ?2, 'WAR', -100) "
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion, war_start_day) "
+            "VALUES (?1, ?2, 'WAR', -100, ?3) "
             "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
-            "relation_type = 'WAR', opinion = -100;",
+            "relation_type = 'WAR', opinion = -100, "
+            "war_start_day = CASE WHEN diplomacy.relation_type = 'WAR' AND diplomacy.war_start_day > 0 "
+            "THEN diplomacy.war_start_day ELSE excluded.war_start_day END;",
             -1, &stmt_war, NULL) != SQLITE_OK) {
         sqlite3_finalize(stmt_allies);
         return;
@@ -749,7 +753,7 @@ static void call_allies_to_war(HoIDB *db, int attacker_id, int defender_id) {
             int enemy_id = (side == 0) ? cur_att : cur_def;
             int lead_idx = find_nation_idx(nations, limit, lead_id);
             int enemy_idx = find_nation_idx(nations, limit, enemy_id);
-            if (lead_idx < 0 || enemy_idx < 0) {
+            if (lead_idx < 0 || enemy_idx < 0 || nations[lead_idx].is_player) {
                 continue;
             }
 
@@ -785,6 +789,7 @@ static void call_allies_to_war(HoIDB *db, int attacker_id, int defender_id) {
                 sqlite3_reset(stmt_war);
                 sqlite3_bind_int(stmt_war, 1, a);
                 sqlite3_bind_int(stmt_war, 2, b);
+                sqlite3_bind_int(stmt_war, 3, cur_day);
                 if (sqlite3_step(stmt_war) == SQLITE_DONE) {
                     char desc[192];
                     snprintf(desc, sizeof(desc), "%s joins the war alongside %s against %s",
@@ -4869,7 +4874,7 @@ static void step_historical_axis_join(HoIDB *db,
                                       int nation_count,
                                       const DbProvince *provs,
                                       int prov_count) {
-    if (new_day != 183) {
+    if (new_day != 142) {
         return;
     }
     int ger_i = find_nation_idx_by_tag(nations, nation_count, "GER");
@@ -4904,7 +4909,7 @@ static void step_historical_axis_join(HoIDB *db,
         sqlite3_finalize(stmt);
     }
     sync_alliance_bloc(db, ger_id, ita_id);
-    log_event(db, "ALLIANCE", "01.07.39: Italy joins Germany in the Axis alliance.");
+    log_event(db, "ALLIANCE", "22.05.39: Pact of Steel — Italy joins Germany in the Axis alliance.");
 }
 
 static void step_war_reparations_and_puppets(HoIDB *db, const DbNation *nations, int nation_count) {
@@ -4970,6 +4975,13 @@ static void step_war_reparations_and_puppets(HoIDB *db, const DbNation *nations,
         }
     }
 }
+
+static void step_historical_events(HoIDB *db,
+                                   int new_day,
+                                   const DbNation *nations,
+                                   int nation_count,
+                                   const DbProvince *provs,
+                                   int prov_count);
 
 static void step_historical_war_start(HoIDB *db,
                                       int new_day,
@@ -5079,6 +5091,7 @@ int engine_step_day(HoIDB *db) {
 
     step_historical_axis_join(db, day + 1, nations, nation_count, provs, prov_count);
     step_historical_war_start(db, day + 1, nations, nation_count, provs, prov_count);
+    step_historical_events(db, day + 1, nations, nation_count, provs, prov_count);
     step_war_reparations_and_puppets(db, nations, nation_count);
 
     for (int ni = 0; ni < nation_count; ni++) {
@@ -6632,5 +6645,601 @@ int engine_peace_finish(HoIDB *db,
         return -1;
     }
     if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Peace conference concluded", "Мирная конференция завершена"));
+    return 0;
+}
+
+typedef struct {
+    const char *code;
+    int ai_choice;
+    int has_opt_b;
+    const char *title_en;
+    const char *title_ru;
+    const char *body_en;
+    const char *body_ru;
+    const char *opt_a_en;
+    const char *opt_a_ru;
+    const char *opt_b_en;
+    const char *opt_b_ru;
+    const char *tip_a_en;
+    const char *tip_a_ru;
+    const char *tip_b_en;
+    const char *tip_b_ru;
+} HistEventDef;
+
+static const HistEventDef g_hist_events[] = {
+    {"ALB_OCCUPY", 0, 0,
+     "Occupation of Albania", "Оккупация Албании",
+     "Italian forces demand the Albanian throne to secure the Adriatic.",
+     "Итальянские войска требуют албанский престол для контроля над Адриатикой.",
+     "Claim the Albanian Throne", "Занять албанский престол",
+     "", "",
+     "Sends an ultimatum to Albania.", "Отправляет ультиматум Албании.",
+     "", ""},
+    {"ALB_THREAT", 0, 1,
+     "Italian Threat", "Итальянская угроза",
+     "Rome demands that Albania submit to Italian rule immediately.",
+     "Рим требует немедленного подчинения Албании итальянской короне.",
+     "Submit to our neighbor", "Примкнуть к соседу",
+     "Not a chance, macaroni!", "Не дождёшься, макаронник",
+     "Full annexation by Italy (game over for ALB).", "Полная оккупация Албании Италией (конец игры для ALB).",
+     "Immediate war with Italy.", "Немедленное начало войны с Италией."},
+    {"MRP_GER", 0, 1,
+     "Molotov-Ribbentrop Pact", "Пакт Молотова — Риббентропа",
+     "Berlin may propose a secret partition of Eastern Europe with Moscow.",
+     "Берлин может предложить Москве секретный раздел Восточной Европы.",
+     "Sign the Pact", "Заключить пакт",
+     "Take everything ourselves", "Забрать все территории себе",
+     "After Poland capitulates, Galicia transfers to USSR if USSR agrees.", "После капитуляции Польши Галиция отойдёт СССР при его согласии.",
+     "Germany keeps all of Poland; USSR is not notified.", "Все территории Польши остаются за Рейхом; СССР не узнает."},
+    {"MRP_SOV", 0, 1,
+     "Molotov-Ribbentrop Pact", "Пакт Молотова — Риббентропа",
+     "Germany offers a secret protocol granting eastern Poland to the USSR.",
+     "Германия предлагает секретный протокол о передаче востока Польши СССР.",
+     "Agree to partition", "Согласиться на раздел",
+     "Reject colonialism", "Отвергнуть колониализм",
+     "Galicia transfers to USSR after Poland capitulates.", "После капитуляции Польши Галиция перейдёт к СССР.",
+     "Germany imposes an embargo on USSR and keeps Poland.", "Германия объявляет эмбарго СССР и оставляет Польшу себе."},
+    {"FIN_WINTER", 1, 1,
+     "Old Friend", "Старый друг",
+     "The Soviet Union demands territory near Leningrad to secure its border.",
+     "СССР требует освободить территории близ Ленинграда для защиты границы.",
+     "Cede Karelia", "Уступить территории",
+     "Avenge 1720!", "Отомстить за 1720",
+     "Karelia transfers to USSR; morale -10%.", "Карелия переходит к СССР; боевой дух -10%.",
+     "Immediate war with the Soviet Union.", "Мгновенное начало войны с СССР."},
+    {"FIN_PEACE", 0, 1,
+     "Finland Begs for Mercy", "Финны просят пощады",
+     "After rapid Soviet advances, Helsinki offers to cede Karelia for peace.",
+     "После быстрого продвижения СССР Финляндия предлагает Карелию за мир.",
+     "Show mercy", "Сжалиться",
+     "We want all of Finland!", "Нам нужна вся Финляндия",
+     "White peace; USSR takes Karelia.", "Белый мир; СССР получает Карелию, Финляндия независима.",
+     "Continue the war until capitulation.", "Продолжить войну до капитуляции Финляндии."},
+    {"BAL_ULT", 0, 1,
+     "Soviet Ultimatum", "Советский ультиматум",
+     "Moscow demands the immediate annexation of the Baltic States.",
+     "Москва требует немедленного присоединения Прибалтики к СССР.",
+     "Yes, better with them", "Да, с ними нам будет лучше",
+     "Paint the streets red", "Покрыть улицы кровью",
+     "Instant annexation by USSR (game over for BAL).", "Мгновенная аннексия СССР без войны (конец игры для BAL).",
+     "Immediate war with the Soviet Union.", "Мгновенное объявление войны СССР."},
+    {"ROM_BESS", 0, 1,
+     "Bessarabian Ultimatum", "Ультиматум о Бессарабии",
+     "The Soviet Union demands the immediate cession of Bessarabia (Moldavia).",
+     "СССР требует немедленной передачи Бессарабии (Молдавии).",
+     "We must yield", "Придётся уступить",
+     "War!", "Война",
+     "Moldavia transfers to USSR without war.", "Молдавия переходит к СССР без войны.",
+     "Immediate war with the Soviet Union.", "Мгновенное объявление войны СССР."},
+    {"ITA_BYZ", 0, 0,
+     "Revive Byzantium", "Возродить Византию",
+     "Rome prepares an ultimatum against Athens to dominate the Balkans.",
+     "Рим готовит ультиматум Афинам для господства на Балканах.",
+     "Subjugate Athens", "Подчинить Афины",
+     "", "",
+     "Sends an ultimatum to Greece.", "Отправляет ультиматум Греции.",
+     "", ""},
+    {"GRE_THREAT", 1, 1,
+     "Italian Threat", "Итальянская угроза",
+     "Italy demands Greek capitulation to the Duce.",
+     "Италия требует безоговорочного подчинения Греции дуче.",
+     "Submit to the Duce", "Подчиниться дуче",
+     "Our capital is Athens!", "Наша столица — Афины",
+     "Full annexation by Italy (game over for GRE).", "Полная оккупация Греции Италией (конец игры для GRE).",
+     "Immediate war with Italy.", "Немедленное начало войны с Италией."},
+    {"GER_BALKAN", 0, 0,
+     "Balkan Knot", "Балканский узел",
+     "Germany moves to secure the Balkan flank against Allied influence.",
+     "Германия готовится зачистить балканский фланг.",
+     "Secure the flank", "Зачистить фланг",
+     "", "",
+     "Sends an Axis ultimatum to Yugoslavia.", "Отправляет ультиматум Югославии.",
+     "", ""},
+    {"YUG_PRESS", 1, 1,
+     "Axis Pressure", "Давление Оси",
+     "Berlin demands Yugoslavia align with the Axis immediately.",
+     "Берлин требует немедленного присоединения Югославии к Оси.",
+     "Sign the Pact", "Подписаться под Пактом",
+     "Better war than the pact!", "Лучше война, чем пакт",
+     "Yugoslavia joins the Axis alliance.", "Югославия вступает в альянс Оси без войны.",
+     "Germany declares war on Yugoslavia and Greece.", "Германия объявляет войну Югославии и Греции."},
+    {"GER_BARB", 0, 1,
+     "Operation Barbarossa", "План Барбаросса",
+     "All preparations are complete for the invasion of the Soviet Union.",
+     "Все приготовления к вторжению в Советский Союз завершены.",
+     "Forward at dawn!", "На рассвете — вперёд!",
+     "Postpone offensive", "Отложить наступление",
+     "Declares war on USSR; Germany morale +10%.", "Объявляет войну СССР; боевой дух Германии +10%.",
+     "No war; Germany morale -5%.", "Война не начинается; боевой дух Германии -5%."},
+    {"SOV_BARB", 0, 0,
+     "Treacherous Invasion", "Вероломное нападение",
+     "German armies have crossed the Soviet border without warning.",
+     "Немецкие армии вероломно пересекли границу СССР.",
+     "Everything for the front!", "Всё для фронта, всё для победы!",
+     "", "",
+     "USSR morale +10%, stability +5%.", "Боевой дух СССР +10%, стабильность +5%.",
+     "", ""}
+};
+
+static const HistEventDef *find_hist_event_def(const char *code) {
+    if (!code) return NULL;
+    size_t n = sizeof(g_hist_events) / sizeof(g_hist_events[0]);
+    for (size_t i = 0; i < n; i++) {
+        if (strcmp(g_hist_events[i].code, code) == 0) {
+            return &g_hist_events[i];
+        }
+    }
+    return NULL;
+}
+
+static void transfer_province_full(sqlite3 *conn, int prov_id, int new_owner_id) {
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE provinces SET owner_id = ?1, controller_id = ?1 WHERE id = ?2;",
+            -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s, 1, new_owner_id);
+        sqlite3_bind_int(s, 2, prov_id);
+        sqlite3_step(s);
+        sqlite3_finalize(s);
+    }
+}
+
+static void annex_nation_full(sqlite3 *conn, int loser_id, int victor_id) {
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(conn, "DELETE FROM units WHERE nation_id = ?1;", -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s, 1, loser_id); sqlite3_step(s); sqlite3_finalize(s);
+    }
+    if (sqlite3_prepare_v2(conn, "DELETE FROM production_lines WHERE nation_id = ?1;", -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s, 1, loser_id); sqlite3_step(s); sqlite3_finalize(s);
+    }
+    if (sqlite3_prepare_v2(conn, "DELETE FROM training_queue WHERE nation_id = ?1;", -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s, 1, loser_id); sqlite3_step(s); sqlite3_finalize(s);
+    }
+    if (sqlite3_prepare_v2(conn, "DELETE FROM construction_queue WHERE nation_id = ?1;", -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s, 1, loser_id); sqlite3_step(s); sqlite3_finalize(s);
+    }
+    if (sqlite3_prepare_v2(conn, "DELETE FROM trade_contracts WHERE buyer_id = ?1 OR seller_id = ?1;", -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s, 1, loser_id); sqlite3_step(s); sqlite3_finalize(s);
+    }
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE provinces SET owner_id = ?2, controller_id = ?2 WHERE owner_id = ?1 OR controller_id = ?1;",
+            -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s, 1, loser_id);
+        sqlite3_bind_int(s, 2, victor_id);
+        sqlite3_step(s);
+        sqlite3_finalize(s);
+    }
+    db_set_nation_capitulated(conn, loser_id, 0);
+}
+
+static void adjust_morale_stab(sqlite3 *conn, int nation_id, double dm, double ds) {
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE nations SET morale = MAX(0.0, MIN(100.0, morale + ?1)), "
+            "stability = MAX(0.0, MIN(100.0, stability + ?2)) WHERE id = ?3;",
+            -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(s, 1, dm);
+        sqlite3_bind_double(s, 2, ds);
+        sqlite3_bind_int(s, 3, nation_id);
+        sqlite3_step(s);
+        sqlite3_finalize(s);
+    }
+}
+
+static void queue_or_run_event(HoIDB *db,
+                               const DbNation *nations,
+                               int nation_count,
+                               int nation_id,
+                               const char *code);
+
+static void apply_hist_event_choice(HoIDB *db,
+                                    int nation_id,
+                                    const char *code,
+                                    int choice) {
+    sqlite3 *conn = db_raw_handle(db);
+    DbNation nations[64];
+    int ncount = 0;
+    db_load_nations(db, nations, 64, &ncount);
+
+    int ger_i = find_nation_idx_by_tag(nations, ncount, "GER");
+    int sov_i = find_nation_idx_by_tag(nations, ncount, "SOV");
+    int ita_i = find_nation_idx_by_tag(nations, ncount, "ITA");
+    int alb_i = find_nation_idx_by_tag(nations, ncount, "ALB");
+    int fin_i = find_nation_idx_by_tag(nations, ncount, "FIN");
+    int bal_i = find_nation_idx_by_tag(nations, ncount, "BAL");
+    int rom_i = find_nation_idx_by_tag(nations, ncount, "ROM");
+    int gre_i = find_nation_idx_by_tag(nations, ncount, "GRE");
+    int yug_i = find_nation_idx_by_tag(nations, ncount, "YUG");
+
+    int ger_id = ger_i >= 0 ? nations[ger_i].id : 0;
+    int sov_id = sov_i >= 0 ? nations[sov_i].id : 0;
+    int ita_id = ita_i >= 0 ? nations[ita_i].id : 0;
+    int alb_id = alb_i >= 0 ? nations[alb_i].id : 0;
+    int fin_id = fin_i >= 0 ? nations[fin_i].id : 0;
+    int bal_id = bal_i >= 0 ? nations[bal_i].id : 0;
+    int rom_id = rom_i >= 0 ? nations[rom_i].id : 0;
+    int gre_id = gre_i >= 0 ? nations[gre_i].id : 0;
+    int yug_id = yug_i >= 0 ? nations[yug_i].id : 0;
+
+    if (strcmp(code, "ALB_OCCUPY") == 0) {
+        if (alb_id > 0) queue_or_run_event(db, nations, ncount, alb_id, "ALB_THREAT");
+    } else if (strcmp(code, "ALB_THREAT") == 0) {
+        if (choice == 0 && ita_id > 0 && alb_id > 0) {
+            annex_nation_full(conn, alb_id, ita_id);
+            log_event(db, "CAPITULATION", "Albania submitted to Italy and was annexed.");
+        } else if (ita_id > 0 && alb_id > 0) {
+            force_war_relation(conn, ita_id, alb_id);
+            call_allies_to_war(db, ita_id, alb_id);
+            log_event(db, "WAR", "Albania defied Italy! War erupts in the Adriatic.");
+        }
+    } else if (strcmp(code, "MRP_GER") == 0) {
+        if (choice == 0) {
+            db_set_nation_decision(conn, ger_id, "MRP_GER_YES", 1);
+            log_event(db, "INFO", "Germany proposed the Molotov-Ribbentrop Pact.");
+        } else {
+            log_event(db, "INFO", "Germany chose to keep all Polish territory.");
+        }
+    } else if (strcmp(code, "MRP_SOV") == 0) {
+        if (choice == 0) {
+            db_set_nation_decision(conn, sov_id, "MRP_SOV_YES", 1);
+            log_event(db, "INFO", "Molotov-Ribbentrop Pact signed! Germany notified.");
+        } else if (ger_id > 0 && sov_id > 0) {
+            db_set_embargo(conn, ger_id, sov_id, 1);
+            log_event(db, "EMBARGO", "USSR rejected the pact; Germany imposes an embargo.");
+        }
+    } else if (strcmp(code, "FIN_WINTER") == 0) {
+        if (choice == 0 && sov_id > 0 && fin_id > 0) {
+            transfer_province_full(conn, 28, sov_id);
+            adjust_morale_stab(conn, fin_id, -10.0, 0.0);
+            log_event(db, "INFO", "Finland ceded Southern Finland (Karelia) to the Soviet Union.");
+        } else if (sov_id > 0 && fin_id > 0) {
+            force_war_relation(conn, sov_id, fin_id);
+            call_allies_to_war(db, sov_id, fin_id);
+            log_event(db, "WAR", "Winter War begins: USSR vs Finland!");
+        }
+    } else if (strcmp(code, "FIN_PEACE") == 0) {
+        if (choice == 0 && sov_id > 0 && fin_id > 0) {
+            int lo = sov_id < fin_id ? sov_id : fin_id;
+            int hi = sov_id < fin_id ? fin_id : sov_id;
+            sqlite3_stmt *s = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = -10, war_start_day = 0, "
+                    "war_score_a = 0.0, war_score_b = 0.0 WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+                    -1, &s, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(s, 1, lo);
+                sqlite3_bind_int(s, 2, hi);
+                sqlite3_step(s);
+                sqlite3_finalize(s);
+            }
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE units SET target_province_id = NULL, move_progress = 0.0 "
+                    "WHERE (nation_id = ?1 AND target_province_id IN (SELECT id FROM provinces WHERE owner_id = ?2)) "
+                    "   OR (nation_id = ?2 AND target_province_id IN (SELECT id FROM provinces WHERE owner_id = ?1));",
+                    -1, &s, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(s, 1, sov_id);
+                sqlite3_bind_int(s, 2, fin_id);
+                sqlite3_step(s);
+                sqlite3_finalize(s);
+            }
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE provinces SET controller_id = ?1 WHERE owner_id = ?1;",
+                    -1, &s, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(s, 1, fin_id);
+                sqlite3_step(s);
+                sqlite3_finalize(s);
+            }
+            transfer_province_full(conn, 28, sov_id);
+            db_set_nation_capitulated(conn, fin_id, 0);
+            log_event(db, "PEACE", "Moscow Peace: Finland ceded Southern Finland (Karelia) and kept independence.");
+        } else {
+            log_event(db, "WAR", "USSR rejected Finnish peace offer; the war continues.");
+        }
+    } else if (strcmp(code, "BAL_ULT") == 0) {
+        if (choice == 0 && sov_id > 0 && bal_id > 0) {
+            annex_nation_full(conn, bal_id, sov_id);
+            log_event(db, "CAPITULATION", "Baltic States joined the Soviet Union.");
+        } else if (sov_id > 0 && bal_id > 0) {
+            force_war_relation(conn, sov_id, bal_id);
+            call_allies_to_war(db, sov_id, bal_id);
+            log_event(db, "WAR", "Baltic States refused Soviet ultimatum! War begins.");
+        }
+    } else if (strcmp(code, "ROM_BESS") == 0) {
+        if (choice == 0 && sov_id > 0 && rom_id > 0) {
+            transfer_province_full(conn, 62, sov_id);
+            log_event(db, "INFO", "Romania ceded Bessarabia (Moldavia) to the USSR.");
+        } else if (sov_id > 0 && rom_id > 0) {
+            force_war_relation(conn, sov_id, rom_id);
+            call_allies_to_war(db, sov_id, rom_id);
+            log_event(db, "WAR", "Romania rejected Soviet ultimatum! War begins.");
+        }
+    } else if (strcmp(code, "ITA_BYZ") == 0) {
+        if (gre_id > 0) queue_or_run_event(db, nations, ncount, gre_id, "GRE_THREAT");
+    } else if (strcmp(code, "GRE_THREAT") == 0) {
+        if (choice == 0 && ita_id > 0 && gre_id > 0) {
+            annex_nation_full(conn, gre_id, ita_id);
+            log_event(db, "CAPITULATION", "Greece submitted to Italy.");
+        } else if (ita_id > 0 && gre_id > 0) {
+            force_war_relation(conn, ita_id, gre_id);
+            call_allies_to_war(db, ita_id, gre_id);
+            log_event(db, "WAR", "Greco-Italian War begins!");
+        }
+    } else if (strcmp(code, "GER_BALKAN") == 0) {
+        if (yug_id > 0) queue_or_run_event(db, nations, ncount, yug_id, "YUG_PRESS");
+    } else if (strcmp(code, "YUG_PRESS") == 0) {
+        if (choice == 0 && ger_id > 0 && yug_id > 0) {
+            int lo = ger_id < yug_id ? ger_id : yug_id;
+            int hi = ger_id < yug_id ? yug_id : ger_id;
+            sqlite3_stmt *s = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+                    "VALUES (?1, ?2, 'ALLIANCE', 75) "
+                    "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'ALLIANCE', opinion = 75;",
+                    -1, &s, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(s, 1, lo);
+                sqlite3_bind_int(s, 2, hi);
+                sqlite3_step(s);
+                sqlite3_finalize(s);
+            }
+            sync_alliance_bloc(db, ger_id, yug_id);
+            log_event(db, "ALLIANCE", "Yugoslavia signed the Tripartite Pact and joined the Axis.");
+        } else if (ger_id > 0 && yug_id > 0) {
+            force_war_relation(conn, ger_id, yug_id);
+            call_allies_to_war(db, ger_id, yug_id);
+            if (gre_id > 0) {
+                force_war_relation(conn, ger_id, gre_id);
+                call_allies_to_war(db, ger_id, gre_id);
+            }
+            log_event(db, "WAR", "Balkan Campaign: Germany invades Yugoslavia and Greece!");
+        }
+    } else if (strcmp(code, "GER_BARB") == 0) {
+        if (choice == 0 && ger_id > 0 && sov_id > 0) {
+            force_war_relation(conn, ger_id, sov_id);
+            call_allies_to_war(db, ger_id, sov_id);
+            adjust_morale_stab(conn, ger_id, 10.0, 0.0);
+            log_event(db, "WAR", "22.06.41: Operation Barbarossa begins!");
+            queue_or_run_event(db, nations, ncount, sov_id, "SOV_BARB");
+        } else if (ger_id > 0) {
+            adjust_morale_stab(conn, ger_id, -5.0, 0.0);
+            log_event(db, "INFO", "Germany postponed Operation Barbarossa.");
+        }
+    } else if (strcmp(code, "SOV_BARB") == 0) {
+        adjust_morale_stab(conn, nation_id, 10.0, 5.0);
+        log_event(db, "MORALE", "USSR rallies for the Great Patriotic War (+10 morale, +5 stability).");
+    }
+}
+
+static void queue_or_run_event(HoIDB *db,
+                               const DbNation *nations,
+                               int nation_count,
+                               int nation_id,
+                               const char *code) {
+    const HistEventDef *def = find_hist_event_def(code);
+    if (!def || nation_id <= 0) return;
+    sqlite3 *conn = db_raw_handle(db);
+    char fired_key[48];
+    snprintf(fired_key, sizeof(fired_key), "EVD_%s", code);
+    if (db_get_nation_decision_active(conn, nation_id, fired_key) == 1) {
+        return;
+    }
+    db_set_nation_decision_days(conn, nation_id, fired_key, 1, 0);
+
+    int ni = find_nation_idx(nations, nation_count, nation_id);
+    if (ni >= 0 && nations[ni].is_player) {
+        char pend_key[48];
+        snprintf(pend_key, sizeof(pend_key), "EVT_%s", code);
+        db_set_nation_decision_days(conn, nation_id, pend_key, 1, 7);
+    } else {
+        apply_hist_event_choice(db, nation_id, code, def->ai_choice);
+    }
+}
+
+static void step_historical_events(HoIDB *db,
+                                   int new_day,
+                                   const DbNation *nations,
+                                   int nation_count,
+                                   const DbProvince *provs,
+                                   int prov_count) {
+    sqlite3 *conn = db_raw_handle(db);
+    size_t ev_n = sizeof(g_hist_events) / sizeof(g_hist_events[0]);
+
+    for (int ni = 0; ni < nation_count; ni++) {
+        if (!nations[ni].is_player) continue;
+        for (size_t e = 0; e < ev_n; e++) {
+            char pend_key[48];
+            snprintf(pend_key, sizeof(pend_key), "EVT_%s", g_hist_events[e].code);
+            if (db_get_nation_decision_active(conn, nations[ni].id, pend_key) == 1) {
+                int dl = db_get_nation_decision_days_left(conn, nations[ni].id, pend_key);
+                if (dl <= 1) {
+                    db_set_nation_decision_days(conn, nations[ni].id, pend_key, 0, 0);
+                    apply_hist_event_choice(db, nations[ni].id, g_hist_events[e].code, g_hist_events[e].ai_choice);
+                } else {
+                    db_set_nation_decision_days(conn, nations[ni].id, pend_key, 1, dl - 1);
+                }
+            }
+        }
+    }
+
+    int ger_i = find_nation_idx_by_tag(nations, nation_count, "GER");
+    int sov_i = find_nation_idx_by_tag(nations, nation_count, "SOV");
+    int ita_i = find_nation_idx_by_tag(nations, nation_count, "ITA");
+    int alb_i = find_nation_idx_by_tag(nations, nation_count, "ALB");
+    int pol_i = find_nation_idx_by_tag(nations, nation_count, "POL");
+    int fin_i = find_nation_idx_by_tag(nations, nation_count, "FIN");
+    int den_i = find_nation_idx_by_tag(nations, nation_count, "DEN");
+    int nor_i = find_nation_idx_by_tag(nations, nation_count, "NOR");
+    int bal_i = find_nation_idx_by_tag(nations, nation_count, "BAL");
+    int rom_i = find_nation_idx_by_tag(nations, nation_count, "ROM");
+    int gre_i = find_nation_idx_by_tag(nations, nation_count, "GRE");
+    int yug_i = find_nation_idx_by_tag(nations, nation_count, "YUG");
+
+    int ger_id = ger_i >= 0 ? nations[ger_i].id : 0;
+    int sov_id = sov_i >= 0 ? nations[sov_i].id : 0;
+    int ita_id = ita_i >= 0 ? nations[ita_i].id : 0;
+    int alb_id = alb_i >= 0 ? nations[alb_i].id : 0;
+    int pol_id = pol_i >= 0 ? nations[pol_i].id : 0;
+    int fin_id = fin_i >= 0 ? nations[fin_i].id : 0;
+    int den_id = den_i >= 0 ? nations[den_i].id : 0;
+    int nor_id = nor_i >= 0 ? nations[nor_i].id : 0;
+    int bal_id = bal_i >= 0 ? nations[bal_i].id : 0;
+    int rom_id = rom_i >= 0 ? nations[rom_i].id : 0;
+    int gre_id = gre_i >= 0 ? nations[gre_i].id : 0;
+    int yug_id = yug_i >= 0 ? nations[yug_i].id : 0;
+
+    if (new_day == 97 && ita_id > 0 && alb_id > 0 &&
+        nation_controls_any_province(provs, prov_count, ita_id) &&
+        nation_controls_any_province(provs, prov_count, alb_id)) {
+        queue_or_run_event(db, nations, nation_count, ita_id, "ALB_OCCUPY");
+    }
+    if (new_day == 213 && ger_id > 0 && sov_id > 0 && pol_id > 0 &&
+        nation_controls_any_province(provs, prov_count, ger_id) &&
+        nation_controls_any_province(provs, prov_count, sov_id)) {
+        queue_or_run_event(db, nations, nation_count, ger_id, "MRP_GER");
+    }
+    if (new_day == 219 && ger_id > 0 && sov_id > 0 &&
+        db_get_nation_decision_active(conn, ger_id, "MRP_GER_YES") == 1 &&
+        nation_controls_any_province(provs, prov_count, sov_id)) {
+        queue_or_run_event(db, nations, nation_count, sov_id, "MRP_SOV");
+    }
+    if (ger_id > 0 && sov_id > 0 && pol_id > 0 &&
+        db_get_nation_decision_active(conn, ger_id, "MRP_GER_YES") == 1 &&
+        db_get_nation_decision_active(conn, sov_id, "MRP_SOV_YES") == 1 &&
+        db_get_nation_decision_active(conn, sov_id, "MRP_DONE") != 1 &&
+        !nation_controls_any_province(provs, prov_count, pol_id)) {
+        transfer_province_full(conn, 81, sov_id);
+        db_set_nation_decision_days(conn, sov_id, "MRP_DONE", 1, 0);
+        log_event(db, "INFO", "Molotov-Ribbentrop Pact fulfilled: Galicia transferred to USSR.");
+    }
+    if (new_day == 364 && sov_id > 0 && fin_id > 0 &&
+        nation_controls_any_province(provs, prov_count, sov_id) &&
+        nation_controls_any_province(provs, prov_count, fin_id)) {
+        queue_or_run_event(db, nations, nation_count, fin_id, "FIN_WINTER");
+    }
+    if (sov_id > 0 && fin_id > 0 &&
+        db_get_nation_decision_active(conn, sov_id, "EVD_FIN_PEACE") != 1) {
+        char frel[16] = {0};
+        if (db_get_diplomacy_relation(db, sov_id, fin_id, frel, sizeof(frel)) == 0 &&
+            strcmp(frel, "WAR") == 0) {
+            int wstart = 0;
+            db_load_diplomacy_war_entry(conn, sov_id, fin_id, &wstart, NULL, NULL);
+            if (wstart > 0 && (new_day - wstart) <= 30) {
+                int cap_cnt = 0;
+                for (int p = 0; p < prov_count; p++) {
+                    if (provs[p].owner_id == fin_id && provs[p].controller_id == sov_id) {
+                        cap_cnt++;
+                    }
+                }
+                if (cap_cnt >= 2) {
+                    queue_or_run_event(db, nations, nation_count, sov_id, "FIN_PEACE");
+                }
+            }
+        }
+    }
+    if (new_day == 465 && ger_id > 0 && nation_controls_any_province(provs, prov_count, ger_id)) {
+        if (den_id > 0 && nation_controls_any_province(provs, prov_count, den_id)) {
+            force_war_relation(conn, ger_id, den_id);
+            call_allies_to_war(db, ger_id, den_id);
+        }
+        if (nor_id > 0 && nation_controls_any_province(provs, prov_count, nor_id)) {
+            force_war_relation(conn, ger_id, nor_id);
+            call_allies_to_war(db, ger_id, nor_id);
+        }
+        log_event(db, "WAR", "09.04.40: Operation Weserubung — Germany invades Denmark and Norway!");
+    }
+    if (new_day == 532 && sov_id > 0 && bal_id > 0 &&
+        nation_controls_any_province(provs, prov_count, sov_id) &&
+        nation_controls_any_province(provs, prov_count, bal_id)) {
+        queue_or_run_event(db, nations, nation_count, bal_id, "BAL_ULT");
+    }
+    if (new_day == 543 && sov_id > 0 && rom_id > 0 &&
+        nation_controls_any_province(provs, prov_count, sov_id) &&
+        nation_controls_any_province(provs, prov_count, rom_id)) {
+        queue_or_run_event(db, nations, nation_count, rom_id, "ROM_BESS");
+    }
+    if (new_day == 664 && ita_id > 0 && gre_id > 0 &&
+        nation_controls_any_province(provs, prov_count, ita_id) &&
+        nation_controls_any_province(provs, prov_count, gre_id)) {
+        queue_or_run_event(db, nations, nation_count, ita_id, "ITA_BYZ");
+    }
+    if (new_day == 827 && ger_id > 0 && yug_id > 0 &&
+        nation_controls_any_province(provs, prov_count, ger_id) &&
+        nation_controls_any_province(provs, prov_count, yug_id)) {
+        queue_or_run_event(db, nations, nation_count, ger_id, "GER_BALKAN");
+    }
+    if (new_day == 904 && ger_id > 0 && sov_id > 0 &&
+        nation_controls_any_province(provs, prov_count, ger_id) &&
+        nation_controls_any_province(provs, prov_count, sov_id)) {
+        char brel[16] = {0};
+        if (db_get_diplomacy_relation(db, ger_id, sov_id, brel, sizeof(brel)) == 0 &&
+            strcmp(brel, "WAR") != 0) {
+            queue_or_run_event(db, nations, nation_count, ger_id, "GER_BARB");
+        }
+    }
+}
+
+int engine_load_pending_event(HoIDB *db, int nation_id, EnginePendingEvent *out_ev) {
+    if (!db || nation_id <= 0 || !out_ev) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    size_t ev_n = sizeof(g_hist_events) / sizeof(g_hist_events[0]);
+    for (size_t e = 0; e < ev_n; e++) {
+        char pend_key[48];
+        snprintf(pend_key, sizeof(pend_key), "EVT_%s", g_hist_events[e].code);
+        if (db_get_nation_decision_active(conn, nation_id, pend_key) == 1) {
+            const HistEventDef *d = &g_hist_events[e];
+            memset(out_ev, 0, sizeof(*out_ev));
+            snprintf(out_ev->code, sizeof(out_ev->code), "%s", d->code);
+            out_ev->nation_id = nation_id;
+            out_ev->days_left = db_get_nation_decision_days_left(conn, nation_id, pend_key);
+            out_ev->ai_choice = d->ai_choice;
+            out_ev->has_opt_b = d->has_opt_b;
+            snprintf(out_ev->title, sizeof(out_ev->title), "%s", et(d->title_en, d->title_ru));
+            snprintf(out_ev->body, sizeof(out_ev->body), "%s", et(d->body_en, d->body_ru));
+            snprintf(out_ev->opt_a, sizeof(out_ev->opt_a), "%s", et(d->opt_a_en, d->opt_a_ru));
+            snprintf(out_ev->opt_b, sizeof(out_ev->opt_b), "%s", et(d->opt_b_en, d->opt_b_ru));
+            snprintf(out_ev->tip_a, sizeof(out_ev->tip_a), "%s", et(d->tip_a_en, d->tip_a_ru));
+            snprintf(out_ev->tip_b, sizeof(out_ev->tip_b), "%s", et(d->tip_b_en, d->tip_b_ru));
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int engine_resolve_event(HoIDB *db, int nation_id, const char *event_code, int choice, char *out_msg, size_t msg_sz) {
+    if (!db || nation_id <= 0 || !event_code) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    char pend_key[48];
+    snprintf(pend_key, sizeof(pend_key), "EVT_%s", event_code);
+    if (db_get_nation_decision_active(conn, nation_id, pend_key) != 1) {
+        return -1;
+    }
+    if (db_begin(db) != 0) return -1;
+    db_set_nation_decision_days(conn, nation_id, pend_key, 0, 0);
+    apply_hist_event_choice(db, nation_id, event_code, choice ? 1 : 0);
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, "%s", et("Decision taken", "Решение принято"));
+    }
     return 0;
 }

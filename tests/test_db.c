@@ -57,12 +57,12 @@ int main(void) {
     DbNation nations[64];
     int nation_count = 0;
     assert(db_load_nations(db, nations, 64, &nation_count) == 0);
-    assert(nation_count == 27);
+    assert(nation_count == 28);
 
     DbProvince provinces[256];
     int prov_count = 0;
     assert(db_load_provinces(db, provinces, 256, &prov_count) == 0);
-    assert(prov_count == 131);
+    assert(prov_count == 132);
 
     DbNation ger = {0}, pol = {0}, sov = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
@@ -88,7 +88,7 @@ int main(void) {
     DbNationThreat threats[64];
     int threat_count = 0;
     assert(db_load_nation_threats(db, threats, 64, &threat_count) == 0);
-    assert(threat_count == 27);
+    assert(threat_count == 28);
     double global_esc = 0.0;
     assert(db_get_global_escalation(db, &global_esc) == 0);
     assert(global_esc >= 70.0);
@@ -466,6 +466,6 @@ int main(void) {
     assert(emb_cnt == 0);
 
     db_close(db);
-    printf("DB tests passed: 131 provinces, 27 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
+    printf("DB tests passed: 132 provinces, 28 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
     return 0;
 }

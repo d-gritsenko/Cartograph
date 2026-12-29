@@ -1046,13 +1046,33 @@ static void draw_escalation_dropdown(HudState *hud,
                      x, max_y + ui_s(14), 11, COL_TEXT_DIM);
     } else if (hud->escalation_tab == ESC_TAB_EVENTS) {
         if (wheel != 0.0f) hud->escalation_scroll -= (int)wheel * 2;
+        int filtered[256];
+        int fcnt = 0;
+        for (int i = 0; i < world->event_count && fcnt < 256; i++) {
+            const DbEvent *e = &world->events[i];
+            if (strcmp(e->event_type, "BUILD") == 0 ||
+                strcmp(e->event_type, "CONSTRUCTION") == 0 ||
+                strcmp(e->event_type, "FACTORY") == 0 ||
+                strcmp(e->event_type, "INFRA") == 0 ||
+                strcmp(e->event_type, "RAIL") == 0 ||
+                strcmp(e->event_type, "HUB") == 0) {
+                continue;
+            }
+            if (strcmp(e->event_type, "RESEARCH") == 0 || strcmp(e->event_type, "DECISION") == 0) {
+                if (world->player_nation.tag[0] == '\0' ||
+                    strstr(e->description, world->player_nation.tag) == NULL) {
+                    continue;
+                }
+            }
+            filtered[fcnt++] = i;
+        }
         int vis = 8;
-        int max_sc = world->event_count > vis ? world->event_count - vis : 0;
+        int max_sc = fcnt > vis ? fcnt - vis : 0;
         if (hud->escalation_scroll < 0) hud->escalation_scroll = 0;
         if (hud->escalation_scroll > max_sc) hud->escalation_scroll = max_sc;
 
-        for (int i = hud->escalation_scroll; i < world->event_count && y + ui_s(32) <= max_y; i++) {
-            const DbEvent *e = &world->events[i];
+        for (int fi = hud->escalation_scroll; fi < fcnt && y + ui_s(32) <= max_y; fi++) {
+            const DbEvent *e = &world->events[filtered[fi]];
             char hdr[64];
             snprintf(hdr, sizeof(hdr), "%s %d [%s]",
                      i18n_t("Day", "День"), e->game_day, i18n_event_type(e->event_type));
@@ -4020,6 +4040,80 @@ static bool draw_peace_conference_modal(HudState *hud,
     return dirty;
 }
 
+static bool draw_hist_event_modal(HudState *hud,
+                                  HoIDB *db,
+                                  const WorldSnapshot *world,
+                                  int sw,
+                                  int sh) {
+    if (!hud || !db || !world || world->player_nation.id <= 0) {
+        return false;
+    }
+    EnginePendingEvent ev;
+    if (engine_load_pending_event(db, world->player_nation.id, &ev) != 1) {
+        return false;
+    }
+    bool dirty = false;
+    bool prev_block = g_modal_block;
+    g_modal_block = false;
+
+    int mw = (int)((float)sw * 0.46f);
+    int mh = (int)((float)sh * 0.40f);
+    if (mw < ui_s(460)) mw = ui_s(460);
+    if (mh < ui_s(280)) mh = ui_s(280);
+    if (mw > sw - ui_s(40)) mw = sw - ui_s(40);
+    if (mh > sh - ui_s(120)) mh = sh - ui_s(120);
+    int mx = (sw - mw) / 2;
+    int my = (sh - mh) / 2 + ui_s(16);
+
+    Rectangle panel = {(float)mx, (float)my, (float)mw, (float)mh};
+    DrawRectangleRec(panel, (Color){16, 20, 27, 248});
+    DrawRectangle(mx, my, mw, ui_s(48), (Color){44, 52, 68, 252});
+    DrawRectangleLinesEx(panel, 2.5f, COL_ACCENT);
+
+    ui_draw_text(ev.title, mx + ui_s(24), my + ui_s(14), 20, COL_ACCENT);
+
+    char timer_buf[128];
+    snprintf(timer_buf, sizeof(timer_buf),
+             i18n_t("Auto-choice in %d day(s)", "Автовыбор через %d дн."),
+             ev.days_left);
+    int tw = ui_measure_text(timer_buf, 12);
+    ui_draw_text(timer_buf, mx + mw - tw - ui_s(24), my + ui_s(18), 12, COL_TEXT_DIM);
+
+    ui_draw_text(ev.body, mx + ui_s(24), my + ui_s(82), 14, COL_TEXT);
+
+    Vector2 mouse = GetMousePosition();
+    int btn_h = ui_s(42);
+    int btn_w = mw - ui_s(48);
+    int btn_y = my + mh - (ev.has_opt_b ? ui_s(122) : ui_s(68));
+
+    Rectangle r_a = {(float)(mx + ui_s(24)), (float)btn_y, (float)btn_w, (float)btn_h};
+    if (CheckCollisionPointRec(mouse, r_a) && ev.tip_a[0] != '\0') {
+        snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s", ev.tip_a);
+    }
+    if (ui_button(r_a, ev.opt_a, true)) {
+        engine_resolve_event(db, world->player_nation.id, ev.code, 0,
+                             hud->status_msg, sizeof(hud->status_msg));
+        hud->status_timer = 3.5f;
+        dirty = true;
+    }
+
+    if (ev.has_opt_b) {
+        Rectangle r_b = {(float)(mx + ui_s(24)), (float)(btn_y + btn_h + ui_s(14)), (float)btn_w, (float)btn_h};
+        if (CheckCollisionPointRec(mouse, r_b) && ev.tip_b[0] != '\0') {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s", ev.tip_b);
+        }
+        if (ui_button(r_b, ev.opt_b, false)) {
+            engine_resolve_event(db, world->player_nation.id, ev.code, 1,
+                                 hud->status_msg, sizeof(hud->status_msg));
+            hud->status_timer = 3.5f;
+            dirty = true;
+        }
+    }
+
+    g_modal_block = prev_block;
+    return dirty;
+}
+
 bool hud_update_and_draw(HudState *hud,
                          HoIDB *db,
                          const WorldSnapshot *world,
@@ -4096,6 +4190,11 @@ bool hud_update_and_draw(HudState *hud,
         dirty = true;
     }
     draw_bottom_right_hint(world, hovered_province_id, sw, sh);
+    if (!player_cap_modal && !has_peace_conf) {
+        if (draw_hist_event_modal(hud, db, world, sw, sh)) {
+            dirty = true;
+        }
+    }
     draw_tooltip(sw);
     g_modal_block = false;
     if (player_cap_modal) {
