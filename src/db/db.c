@@ -1495,13 +1495,13 @@ int db_province_region_id(int province_id) {
 }
 
 int db_province_food_yield(const char *terrain) {
-    if (!terrain) return 1;
-    if (strcmp(terrain, "PLAINS") == 0) return 6;
-    if (strcmp(terrain, "HILLS") == 0)  return 4;
-    if (strcmp(terrain, "FOREST") == 0) return 3;
-    if (strcmp(terrain, "URBAN") == 0)  return 2;
-    if (strcmp(terrain, "MARSH") == 0)  return 2;
-    return 1;
+    if (!terrain) return 3;
+    if (strcmp(terrain, "PLAINS") == 0) return 7;
+    if (strcmp(terrain, "HILLS") == 0)  return 5;
+    if (strcmp(terrain, "FOREST") == 0) return 4;
+    if (strcmp(terrain, "URBAN") == 0)  return 3;
+    if (strcmp(terrain, "MARSH") == 0)  return 3;
+    return 3;
 }
 
 int db_province_budget_yield(int factories_civ, const char *terrain) {
@@ -1841,12 +1841,12 @@ int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr
     if (!db || nation_id <= 0 || !out_arr || !out_count || max_count <= 0) return -1;
     *out_count = 0;
 
-    DbProvince provs[128];
+    DbProvince provs[256];
     int pcount = 0;
-    DbNeighbor nbrs[512];
+    DbNeighbor nbrs[1024];
     int ncount = 0;
-    if (db_load_provinces(db, provs, 128, &pcount) != 0 ||
-        db_load_neighbors(db, nbrs, 512, &ncount) != 0) {
+    if (db_load_provinces(db, provs, 256, &pcount) != 0 ||
+        db_load_neighbors(db, nbrs, 1024, &ncount) != 0) {
         return -1;
     }
 
@@ -1859,7 +1859,7 @@ int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr
         sqlite3_finalize(sc);
     }
 
-    double demand[128];
+    double demand[256];
     memset(demand, 0, sizeof(demand));
     sqlite3_stmt *sd = NULL;
     if (sqlite3_prepare_v2(db->conn,
@@ -1878,10 +1878,10 @@ int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr
         sqlite3_finalize(sd);
     }
 
-    double best_cap[128];
-    int best_hops[128];
-    int best_rail[128];
-    bool settled[128];
+    double best_cap[256];
+    int best_hops[256];
+    int best_rail[256];
+    bool settled[256];
     for (int i = 0; i < pcount; i++) {
         best_cap[i] = -1.0;
         best_hops[i] = -1;
@@ -2950,21 +2950,21 @@ int db_get_nation_trade_surplus(sqlite3 *db, int nation_id, const char *resource
 
     const char *sql_food =
         "SELECT "
-        "  COALESCE(SUM(CASE WHEN terrain = 'PLAINS' THEN 1 ELSE 0 END), 0), "
-        "  COALESCE(SUM(CASE WHEN terrain = 'FOREST' THEN 1 ELSE 0 END), 0), "
-        "  COUNT(*) "
+        "  COALESCE(SUM(CASE terrain "
+        "    WHEN 'PLAINS' THEN 7 "
+        "    WHEN 'HILLS' THEN 5 "
+        "    WHEN 'FOREST' THEN 4 "
+        "    WHEN 'URBAN' THEN 3 "
+        "    WHEN 'MARSH' THEN 3 "
+        "    ELSE 3 END), 0) "
         "FROM provinces WHERE controller_id = ?1;";
     if (sqlite3_prepare_v2(db, sql_food, -1, &stmt, NULL) != SQLITE_OK) {
         return -1;
     }
     sqlite3_bind_int(stmt, 1, nation_id);
-    int plains_count = 0;
-    int forest_count = 0;
-    int prov_count = 0;
+    int food_yield = 0;
     if (sqlite3_step(stmt) == SQLITE_ROW) {
-        plains_count = sqlite3_column_int(stmt, 0);
-        forest_count = sqlite3_column_int(stmt, 1);
-        prov_count = sqlite3_column_int(stmt, 2);
+        food_yield = sqlite3_column_int(stmt, 0);
     }
     sqlite3_finalize(stmt);
 
@@ -2981,8 +2981,7 @@ int db_get_nation_trade_surplus(sqlite3 *db, int nation_id, const char *resource
     }
     sqlite3_finalize(stmt);
 
-    int farm_base = prov_count * 2;
-    double food_prod = (double)(plains_count * 4 + forest_count * 1 + farm_base);
+    double food_prod = (double)food_yield;
     double civ_food_use = (double)initial_manpower / 100000.0;
     if (db_get_nation_decision_active(db, nation_id, "CIVILIAN_RATION")) {
         civ_food_use *= 0.65;

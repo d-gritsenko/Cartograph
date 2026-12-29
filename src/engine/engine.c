@@ -151,9 +151,9 @@ static int find_path_bfs(const DbProvince *provs,
         return 0;
     }
 
-    int queue[128];
-    int parent[128];
-    bool visited[128];
+    int queue[256];
+    int parent[256];
+    bool visited[256];
     for (int i = 0; i < prov_count; i++) {
         parent[i] = -1;
         visited[i] = false;
@@ -198,10 +198,10 @@ static int find_path_bfs(const DbProvince *provs,
         return 0;
     }
 
-    int rev[128];
+    int rev[256];
     int len = 0;
     int cur = goal_idx;
-    while (cur != -1 && cur != start_idx && len < 128) {
+    while (cur != -1 && cur != start_idx && len < 256) {
         rev[len++] = provs[cur].id;
         cur = parent[cur];
     }
@@ -248,12 +248,12 @@ static int issue_move_order_core(HoIDB *db,
         return -1;
     }
 
-    DbProvince provs[128];
+    DbProvince provs[256];
     int prov_count = 0;
-    DbNeighbor neighbors[512];
+    DbNeighbor neighbors[1024];
     int neighbor_count = 0;
-    if (db_load_provinces(db, provs, 128, &prov_count) != 0 ||
-        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0) {
+    if (db_load_provinces(db, provs, 256, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 1024, &neighbor_count) != 0) {
         return -1;
     }
     int t_idx = find_province_idx(provs, prov_count, target_province_id);
@@ -277,7 +277,7 @@ static int issue_move_order_core(HoIDB *db,
         return -1;
     }
 
-    bool passable[128];
+    bool passable[256];
     build_passable_mask(db, nation_id, provs, prov_count, passable);
 
     DbUnit units[512];
@@ -336,14 +336,14 @@ static int issue_move_order_core(HoIDB *db,
             sqlite3_step(stmt_set);
             ordered++;
         } else {
-            int path[128];
+            int path[256];
             int plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
                                      nation_id, passable, u->province_id,
-                                     target_province_id, true, path, 128);
+                                     target_province_id, true, path, 256);
             if (plen <= 0) {
                 plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
                                      nation_id, passable, u->province_id,
-                                     target_province_id, false, path, 128);
+                                     target_province_id, false, path, 256);
             }
             if (plen > 0) {
                 db_clear_unit_waypoints(conn, uid);
@@ -420,12 +420,12 @@ int engine_append_move_waypoint(HoIDB *db,
         return -1;
     }
 
-    DbProvince provs[128];
+    DbProvince provs[256];
     int prov_count = 0;
-    DbNeighbor neighbors[512];
+    DbNeighbor neighbors[1024];
     int neighbor_count = 0;
-    if (db_load_provinces(db, provs, 128, &prov_count) != 0 ||
-        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0) {
+    if (db_load_provinces(db, provs, 256, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 1024, &neighbor_count) != 0) {
         return -1;
     }
 
@@ -453,7 +453,7 @@ int engine_append_move_waypoint(HoIDB *db,
         return -1;
     }
 
-    bool passable[128];
+    bool passable[256];
     build_passable_mask(db, nation_id, provs, prov_count, passable);
 
     DbUnit units[512];
@@ -487,9 +487,9 @@ int engine_append_move_waypoint(HoIDB *db,
         }
         if (!u) continue;
 
-        int existing_wp[128];
+        int existing_wp[256];
         int wp_cnt = 0;
-        if (db_load_unit_waypoints(conn, uid, existing_wp, 128, &wp_cnt) != 0) {
+        if (db_load_unit_waypoints(conn, uid, existing_wp, 256, &wp_cnt) != 0) {
             wp_cnt = 0;
         }
 
@@ -504,14 +504,14 @@ int engine_append_move_waypoint(HoIDB *db,
             continue;
         }
 
-        int path[128];
+        int path[256];
         int plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
                                  nation_id, passable, anchor_prov,
-                                 dest_province_id, true, path, 128);
+                                 dest_province_id, true, path, 256);
         if (plen <= 0) {
             plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
                                  nation_id, passable, anchor_prov,
-                                 dest_province_id, false, path, 128);
+                                 dest_province_id, false, path, 256);
         }
         if (plen <= 0) {
             continue;
@@ -638,6 +638,258 @@ static int spend_political_power(HoIDB *db, int nation_id, double cost, char *ou
     return rc;
 }
 
+static void call_allies_to_war(HoIDB *db, int attacker_id, int defender_id) {
+    if (!db || attacker_id <= 0 || defender_id <= 0 || attacker_id == defender_id) {
+        return;
+    }
+
+    DbNation nations[64];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0 || ncount <= 0) {
+        return;
+    }
+    int limit = ncount < 64 ? ncount : 64;
+    sqlite3 *conn = db_raw_handle(db);
+
+    bool alive[64];
+    sqlite3_stmt *stmt_alive = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT COUNT(*) FROM provinces WHERE controller_id = ?1;",
+            -1, &stmt_alive, NULL) != SQLITE_OK) {
+        return;
+    }
+    for (int i = 0; i < limit; i++) {
+        alive[i] = false;
+        sqlite3_reset(stmt_alive);
+        sqlite3_bind_int(stmt_alive, 1, nations[i].id);
+        if (sqlite3_step(stmt_alive) == SQLITE_ROW && sqlite3_column_int(stmt_alive, 0) > 0) {
+            alive[i] = true;
+        }
+    }
+    sqlite3_finalize(stmt_alive);
+
+    sqlite3_stmt *stmt_allies = NULL;
+    sqlite3_stmt *stmt_war = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT CASE WHEN nation_a_id = ?1 THEN nation_b_id ELSE nation_a_id END "
+            "FROM diplomacy "
+            "WHERE relation_type = 'ALLIANCE' AND (nation_a_id = ?1 OR nation_b_id = ?1);",
+            -1, &stmt_allies, NULL) != SQLITE_OK) {
+        return;
+    }
+    if (sqlite3_prepare_v2(conn,
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+            "VALUES (?1, ?2, 'WAR', -100) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
+            "relation_type = 'WAR', opinion = -100;",
+            -1, &stmt_war, NULL) != SQLITE_OK) {
+        sqlite3_finalize(stmt_allies);
+        return;
+    }
+
+    int q_a[1024];
+    int q_b[1024];
+    int q_head = 0;
+    int q_tail = 0;
+    q_a[q_tail] = attacker_id;
+    q_b[q_tail] = defender_id;
+    q_tail++;
+
+    while (q_head < q_tail) {
+        int cur_att = q_a[q_head];
+        int cur_def = q_b[q_head];
+        q_head++;
+
+        for (int side = 0; side < 2; side++) {
+            int lead_id = (side == 0) ? cur_def : cur_att;
+            int enemy_id = (side == 0) ? cur_att : cur_def;
+            int lead_idx = find_nation_idx(nations, limit, lead_id);
+            int enemy_idx = find_nation_idx(nations, limit, enemy_id);
+            if (lead_idx < 0 || enemy_idx < 0) {
+                continue;
+            }
+
+            int allies[64];
+            int ally_cnt = 0;
+            sqlite3_reset(stmt_allies);
+            sqlite3_bind_int(stmt_allies, 1, lead_id);
+            while (sqlite3_step(stmt_allies) == SQLITE_ROW && ally_cnt < 64) {
+                allies[ally_cnt++] = sqlite3_column_int(stmt_allies, 0);
+            }
+            sqlite3_reset(stmt_allies);
+
+            for (int k = 0; k < ally_cnt; k++) {
+                int ally_id = allies[k];
+                if (ally_id <= 0 || ally_id == enemy_id || ally_id == lead_id) {
+                    continue;
+                }
+                int ally_idx = find_nation_idx(nations, limit, ally_id);
+                if (ally_idx < 0 || !alive[ally_idx]) {
+                    continue;
+                }
+
+                char rel[16] = {0};
+                if (db_get_diplomacy_relation(db, ally_id, enemy_id, rel, sizeof(rel)) != 0) {
+                    continue;
+                }
+                if (strcmp(rel, "WAR") == 0 || strcmp(rel, "ALLIANCE") == 0) {
+                    continue;
+                }
+
+                int a = ally_id < enemy_id ? ally_id : enemy_id;
+                int b = ally_id < enemy_id ? enemy_id : ally_id;
+                sqlite3_reset(stmt_war);
+                sqlite3_bind_int(stmt_war, 1, a);
+                sqlite3_bind_int(stmt_war, 2, b);
+                if (sqlite3_step(stmt_war) == SQLITE_DONE) {
+                    char desc[192];
+                    snprintf(desc, sizeof(desc), "%s joins the war alongside %s against %s",
+                             nations[ally_idx].name, nations[lead_idx].name, nations[enemy_idx].name);
+                    log_event(db, "WAR", desc);
+                    if (q_tail < 1024) {
+                        q_a[q_tail] = enemy_id;
+                        q_b[q_tail] = ally_id;
+                        q_tail++;
+                    }
+                }
+                sqlite3_reset(stmt_war);
+            }
+        }
+    }
+
+    sqlite3_finalize(stmt_allies);
+    sqlite3_finalize(stmt_war);
+}
+
+static void sync_alliance_bloc(HoIDB *db, int a_id, int b_id) {
+    if (!db || a_id <= 0 || b_id <= 0 || a_id == b_id) {
+        return;
+    }
+
+    DbNation nations[64];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0 || ncount <= 0) {
+        return;
+    }
+    int limit = ncount < 64 ? ncount : 64;
+    sqlite3 *conn = db_raw_handle(db);
+
+    bool alive[64];
+    sqlite3_stmt *stmt_alive = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT COUNT(*) FROM provinces WHERE controller_id = ?1;",
+            -1, &stmt_alive, NULL) != SQLITE_OK) {
+        return;
+    }
+    for (int i = 0; i < limit; i++) {
+        alive[i] = false;
+        sqlite3_reset(stmt_alive);
+        sqlite3_bind_int(stmt_alive, 1, nations[i].id);
+        if (sqlite3_step(stmt_alive) == SQLITE_ROW && sqlite3_column_int(stmt_alive, 0) > 0) {
+            alive[i] = true;
+        }
+    }
+    sqlite3_finalize(stmt_alive);
+
+    int a_idx = find_nation_idx(nations, limit, a_id);
+    int b_idx = find_nation_idx(nations, limit, b_id);
+    if (a_idx < 0 || b_idx < 0 || !alive[a_idx] || !alive[b_idx]) {
+        return;
+    }
+
+    bool in_bloc[64];
+    for (int i = 0; i < limit; i++) {
+        in_bloc[i] = false;
+    }
+    int q[64];
+    int q_head = 0;
+    int q_tail = 0;
+    in_bloc[a_idx] = true;
+    q[q_tail++] = a_idx;
+    if (!in_bloc[b_idx]) {
+        in_bloc[b_idx] = true;
+        q[q_tail++] = b_idx;
+    }
+
+    sqlite3_stmt *stmt_allies = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT CASE WHEN nation_a_id = ?1 THEN nation_b_id ELSE nation_a_id END "
+            "FROM diplomacy "
+            "WHERE relation_type = 'ALLIANCE' AND (nation_a_id = ?1 OR nation_b_id = ?1);",
+            -1, &stmt_allies, NULL) != SQLITE_OK) {
+        return;
+    }
+
+    while (q_head < q_tail) {
+        int cur_idx = q[q_head++];
+        int cur_id = nations[cur_idx].id;
+        sqlite3_reset(stmt_allies);
+        sqlite3_bind_int(stmt_allies, 1, cur_id);
+        while (sqlite3_step(stmt_allies) == SQLITE_ROW) {
+            int ally_id = sqlite3_column_int(stmt_allies, 0);
+            int ally_idx = find_nation_idx(nations, limit, ally_id);
+            if (ally_idx >= 0 && alive[ally_idx] && !in_bloc[ally_idx] && q_tail < 64) {
+                in_bloc[ally_idx] = true;
+                q[q_tail++] = ally_idx;
+            }
+        }
+        sqlite3_reset(stmt_allies);
+    }
+    sqlite3_finalize(stmt_allies);
+
+    sqlite3_stmt *stmt_ally_ins = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+            "VALUES (?1, ?2, 'ALLIANCE', 75) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
+            "relation_type = 'ALLIANCE', opinion = MAX(diplomacy.opinion, 75);",
+            -1, &stmt_ally_ins, NULL) == SQLITE_OK) {
+        for (int i = 0; i < q_tail; i++) {
+            for (int j = i + 1; j < q_tail; j++) {
+                int id1 = nations[q[i]].id;
+                int id2 = nations[q[j]].id;
+                char rel[16] = {0};
+                if (db_get_diplomacy_relation(db, id1, id2, rel, sizeof(rel)) != 0) {
+                    continue;
+                }
+                if (strcmp(rel, "WAR") == 0 || strcmp(rel, "ALLIANCE") == 0) {
+                    continue;
+                }
+                int lo = id1 < id2 ? id1 : id2;
+                int hi = id1 < id2 ? id2 : id1;
+                sqlite3_reset(stmt_ally_ins);
+                sqlite3_bind_int(stmt_ally_ins, 1, lo);
+                sqlite3_bind_int(stmt_ally_ins, 2, hi);
+                sqlite3_step(stmt_ally_ins);
+            }
+        }
+        sqlite3_finalize(stmt_ally_ins);
+    }
+
+    int war_a[128];
+    int war_b[128];
+    int war_cnt = 0;
+    sqlite3_stmt *stmt_war = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "SELECT nation_a_id, nation_b_id FROM diplomacy WHERE relation_type = 'WAR';",
+            -1, &stmt_war, NULL) == SQLITE_OK) {
+        while (sqlite3_step(stmt_war) == SQLITE_ROW && war_cnt < 128) {
+            war_a[war_cnt] = sqlite3_column_int(stmt_war, 0);
+            war_b[war_cnt] = sqlite3_column_int(stmt_war, 1);
+            war_cnt++;
+        }
+        sqlite3_finalize(stmt_war);
+    }
+
+    for (int w = 0; w < war_cnt; w++) {
+        int ia = find_nation_idx(nations, limit, war_a[w]);
+        int ib = find_nation_idx(nations, limit, war_b[w]);
+        if ((ia >= 0 && in_bloc[ia]) || (ib >= 0 && in_bloc[ib])) {
+            call_allies_to_war(db, war_a[w], war_b[w]);
+        }
+    }
+}
+
 int engine_set_diplomacy(HoIDB *db,
                          int actor_id,
                          int target_id,
@@ -648,9 +900,9 @@ int engine_set_diplomacy(HoIDB *db,
         return -1;
     }
 
-    DbNation nations[32];
+    DbNation nations[64];
     int ncount = 0;
-    if (db_load_nations(db, nations, 32, &ncount) != 0) return -1;
+    if (db_load_nations(db, nations, 64, &ncount) != 0) return -1;
     int ai = find_nation_idx(nations, ncount, actor_id);
     int ti = find_nation_idx(nations, ncount, target_id);
     if (ai < 0 || ti < 0) return -1;
@@ -799,12 +1051,14 @@ int engine_set_diplomacy(HoIDB *db,
                 snprintf(rdesc, sizeof(rdesc), "%s rallied in defense (+5.0 resolve)", nations[ti].tag);
                 log_event(db, "MORALE", rdesc);
             }
+            call_allies_to_war(db, actor_id, target_id);
         } else if (strcmp(action, "PEACE") == 0) {
             add_region_escalation(db, reg, -8.0);
             add_nation_threat(db, actor_id, -4.0);
         } else if (strcmp(action, "ALLIANCE") == 0) {
             add_region_escalation(db, reg, 4.0);
             add_nation_threat(db, actor_id, 2.0);
+            sync_alliance_bloc(db, actor_id, target_id);
         }
     }
 
@@ -1159,16 +1413,16 @@ static int queue_training_core(HoIDB *db,
                                size_t msg_sz) {
     if (!db || nation_id <= 0 || template_id <= 0) return -1;
 
-    DbNation nations[32];
+    DbNation nations[64];
     int ncount = 0;
-    DbProvince provs[128];
+    DbProvince provs[256];
     int pcount = 0;
     DbUnitTemplate tpls[16];
     int tcount = 0;
     DbEquipmentStock stock = {0};
 
-    if (db_load_nations(db, nations, 32, &ncount) != 0 ||
-        db_load_provinces(db, provs, 128, &pcount) != 0 ||
+    if (db_load_nations(db, nations, 64, &ncount) != 0 ||
+        db_load_provinces(db, provs, 256, &pcount) != 0 ||
         db_load_unit_templates(db, tpls, 16, &tcount) != 0 ||
         db_get_equipment_stock(db, nation_id, &stock) != 0) {
         return -1;
@@ -1334,14 +1588,14 @@ int engine_deploy_training(HoIDB *db,
         return -1;
     }
 
-    DbNation nations[32];
+    DbNation nations[64];
     int ncount = 0;
-    DbProvince provs[128];
+    DbProvince provs[256];
     int pcount = 0;
     DbUnitTemplate tpls[16];
     int tcount = 0;
-    if (db_load_nations(db, nations, 32, &ncount) != 0 ||
-        db_load_provinces(db, provs, 128, &pcount) != 0 ||
+    if (db_load_nations(db, nations, 64, &ncount) != 0 ||
+        db_load_provinces(db, provs, 256, &pcount) != 0 ||
         db_load_unit_templates(db, tpls, 16, &tcount) != 0) {
         return -1;
     }
@@ -1585,9 +1839,9 @@ static int queue_construction_core(HoIDB *db,
         return -1;
     }
 
-    DbProvince provs[128];
+    DbProvince provs[256];
     int pcount = 0;
-    if (db_load_provinces(db, provs, 128, &pcount) != 0) return -1;
+    if (db_load_provinces(db, provs, 256, &pcount) != 0) return -1;
     int pi = find_province_idx(provs, pcount, province_id);
     if (pi < 0 || provs[pi].controller_id != nation_id) {
         if (out_msg && msg_sz > 0) {
@@ -1707,12 +1961,12 @@ int engine_queue_rail_construction(HoIDB *db,
                                    size_t msg_sz) {
     if (!db || nation_id <= 0 || province_a_id <= 0) return -1;
 
-    DbProvince provs[128];
+    DbProvince provs[256];
     int pcount = 0;
-    DbNeighbor nbrs[512];
+    DbNeighbor nbrs[1024];
     int ncount = 0;
-    if (db_load_provinces(db, provs, 128, &pcount) != 0 ||
-        db_load_neighbors(db, nbrs, 512, &ncount) != 0) {
+    if (db_load_provinces(db, provs, 256, &pcount) != 0 ||
+        db_load_neighbors(db, nbrs, 1024, &ncount) != 0) {
         return -1;
     }
 
@@ -1952,6 +2206,7 @@ static int step_economy_and_production(HoIDB *db,
         }
 
         
+        bool food_recovering = false;
         if (econ.food_stock <= 0.001) {
             n->food_deficit_days += 1;
             int capped_days = n->food_deficit_days < 20 ? n->food_deficit_days : 20;
@@ -1961,9 +2216,10 @@ static int step_economy_and_production(HoIDB *db,
                 n->food_deficit_days = 0;
             } else if (n->food_deficit_days > 0) {
                 n->food_deficit_days -= 1;
+                food_recovering = true;
             }
-            if (econ.food_stock >= 100.0 && n->morale < n->resolve_base) {
-                n->morale += 0.05;
+            if (n->morale < n->resolve_base) {
+                n->morale += 0.5;
                 if (n->morale > n->resolve_base) n->morale = n->resolve_base;
             }
         }
@@ -2001,7 +2257,17 @@ static int step_economy_and_production(HoIDB *db,
         double s_delta = (target_stab - n->stability) * 0.02;
         if (s_delta > 0.20) s_delta = 0.20;
         if (s_delta < -0.35) s_delta = -0.35;
+        if (food_recovering && s_delta < 0.0) {
+            s_delta = 0.0;
+        }
         n->stability += s_delta;
+        if (food_recovering && n->stability < 100.0) {
+            n->stability += 0.5;
+            if (n->stability > 100.0) n->stability = 100.0;
+        } else if (econ.food_stock > 0.001 && food_net >= 0.0 && n->stability < 65.0) {
+            n->stability += 0.5;
+            if (n->stability > 65.0) n->stability = 65.0;
+        }
         if (n->stability < 0.0) n->stability = 0.0;
         if (n->stability > 100.0) n->stability = 100.0;
 
@@ -2325,10 +2591,49 @@ static int step_ai_orders(HoIDB *db,
     for (int ni = 0; ni < nation_count; ni++) {
         if (nations[ni].is_player) continue;
 
-        DbFrontlineEdge edges[128];
+        DbFrontlineEdge edges[256];
         int edge_count = 0;
-        if (db_load_frontline(db, nations[ni].id, edges, 128, &edge_count) != 0 || edge_count == 0) {
+        if (db_load_frontline(db, nations[ni].id, edges, 256, &edge_count) != 0 || edge_count == 0) {
             continue;
+        }
+
+        int leaving_from[256];
+        memset(leaving_from, 0, sizeof(leaving_from));
+        int friendly_in_prov[256];
+        memset(friendly_in_prov, 0, sizeof(friendly_in_prov));
+        int enemy_adj_prov[256];
+        memset(enemy_adj_prov, 0, sizeof(enemy_adj_prov));
+
+        for (int u = 0; u < unit_count; u++) {
+            if (units[u].nation_id != nations[ni].id || units[u].is_encircled) continue;
+            int pi = find_province_idx(provs, prov_count, units[u].province_id);
+            if (pi >= 0 && pi < 256) {
+                friendly_in_prov[pi]++;
+                if (units[u].target_province_id > 0) {
+                    leaving_from[pi]++;
+                }
+            }
+        }
+        for (int e = 0; e < edge_count; e++) {
+            int pi = find_province_idx(provs, prov_count, edges[e].province_id);
+            if (pi >= 0 && pi < 256 && edges[e].enemy_units > 0) {
+                if (edges[e].enemy_units > enemy_adj_prov[pi]) {
+                    enemy_adj_prov[pi] = edges[e].enemy_units;
+                }
+            }
+        }
+
+        int cap_id = nations[ni].capital_province_id;
+        int cap_idx = find_province_idx(provs, prov_count, cap_id);
+        int cap_threatened = 0;
+        int cap_enemy = 0;
+        if (cap_idx >= 0 && provs[cap_idx].controller_id == nations[ni].id) {
+            for (int e = 0; e < edge_count; e++) {
+                if (edges[e].province_id == cap_id && edges[e].enemy_units > 0) {
+                    cap_threatened = 1;
+                    if (edges[e].enemy_units > cap_enemy) cap_enemy = edges[e].enemy_units;
+                }
+            }
         }
 
         for (int u = 0; u < unit_count; u++) {
@@ -2342,22 +2647,12 @@ static int step_ai_orders(HoIDB *db,
                 continue;
             }
 
-            int cap_id = nations[ni].capital_province_id;
-            int cap_idx = find_province_idx(provs, prov_count, cap_id);
-            int cap_threatened = 0;
-            int cap_friendly = 0;
-            int cap_enemy = 0;
-            if (cap_idx >= 0 && provs[cap_idx].controller_id == nations[ni].id) {
-                for (int e = 0; e < edge_count; e++) {
-                    if (edges[e].province_id == cap_id && edges[e].enemy_units > 0) {
-                        cap_threatened = 1;
-                        cap_friendly = edges[e].friendly_units;
-                        if (edges[e].enemy_units > cap_enemy) cap_enemy = edges[e].enemy_units;
-                    }
-                }
-            }
+            int u_pidx = find_province_idx(provs, prov_count, units[u].province_id);
+            int staying_here = (u_pidx >= 0 && u_pidx < 256)
+                ? (friendly_in_prov[u_pidx] - leaving_from[u_pidx])
+                : 0;
 
-            if (cap_threatened && units[u].province_id == cap_id && cap_friendly <= cap_enemy + 1) {
+            if (cap_threatened && units[u].province_id == cap_id && staying_here <= cap_enemy + 1) {
                 continue;
             }
 
@@ -2373,8 +2668,24 @@ static int step_ai_orders(HoIDB *db,
             int best_score = 9999;
             if (cap_threatened && units[u].province_id != cap_id &&
                 are_neighbors_mem(neighbors, neighbor_count, units[u].province_id, cap_id)) {
-                best_target = cap_id;
+                if (!(on_frontline && u_pidx >= 0 && enemy_adj_prov[u_pidx] > 0 && staying_here <= 1)) {
+                    best_target = cap_id;
+                } else {
+                    int cap_staying = (cap_idx >= 0 && cap_idx < 256)
+                        ? (friendly_in_prov[cap_idx] - leaving_from[cap_idx])
+                        : 0;
+                    if (cap_staying == 0) {
+                        best_target = cap_id;
+                    }
+                }
             } else if (on_frontline) {
+                bool must_hold_border = (u_pidx >= 0 && u_pidx < 256 &&
+                                         enemy_adj_prov[u_pidx] > 0 &&
+                                         staying_here <= 1);
+                if (must_hold_border) {
+                    continue;
+                }
+
                 double atk_power = 0.0;
                 for (int k = 0; k < unit_count; k++) {
                     if (units[k].nation_id != nations[ni].id ||
@@ -2425,20 +2736,37 @@ static int step_ai_orders(HoIDB *db,
             }
 
             if (best_target == 0 && !on_frontline) {
+                int best_gap_target = 0;
+                int best_gap_enemy = -1;
                 for (int e = 0; e < edge_count; e++) {
                     if (are_neighbors_mem(neighbors, neighbor_count, units[u].province_id, edges[e].province_id)) {
                         int pi = find_province_idx(provs, prov_count, edges[e].province_id);
                         if (pi >= 0 && provs[pi].controller_id == nations[ni].id) {
-                            best_target = edges[e].province_id;
-                            break;
+                            int fp = (pi < 256) ? friendly_in_prov[pi] : edges[e].friendly_units;
+                            if (fp == 0 && edges[e].enemy_units > best_gap_enemy) {
+                                best_gap_enemy = edges[e].enemy_units;
+                                best_gap_target = edges[e].province_id;
+                            } else if (best_target == 0) {
+                                best_target = edges[e].province_id;
+                            }
                         }
                     }
+                }
+                if (best_gap_target > 0) {
+                    best_target = best_gap_target;
                 }
             }
 
             if (best_target > 0) {
                 units[u].target_province_id = best_target;
                 units[u].move_progress = 0.0;
+                if (u_pidx >= 0 && u_pidx < 256) {
+                    leaving_from[u_pidx]++;
+                }
+                int dst_idx = find_province_idx(provs, prov_count, best_target);
+                if (dst_idx >= 0 && dst_idx < 256 && provs[dst_idx].controller_id == nations[ni].id) {
+                    friendly_in_prov[dst_idx]++;
+                }
                 sqlite3_reset(stmt_set);
                 sqlite3_bind_int(stmt_set, 1, best_target);
                 sqlite3_bind_int(stmt_set, 2, units[u].id);
@@ -2461,12 +2789,12 @@ static int front_path_len(const DbProvince *provs,
                           int dst_prov_id) {
     if (src_prov_id == dst_prov_id) return 0;
     if (are_neighbors_mem(neighbors, neighbor_count, src_prov_id, dst_prov_id)) return 1;
-    int path[128];
+    int path[256];
     int plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
-                             nation_id, passable, src_prov_id, dst_prov_id, true, path, 128);
+                             nation_id, passable, src_prov_id, dst_prov_id, true, path, 256);
     if (plen > 0) return plen;
     plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
-                         nation_id, passable, src_prov_id, dst_prov_id, false, path, 128);
+                         nation_id, passable, src_prov_id, dst_prov_id, false, path, 256);
     if (plen > 0) return plen + 1000;
     return -1;
 }
@@ -2485,14 +2813,14 @@ static int distribute_army_to_frontline_core(HoIDB *db,
         return -1;
     }
 
-    DbProvince provs[128];
+    DbProvince provs[256];
     int prov_count = 0;
-    DbNeighbor neighbors[512];
+    DbNeighbor neighbors[1024];
     int neighbor_count = 0;
     DbUnit units[512];
     int unit_count = 0;
-    if (db_load_provinces(db, provs, 128, &prov_count) != 0 ||
-        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0 ||
+    if (db_load_provinces(db, provs, 256, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 1024, &neighbor_count) != 0 ||
         db_load_units(db, units, 512, &unit_count) != 0) {
         if (msg && msg_len > 0) {
             snprintf(msg, (size_t)msg_len, "%s", et("Failed to load map data", "Ошибка загрузки данных карты"));
@@ -2500,7 +2828,7 @@ static int distribute_army_to_frontline_core(HoIDB *db,
         return -1;
     }
 
-    int front_provs[128];
+    int front_provs[256];
     int front_count = 0;
     for (int i = 0; i < neighbor_count; i++) {
         int pa = find_province_idx(provs, prov_count, neighbors[i].province_a_id);
@@ -2522,7 +2850,7 @@ static int distribute_army_to_frontline_core(HoIDB *db,
                 break;
             }
         }
-        if (!dup && front_count < 128) {
+        if (!dup && front_count < 256) {
             front_provs[front_count++] = cand;
         }
     }
@@ -2554,10 +2882,10 @@ static int distribute_army_to_frontline_core(HoIDB *db,
         return 0;
     }
 
-    bool passable[128];
+    bool passable[256];
     build_passable_mask(db, nation_id, provs, prov_count, passable);
 
-    int prov_assigned[128];
+    int prov_assigned[256];
     memset(prov_assigned, 0, sizeof(prov_assigned));
     int unit_assigned_f[512];
     for (int i = 0; i < army_unit_count; i++) {
@@ -2686,14 +3014,14 @@ int engine_advance_army_frontline(HoIDB *db,
         return -1;
     }
 
-    DbProvince provs[128];
+    DbProvince provs[256];
     int prov_count = 0;
-    DbNeighbor neighbors[512];
+    DbNeighbor neighbors[1024];
     int neighbor_count = 0;
     DbUnit units[512];
     int unit_count = 0;
-    if (db_load_provinces(db, provs, 128, &prov_count) != 0 ||
-        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0 ||
+    if (db_load_provinces(db, provs, 256, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 1024, &neighbor_count) != 0 ||
         db_load_units(db, units, 512, &unit_count) != 0) {
         if (msg && msg_len > 0) {
             snprintf(msg, (size_t)msg_len, "%s", et("Failed to load map data", "Ошибка загрузки данных карты"));
@@ -2701,7 +3029,7 @@ int engine_advance_army_frontline(HoIDB *db,
         return -1;
     }
 
-    int front_provs[128];
+    int front_provs[256];
     int front_count = 0;
     for (int i = 0; i < neighbor_count; i++) {
         int pa = find_province_idx(provs, prov_count, neighbors[i].province_a_id);
@@ -2723,7 +3051,7 @@ int engine_advance_army_frontline(HoIDB *db,
                 break;
             }
         }
-        if (!dup && front_count < 128) {
+        if (!dup && front_count < 256) {
             front_provs[front_count++] = cand;
         }
     }
@@ -2735,7 +3063,7 @@ int engine_advance_army_frontline(HoIDB *db,
         return 0;
     }
 
-    bool passable[128];
+    bool passable[256];
     build_passable_mask(db, nation_id, provs, prov_count, passable);
 
     int ordered = 0;
@@ -2817,16 +3145,16 @@ int engine_advance_army_frontline(HoIDB *db,
 
         int best_dest = 0;
         int best_len = 9999;
-        int path[128];
+        int path[256];
         for (int f = 0; f < front_count; f++) {
             if (front_provs[f] == src_prov) continue;
             int plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
                                      nation_id, passable, src_prov, front_provs[f],
-                                     true, path, 128);
+                                     true, path, 256);
             if (plen <= 0) {
                 plen = find_path_bfs(provs, prov_count, neighbors, neighbor_count,
                                      nation_id, passable, src_prov, front_provs[f],
-                                     false, path, 128);
+                                     false, path, 256);
             }
             if (plen > 0 && plen < best_len) {
                 best_len = plen;
@@ -3011,9 +3339,9 @@ int engine_enact_decision(HoIDB *db,
         return -1;
     }
 
-    DbNation nations[32];
+    DbNation nations[64];
     int ncount = 0;
-    if (db_load_nations(db, nations, 32, &ncount) != 0) {
+    if (db_load_nations(db, nations, 64, &ncount) != 0) {
         return -1;
     }
     int ni = find_nation_idx(nations, ncount, nation_id);
@@ -3080,9 +3408,9 @@ int engine_set_embargo(HoIDB *db,
         return -1;
     }
 
-    DbNation nations[32];
+    DbNation nations[64];
     int ncount = 0;
-    if (db_load_nations(db, nations, 32, &ncount) != 0) {
+    if (db_load_nations(db, nations, 64, &ncount) != 0) {
         return -1;
     }
     int ii = find_nation_idx(nations, ncount, issuer_id);
@@ -3282,9 +3610,9 @@ static void step_ai_diplomacy(HoIDB *db,
     }
 
     sqlite3 *conn = db_raw_handle(db);
-    int limit = nation_count < 32 ? nation_count : 32;
-    bool alive[32];
-    double threat[32];
+    int limit = nation_count < 64 ? nation_count : 64;
+    bool alive[64];
+    double threat[64];
     bool has_high_threat = false;
 
     for (int i = 0; i < limit; i++) {
@@ -3331,51 +3659,76 @@ static void step_ai_diplomacy(HoIDB *db,
     }
 
     if (has_high_threat) {
+        bool has_alliance[64];
+        for (int i = 0; i < limit; i++) {
+            has_alliance[i] = false;
+            if (!alive[i]) continue;
+            sqlite3_stmt *sa = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "SELECT COUNT(*) FROM diplomacy "
+                    "WHERE relation_type = 'ALLIANCE' AND (nation_a_id = ?1 OR nation_b_id = ?1);",
+                    -1, &sa, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sa, 1, nations[i].id);
+                if (sqlite3_step(sa) == SQLITE_ROW && sqlite3_column_int(sa, 0) > 0) {
+                    has_alliance[i] = true;
+                }
+                sqlite3_finalize(sa);
+            }
+        }
+
         bool allied_one = false;
-        for (int i = 0; i < limit && !allied_one; i++) {
-            if (nations[i].is_player || !alive[i] || threat[i] >= 45.0) continue;
-            for (int j = i + 1; j < limit && !allied_one; j++) {
-                if (nations[j].is_player || !alive[j] || threat[j] >= 45.0) continue;
+        for (int pass = 0; pass < 2 && !allied_one; pass++) {
+            for (int i = 0; i < limit && !allied_one; i++) {
+                if (nations[i].is_player || !alive[i] || threat[i] >= 45.0) continue;
+                for (int j = i + 1; j < limit && !allied_one; j++) {
+                    if (nations[j].is_player || !alive[j] || threat[j] >= 45.0) continue;
+                    if (pass == 0 && (has_alliance[i] == has_alliance[j])) continue;
 
-                int a = nations[i].id < nations[j].id ? nations[i].id : nations[j].id;
-                int b = nations[i].id < nations[j].id ? nations[j].id : nations[i].id;
-                char rel[16] = {0};
-                int opinion = 0;
+                    int a = nations[i].id < nations[j].id ? nations[i].id : nations[j].id;
+                    int b = nations[i].id < nations[j].id ? nations[j].id : nations[i].id;
+                    char rel[16] = {0};
+                    int opinion = 0;
 
-                sqlite3_stmt *sd = NULL;
-                if (sqlite3_prepare_v2(conn,
-                        "SELECT relation_type, opinion FROM diplomacy "
-                        "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
-                        -1, &sd, NULL) == SQLITE_OK) {
-                    sqlite3_bind_int(sd, 1, a);
-                    sqlite3_bind_int(sd, 2, b);
-                    if (sqlite3_step(sd) == SQLITE_ROW) {
-                        const unsigned char *rt = sqlite3_column_text(sd, 0);
-                        if (rt) snprintf(rel, sizeof(rel), "%s", (const char *)rt);
-                        opinion = sqlite3_column_int(sd, 1);
+                    sqlite3_stmt *sd = NULL;
+                    if (sqlite3_prepare_v2(conn,
+                            "SELECT relation_type, opinion FROM diplomacy "
+                            "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
+                            -1, &sd, NULL) == SQLITE_OK) {
+                        sqlite3_bind_int(sd, 1, a);
+                        sqlite3_bind_int(sd, 2, b);
+                        if (sqlite3_step(sd) == SQLITE_ROW) {
+                            const unsigned char *rt = sqlite3_column_text(sd, 0);
+                            if (rt) snprintf(rel, sizeof(rel), "%s", (const char *)rt);
+                            opinion = sqlite3_column_int(sd, 1);
+                        }
+                        sqlite3_finalize(sd);
                     }
-                    sqlite3_finalize(sd);
-                }
 
-                if (strcmp(rel, "WAR") == 0 || strcmp(rel, "ALLIANCE") == 0 || opinion < 20) {
-                    continue;
-                }
-
-                sqlite3_stmt *su = NULL;
-                if (sqlite3_prepare_v2(conn,
-                        "UPDATE diplomacy SET relation_type = 'ALLIANCE', opinion = MAX(opinion, 75) "
-                        "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
-                        -1, &su, NULL) == SQLITE_OK) {
-                    sqlite3_bind_int(su, 1, a);
-                    sqlite3_bind_int(su, 2, b);
-                    if (sqlite3_step(su) == SQLITE_DONE) {
-                        allied_one = true;
-                        char desc[192];
-                        snprintf(desc, sizeof(desc), "%s formed a defensive alliance with %s.",
-                                 nations[i].name, nations[j].name);
-                        log_event(db, "ALLIANCE", desc);
+                    if (strcmp(rel, "WAR") == 0 || strcmp(rel, "ALLIANCE") == 0 || opinion < 20) {
+                        continue;
                     }
-                    sqlite3_finalize(su);
+
+                    sqlite3_stmt *su = NULL;
+                    if (sqlite3_prepare_v2(conn,
+                            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+                            "VALUES (?1, ?2, 'ALLIANCE', 75) "
+                            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
+                            "relation_type = 'ALLIANCE', opinion = MAX(diplomacy.opinion, 75);",
+                            -1, &su, NULL) == SQLITE_OK) {
+                        sqlite3_bind_int(su, 1, a);
+                        sqlite3_bind_int(su, 2, b);
+                        if (sqlite3_step(su) == SQLITE_DONE) {
+                            allied_one = true;
+                            char desc[192];
+                            snprintf(desc, sizeof(desc), "%s formed a defensive alliance with %s.",
+                                     nations[i].name, nations[j].name);
+                            log_event(db, "ALLIANCE", desc);
+                        }
+                        sqlite3_finalize(su);
+                        if (allied_one) {
+                            sync_alliance_bloc(db, nations[i].id, nations[j].id);
+                        }
+                    }
                 }
             }
         }
@@ -3566,22 +3919,25 @@ static void step_ai_training(HoIDB *db,
         return;
     }
 
-    int plains_count = 0;
-    int forest_count = 0;
+    int food_yield = 0;
     int prov_count = 0;
     sqlite3_stmt *s_food = NULL;
     if (sqlite3_prepare_v2(conn,
             "SELECT "
-            "  COALESCE(SUM(CASE WHEN terrain = 'PLAINS' THEN 1 ELSE 0 END), 0), "
-            "  COALESCE(SUM(CASE WHEN terrain = 'FOREST' THEN 1 ELSE 0 END), 0), "
+            "  COALESCE(SUM(CASE terrain "
+            "    WHEN 'PLAINS' THEN 7 "
+            "    WHEN 'HILLS' THEN 5 "
+            "    WHEN 'FOREST' THEN 4 "
+            "    WHEN 'URBAN' THEN 3 "
+            "    WHEN 'MARSH' THEN 3 "
+            "    ELSE 3 END), 0), "
             "  COUNT(*) "
             "FROM provinces WHERE controller_id = ?1;",
             -1, &s_food, NULL) == SQLITE_OK) {
         sqlite3_bind_int(s_food, 1, nation->id);
         if (sqlite3_step(s_food) == SQLITE_ROW) {
-            plains_count = sqlite3_column_int(s_food, 0);
-            forest_count = sqlite3_column_int(s_food, 1);
-            prov_count = sqlite3_column_int(s_food, 2);
+            food_yield = sqlite3_column_int(s_food, 0);
+            prov_count = sqlite3_column_int(s_food, 1);
         }
         sqlite3_finalize(s_food);
     }
@@ -3590,7 +3946,7 @@ static void step_ai_training(HoIDB *db,
         return;
     }
 
-    double food_prod = (double)(plains_count * 4 + forest_count * 1 + prov_count * 2);
+    double food_prod = (double)food_yield;
     double food_base_mp = init_mp > 0 ? (double)init_mp : (double)(cur_mp > 0 ? cur_mp : 0);
     double civ_food_use = food_base_mp / 100000.0;
     if (db_get_nation_decision_active(conn, nation->id, "CIVILIAN_RATION") == 1) {
@@ -3634,12 +3990,12 @@ static void step_ai_training(HoIDB *db,
         }
         sqlite3_finalize(s_cnt);
     }
-    int total_after = cur_units + cur_training + 1;
-    double projected_food_net = food_prod - civ_food_use - (double)total_after * 1.0;
-    double projected_upkeep = (double)total_after * 3.0;
-    if (cur_units + cur_training >= target_cap ||
-        projected_food_net < 0.0 ||
-        (double)econ->budget_income - projected_upkeep < 0.0) {
+    int max_parallel = econ->factories_mil / 6;
+    if (max_parallel < 1) max_parallel = 1;
+    if (max_parallel > 4) max_parallel = 4;
+
+    int to_queue = max_parallel - cur_training;
+    if (to_queue <= 0) {
         return;
     }
 
@@ -3649,39 +4005,72 @@ static void step_ai_training(HoIDB *db,
         return;
     }
 
-    int chosen_id = 0;
-    for (int i = 0; i < tcount; i++) {
-        if (tpls[i].req_tank > 0 &&
-            stock.tanks >= (double)tpls[i].req_tank * 2.0 &&
-            stock.trucks >= (double)tpls[i].req_truck * 1.5 &&
-            stock.inf_kit >= 1200.0 + (double)tpls[i].req_inf_kit) {
-            chosen_id = tpls[i].id;
+    while (to_queue > 0) {
+        int total_after = cur_units + cur_training + 1;
+        double projected_food_net = food_prod - civ_food_use - (double)total_after * 1.0;
+        double projected_upkeep = (double)total_after * 3.0;
+        if (cur_units + cur_training >= target_cap ||
+            projected_food_net < 0.0 ||
+            (double)econ->budget_income - projected_upkeep < 0.0) {
             break;
         }
-    }
-    if (chosen_id == 0) {
+
+        if (sqlite3_prepare_v2(conn,
+                "SELECT manpower, initial_manpower FROM nations WHERE id = ?1;",
+                -1, &s_mp, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_mp, 1, nation->id);
+            if (sqlite3_step(s_mp) == SQLITE_ROW) {
+                cur_mp = sqlite3_column_int(s_mp, 0);
+                init_mp = sqlite3_column_int(s_mp, 1);
+            }
+            sqlite3_finalize(s_mp);
+        }
+        if (cur_mp < 10000 || (double)cur_mp < (double)init_mp * 0.30) {
+            break;
+        }
+
+        if (db_get_equipment_stock(db, nation->id, &stock) != 0 || stock.inf_kit < 1200.0) {
+            break;
+        }
+
+        int chosen_id = 0;
         for (int i = 0; i < tcount; i++) {
-            if (tpls[i].req_tank == 0 && tpls[i].req_truck > 0 &&
-                stock.trucks >= (double)tpls[i].req_truck * 2.0 &&
+            if (tpls[i].req_tank > 0 &&
+                stock.tanks >= (double)tpls[i].req_tank * 2.0 &&
+                stock.trucks >= (double)tpls[i].req_truck * 1.5 &&
                 stock.inf_kit >= 1200.0 + (double)tpls[i].req_inf_kit) {
                 chosen_id = tpls[i].id;
                 break;
             }
         }
-    }
-    if (chosen_id == 0) {
-        for (int i = 0; i < tcount; i++) {
-            if (tpls[i].req_tank == 0 && tpls[i].req_truck == 0) {
-                chosen_id = tpls[i].id;
-                break;
+        if (chosen_id == 0) {
+            for (int i = 0; i < tcount; i++) {
+                if (tpls[i].req_tank == 0 && tpls[i].req_truck > 0 &&
+                    stock.trucks >= (double)tpls[i].req_truck * 2.0 &&
+                    stock.inf_kit >= 1200.0 + (double)tpls[i].req_inf_kit) {
+                    chosen_id = tpls[i].id;
+                    break;
+                }
             }
         }
-    }
-    if (chosen_id == 0) {
-        chosen_id = tpls[0].id;
-    }
+        if (chosen_id == 0) {
+            for (int i = 0; i < tcount; i++) {
+                if (tpls[i].req_tank == 0 && tpls[i].req_truck == 0) {
+                    chosen_id = tpls[i].id;
+                    break;
+                }
+            }
+        }
+        if (chosen_id == 0) {
+            chosen_id = tpls[0].id;
+        }
 
-    queue_training_core(db, nation->id, chosen_id, nation->capital_province_id, false, NULL, 0);
+        if (queue_training_core(db, nation->id, chosen_id, nation->capital_province_id, false, NULL, 0) != 0) {
+            break;
+        }
+        cur_training++;
+        to_queue--;
+    }
 }
 
 static void step_ai_deploy_ready(HoIDB *db,
@@ -3751,7 +4140,159 @@ static void step_ai_deploy_ready(HoIDB *db,
     }
 }
 
+typedef struct {
+    int target_nid;
+    int border_provs;
+    int enemy_units_near;
+    int touches_capital;
+    double score;
+    int is_war;
+} AiFrontTarget;
+
+static int count_shared_border_provs(const DbProvince *provs,
+                                     int prov_count,
+                                     const DbNeighbor *neighbors,
+                                     int neighbor_count,
+                                     int nation_id,
+                                     int target_nid,
+                                     int capital_prov_id,
+                                     int *out_front_provs,
+                                     int max_front_provs,
+                                     int *out_touches_capital) {
+    int cnt = 0;
+    int touches_cap = 0;
+    for (int i = 0; i < neighbor_count; i++) {
+        int pa = find_province_idx(provs, prov_count, neighbors[i].province_a_id);
+        int pb = find_province_idx(provs, prov_count, neighbors[i].province_b_id);
+        if (pa < 0 || pb < 0) continue;
+
+        int cand = 0;
+        if (provs[pa].controller_id == nation_id && provs[pb].controller_id == target_nid) {
+            cand = provs[pa].id;
+        } else if (provs[pb].controller_id == nation_id && provs[pa].controller_id == target_nid) {
+            cand = provs[pb].id;
+        }
+        if (cand <= 0) continue;
+        if (cand == capital_prov_id) touches_cap = 1;
+
+        bool dup = false;
+        for (int k = 0; k < cnt; k++) {
+            if (out_front_provs[k] == cand) {
+                dup = true;
+                break;
+            }
+        }
+        if (!dup && cnt < max_front_provs) {
+            out_front_provs[cnt++] = cand;
+        }
+    }
+    if (out_touches_capital) *out_touches_capital = touches_cap;
+    return cnt;
+}
+
+static void step_ai_capital_defense(HoIDB *db,
+                                    const DbNation *nations,
+                                    int nation_count,
+                                    const DbProvince *provs,
+                                    int prov_count,
+                                    const DbNeighbor *neighbors,
+                                    int neighbor_count,
+                                    DbUnit *units,
+                                    int unit_count) {
+    sqlite3 *conn = db_raw_handle(db);
+    for (int ni = 0; ni < nation_count; ni++) {
+        if (nations[ni].is_player) continue;
+        int nid = nations[ni].id;
+        if (!is_nation_at_war(conn, nid)) continue;
+
+        int cap_id = nations[ni].capital_province_id;
+        int cap_idx = find_province_idx(provs, prov_count, cap_id);
+        if (cap_idx < 0 || provs[cap_idx].controller_id != nid) continue;
+
+        int cap_defenders = 0;
+        for (int u = 0; u < unit_count; u++) {
+            if (units[u].nation_id != nid || units[u].is_encircled) continue;
+            if (units[u].province_id == cap_id || units[u].target_province_id == cap_id) {
+                cap_defenders++;
+            }
+        }
+        if (cap_defenders > 0) continue;
+
+        bool enemy_near = false;
+        for (int i = 0; i < neighbor_count && !enemy_near; i++) {
+            int adj = 0;
+            if (neighbors[i].province_a_id == cap_id) adj = neighbors[i].province_b_id;
+            else if (neighbors[i].province_b_id == cap_id) adj = neighbors[i].province_a_id;
+            if (adj <= 0) continue;
+            int adj_idx = find_province_idx(provs, prov_count, adj);
+            if (adj_idx < 0) continue;
+
+            char rel[16] = {0};
+            if (provs[adj_idx].controller_id != nid &&
+                db_get_diplomacy_relation(db, nid, provs[adj_idx].controller_id, rel, sizeof(rel)) == 0 &&
+                strcmp(rel, "WAR") == 0) {
+                enemy_near = true;
+                break;
+            }
+            for (int u = 0; u < unit_count; u++) {
+                if (units[u].province_id == adj && units[u].nation_id != nid) {
+                    if (db_get_diplomacy_relation(db, nid, units[u].nation_id, rel, sizeof(rel)) == 0 &&
+                        strcmp(rel, "WAR") == 0) {
+                        enemy_near = true;
+                        break;
+                    }
+                }
+            }
+            if (!enemy_near && provs[adj_idx].controller_id == nid) {
+                for (int j = 0; j < neighbor_count && !enemy_near; j++) {
+                    int adj2 = 0;
+                    if (neighbors[j].province_a_id == adj) adj2 = neighbors[j].province_b_id;
+                    else if (neighbors[j].province_b_id == adj) adj2 = neighbors[j].province_a_id;
+                    if (adj2 <= 0 || adj2 == cap_id) continue;
+                    for (int u = 0; u < unit_count; u++) {
+                        if (units[u].province_id == adj2 && units[u].nation_id != nid) {
+                            if (db_get_diplomacy_relation(db, nid, units[u].nation_id, rel, sizeof(rel)) == 0 &&
+                                strcmp(rel, "WAR") == 0) {
+                                enemy_near = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (!enemy_near) continue;
+
+        bool passable[256];
+        build_passable_mask(db, nid, provs, prov_count, passable);
+
+        int best_u = -1;
+        int best_dist = 999999;
+        for (int u = 0; u < unit_count; u++) {
+            if (units[u].nation_id != nid || units[u].is_encircled || units[u].province_id == cap_id) {
+                continue;
+            }
+            int d = front_path_len(provs, prov_count, neighbors, neighbor_count,
+                                   nid, passable, units[u].province_id, cap_id);
+            if (d < 0) continue;
+            if (units[u].target_province_id > 0) d += 1;
+            if (d < best_dist) {
+                best_dist = d;
+                best_u = u;
+            }
+        }
+        if (best_u >= 0) {
+            int uid = units[best_u].id;
+            if (issue_move_order_core(db, nid, &uid, 1, cap_id, NULL, 0, false) == 0) {
+                units[best_u].target_province_id = cap_id;
+                units[best_u].move_progress = 0.0;
+            }
+        }
+    }
+}
+
 static void step_ai_armies(HoIDB *db,
+                           int game_day,
                            const DbNation *nations,
                            int nation_count,
                            const DbProvince *provs,
@@ -3761,9 +4302,9 @@ static void step_ai_armies(HoIDB *db,
                            DbUnit *units,
                            int unit_count) {
     sqlite3 *conn = db_raw_handle(db);
-    int limit = nation_count < 32 ? nation_count : 32;
-    double threat[32];
-    bool alive[32];
+    int limit = nation_count < 64 ? nation_count : 64;
+    double threat[64];
+    bool alive[64];
     for (int i = 0; i < limit; i++) {
         threat[i] = 0.0;
         alive[i] = false;
@@ -3789,84 +4330,34 @@ static void step_ai_armies(HoIDB *db,
         if (nations[ni].is_player || !alive[ni]) continue;
         int nid = nations[ni].id;
 
-        int free_uids[256];
+        int usable_idx[256];
+        int usable_cnt = 0;
         int free_cnt = 0;
-        for (int u = 0; u < unit_count && free_cnt < 256; u++) {
-            if (units[u].nation_id == nid && units[u].army_id == 0) {
-                free_uids[free_cnt++] = units[u].id;
-            }
-        }
-
-        DbArmy armies[32];
-        int acnt = 0;
-        db_load_armies(conn, nid, armies, 32, &acnt);
-
-        int army_id = 0;
-        if (free_cnt > 0) {
-            if (acnt > 0) {
-                army_id = armies[0].id;
-            } else {
-                char aname[64];
-                snprintf(aname, sizeof(aname), "%s Army", nations[ni].tag);
-                const char *acolor = nations[ni].color_hex[0] ? nations[ni].color_hex : "#C94A38";
-                if (db_create_army(conn, nid, aname, acolor, &army_id) == 0 && army_id > 0) {
-                    db_load_armies(conn, nid, armies, 32, &acnt);
+        for (int u = 0; u < unit_count && usable_cnt < 256; u++) {
+            if (units[u].nation_id == nid) {
+                if (units[u].army_id == 0) free_cnt++;
+                if (!units[u].is_encircled) {
+                    usable_idx[usable_cnt++] = u;
                 }
             }
-            if (army_id > 0) {
-                int ai_idx = find_army_idx(armies, acnt, army_id);
-                if (ai_idx >= 0 && armies[ai_idx].commander_id <= 0) {
-                    DbCommander cmds[16];
-                    int ccnt = 0;
-                    if (db_load_commanders(conn, nid, cmds, 16, &ccnt) == 0) {
-                        for (int ci = 0; ci < ccnt; ci++) {
-                            bool used = false;
-                            for (int aj = 0; aj < acnt; aj++) {
-                                if (armies[aj].commander_id == cmds[ci].id) {
-                                    used = true;
-                                    break;
-                                }
-                            }
-                            if (!used) {
-                                db_assign_army_commander(conn, nid, army_id, cmds[ci].id);
-                                break;
-                            }
-                        }
-                    }
-                }
-                db_assign_units_to_army(conn, nid, free_uids, free_cnt, army_id);
-                for (int u = 0; u < unit_count; u++) {
-                    if (units[u].nation_id == nid && units[u].army_id == 0) {
-                        units[u].army_id = army_id;
-                    }
-                }
-            }
-        } else if (acnt > 0) {
-            army_id = armies[0].id;
         }
+        if (usable_cnt == 0 && free_cnt == 0) continue;
 
-        if (army_id <= 0) continue;
+        AiFrontTarget war_targets[16];
+        int war_cnt = 0;
+        AiFrontTarget threat_targets[16];
+        int threat_cnt = 0;
+        bool is_ger_prep = (strcmp(nations[ni].tag, "GER") == 0 && game_day < 244);
 
-        DbArmyFrontline fls[32];
-        int fl_cnt = 0;
-        db_load_army_frontlines(conn, nid, fls, 32, &fl_cnt);
-        bool has_fl = false;
-        for (int fi = 0; fi < fl_cnt; fi++) {
-            if (fls[fi].army_id == army_id && fls[fi].target_nation_id > 0) {
-                has_fl = true;
-                break;
-            }
-        }
-        if (has_fl) continue;
-
-        int war_target = 0;
-        int threat_target = 0;
-        double best_threat = 0.0;
         for (int j = 0; j < limit; j++) {
             if (j == ni || !alive[j]) continue;
-            if (!are_nations_neighbors(provs, prov_count, neighbors, neighbor_count, nid, nations[j].id)) {
-                continue;
-            }
+            int tmp_fp[64];
+            int touches_cap = 0;
+            int bprovs = count_shared_border_provs(provs, prov_count, neighbors, neighbor_count,
+                                                   nid, nations[j].id, nations[ni].capital_province_id,
+                                                   tmp_fp, 64, &touches_cap);
+            if (bprovs == 0) continue;
+
             int a = nid < nations[j].id ? nid : nations[j].id;
             int b = nid < nations[j].id ? nations[j].id : nid;
             char rel[16] = "NEUTRAL";
@@ -3885,33 +4376,337 @@ static void step_ai_armies(HoIDB *db,
                 }
                 sqlite3_finalize(sd);
             }
-            if (strcmp(rel, "WAR") == 0) {
-                if (war_target == 0) war_target = nations[j].id;
-            } else if (strcmp(rel, "ALLIANCE") != 0 && op < 20 && threat[j] > best_threat) {
-                best_threat = threat[j];
-                threat_target = nations[j].id;
+
+            int enemy_near = 0;
+            for (int u = 0; u < unit_count; u++) {
+                if (units[u].nation_id != nations[j].id) continue;
+                for (int k = 0; k < bprovs; k++) {
+                    if (are_neighbors_mem(neighbors, neighbor_count, tmp_fp[k], units[u].province_id)) {
+                        enemy_near++;
+                        break;
+                    }
+                }
+            }
+
+            if (strcmp(rel, "WAR") == 0 && war_cnt < 16) {
+                war_targets[war_cnt].target_nid = nations[j].id;
+                war_targets[war_cnt].border_provs = bprovs;
+                war_targets[war_cnt].enemy_units_near = enemy_near;
+                war_targets[war_cnt].touches_capital = touches_cap;
+                war_targets[war_cnt].is_war = 1;
+                war_targets[war_cnt].score = (double)(touches_cap * 1000 + enemy_near * 20 + bprovs * 5);
+                war_cnt++;
+            } else if (strcmp(rel, "ALLIANCE") != 0 && threat_cnt < 16) {
+                double sc = threat[j] + (op < 0 ? (double)(-op) * 0.5 : 0.0) + (double)enemy_near * 2.0;
+                if (is_ger_prep && strcmp(nations[j].tag, "POL") == 0) {
+                    sc += 500.0;
+                } else if (is_ger_prep &&
+                           (strcmp(nations[j].tag, "FRA") == 0 ||
+                            strcmp(nations[j].tag, "BEL") == 0 ||
+                            strcmp(nations[j].tag, "HOL") == 0)) {
+                    sc += 120.0;
+                }
+                if (sc > 0.0 && (op < 20 || sc >= 100.0)) {
+                    threat_targets[threat_cnt].target_nid = nations[j].id;
+                    threat_targets[threat_cnt].border_provs = bprovs;
+                    threat_targets[threat_cnt].enemy_units_near = enemy_near;
+                    threat_targets[threat_cnt].touches_capital = touches_cap;
+                    threat_targets[threat_cnt].is_war = 0;
+                    threat_targets[threat_cnt].score = sc;
+                    threat_cnt++;
+                }
             }
         }
 
-        int target_nid = war_target > 0 ? war_target : threat_target;
-        if (target_nid > 0) {
-            if (db_upsert_army_frontline(conn, nid, army_id, target_nid, 0) == 0) {
-                bool has_ready_idle = false;
-                for (int u = 0; u < unit_count; u++) {
-                    if (units[u].nation_id == nid &&
-                        units[u].army_id == army_id &&
-                        units[u].target_province_id == 0 &&
-                        !units[u].is_encircled) {
-                        double max_org = units[u].max_org > 0.0 ? units[u].max_org : 1.0;
-                        if ((units[u].org / max_org) >= 0.30) {
+        AiFrontTarget fronts[4];
+        int f_cnt = 0;
+        if (war_cnt > 0) {
+            for (int i = 0; i < war_cnt; i++) {
+                for (int j = i + 1; j < war_cnt; j++) {
+                    if (war_targets[j].score > war_targets[i].score) {
+                        AiFrontTarget tmp = war_targets[i];
+                        war_targets[i] = war_targets[j];
+                        war_targets[j] = tmp;
+                    }
+                }
+            }
+            int max_f = usable_cnt < 4 ? usable_cnt : 4;
+            if (max_f < 1) max_f = 1;
+            f_cnt = war_cnt < max_f ? war_cnt : max_f;
+            for (int i = 0; i < f_cnt; i++) {
+                fronts[i] = war_targets[i];
+            }
+        } else if (threat_cnt > 0) {
+            for (int i = 0; i < threat_cnt; i++) {
+                for (int j = i + 1; j < threat_cnt; j++) {
+                    if (threat_targets[j].score > threat_targets[i].score) {
+                        AiFrontTarget tmp = threat_targets[i];
+                        threat_targets[i] = threat_targets[j];
+                        threat_targets[j] = tmp;
+                    }
+                }
+            }
+            int max_f = 1;
+            if (usable_cnt >= 10) max_f = 3;
+            else if (usable_cnt >= 5) max_f = 2;
+            f_cnt = threat_cnt < max_f ? threat_cnt : max_f;
+            for (int i = 0; i < f_cnt; i++) {
+                fronts[i] = threat_targets[i];
+            }
+        }
+
+        if (f_cnt == 0) continue;
+
+        DbArmy armies[32];
+        int acnt = 0;
+        db_load_armies(conn, nid, armies, 32, &acnt);
+        DbArmyFrontline fls[32];
+        int fl_cnt = 0;
+        db_load_army_frontlines(conn, nid, fls, 32, &fl_cnt);
+
+        int front_army_id[4];
+        bool army_claimed[32];
+        memset(army_claimed, 0, sizeof(army_claimed));
+        for (int f = 0; f < f_cnt; f++) {
+            front_army_id[f] = 0;
+            for (int fi = 0; fi < fl_cnt; fi++) {
+                if (fls[fi].target_nation_id == fronts[f].target_nid) {
+                    int aidx = find_army_idx(armies, acnt, fls[fi].army_id);
+                    if (aidx >= 0 && !army_claimed[aidx]) {
+                        front_army_id[f] = armies[aidx].id;
+                        army_claimed[aidx] = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        for (int f = 0; f < f_cnt; f++) {
+            if (front_army_id[f] > 0) continue;
+            for (int ai = 0; ai < acnt; ai++) {
+                if (!army_claimed[ai]) {
+                    front_army_id[f] = armies[ai].id;
+                    army_claimed[ai] = true;
+                    break;
+                }
+            }
+        }
+
+        bool created_or_changed = (free_cnt > 0);
+        for (int f = 0; f < f_cnt; f++) {
+            if (front_army_id[f] > 0) continue;
+            char aname[64];
+            if (f == 0 && acnt == 0) {
+                snprintf(aname, sizeof(aname), "%s Army", nations[ni].tag);
+            } else {
+                snprintf(aname, sizeof(aname), "%s Front %d", nations[ni].tag, f + 1);
+            }
+            const char *acolor = nations[ni].color_hex[0] ? nations[ni].color_hex : "#C94A38";
+            int new_aid = 0;
+            if (db_create_army(conn, nid, aname, acolor, &new_aid) == 0 && new_aid > 0) {
+                front_army_id[f] = new_aid;
+                db_load_armies(conn, nid, armies, 32, &acnt);
+                int aidx = find_army_idx(armies, acnt, new_aid);
+                if (aidx >= 0) army_claimed[aidx] = true;
+                created_or_changed = true;
+            }
+        }
+
+        DbCommander cmds[16];
+        int ccnt = 0;
+        if (db_load_commanders(conn, nid, cmds, 16, &ccnt) == 0 && ccnt > 0) {
+            for (int f = 0; f < f_cnt; f++) {
+                int aid = front_army_id[f];
+                if (aid <= 0) continue;
+                int aidx = find_army_idx(armies, acnt, aid);
+                if (aidx >= 0 && armies[aidx].commander_id <= 0) {
+                    for (int ci = 0; ci < ccnt; ci++) {
+                        bool used = false;
+                        for (int aj = 0; aj < acnt; aj++) {
+                            if (armies[aj].commander_id == cmds[ci].id) {
+                                used = true;
+                                break;
+                            }
+                        }
+                        if (!used) {
+                            db_assign_army_commander(conn, nid, aid, cmds[ci].id);
+                            armies[aidx].commander_id = cmds[ci].id;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        int cur_in_front[4] = {0, 0, 0, 0};
+        bool stray_unit = false;
+        for (int k = 0; k < usable_cnt; k++) {
+            int aid = units[usable_idx[k]].army_id;
+            int found_f = -1;
+            for (int f = 0; f < f_cnt; f++) {
+                if (front_army_id[f] == aid && aid > 0) {
+                    found_f = f;
+                    break;
+                }
+            }
+            if (found_f >= 0) {
+                cur_in_front[found_f]++;
+            } else {
+                stray_unit = true;
+            }
+        }
+        if (stray_unit) created_or_changed = true;
+
+        bool front_fl_missing = false;
+        for (int f = 0; f < f_cnt; f++) {
+            if (front_army_id[f] <= 0) continue;
+            bool has_match = false;
+            for (int fi = 0; fi < fl_cnt; fi++) {
+                if (fls[fi].army_id == front_army_id[f] &&
+                    fls[fi].target_nation_id == fronts[f].target_nid) {
+                    has_match = true;
+                    break;
+                }
+            }
+            if (!has_match) {
+                front_fl_missing = true;
+                break;
+            }
+        }
+
+        int quota[4] = {0, 0, 0, 0};
+        int remaining = usable_cnt;
+        for (int f = 0; f < f_cnt && remaining > 0; f++) {
+            quota[f] = 1;
+            remaining--;
+        }
+        for (int f = 0; f < f_cnt && remaining > 0; f++) {
+            int need = fronts[f].border_provs - quota[f];
+            if (need <= 0) continue;
+            int give = need < remaining ? need : remaining;
+            quota[f] += give;
+            remaining -= give;
+        }
+        if (remaining > 0) {
+            int total_w = 0;
+            int w[4] = {0, 0, 0, 0};
+            for (int f = 0; f < f_cnt; f++) {
+                w[f] = fronts[f].border_provs * 2 + fronts[f].enemy_units_near * 3 + (fronts[f].touches_capital ? 4 : 0) + (fronts[f].is_war ? 4 : 1);
+                total_w += w[f];
+            }
+            int added = 0;
+            for (int f = 0; f < f_cnt; f++) {
+                int extra = total_w > 0 ? (remaining * w[f]) / total_w : 0;
+                quota[f] += extra;
+                added += extra;
+            }
+            int left = remaining - added;
+            for (int f = 0; f < f_cnt && left > 0; f++) {
+                quota[f]++;
+                left--;
+            }
+        }
+
+        bool needs_rebalance = created_or_changed || front_fl_missing;
+        if (!needs_rebalance) {
+            for (int f = 0; f < f_cnt; f++) {
+                if (cur_in_front[f] == 0 && quota[f] > 0) {
+                    needs_rebalance = true;
+                    break;
+                }
+                if (fronts[f].is_war && cur_in_front[f] < fronts[f].border_provs && cur_in_front[f] < quota[f]) {
+                    needs_rebalance = true;
+                    break;
+                }
+            }
+        }
+
+        if (needs_rebalance) {
+            bool passable[256];
+            build_passable_mask(db, nid, provs, prov_count, passable);
+
+            int f_provs[4][64];
+            int f_pcnt[4];
+            for (int f = 0; f < f_cnt; f++) {
+                f_pcnt[f] = count_shared_border_provs(provs, prov_count, neighbors, neighbor_count,
+                                                      nid, fronts[f].target_nid, nations[ni].capital_province_id,
+                                                      f_provs[f], 64, NULL);
+            }
+
+            bool unit_assigned[256];
+            memset(unit_assigned, 0, sizeof(unit_assigned));
+            int assigned_uids[4][256];
+            int assigned_cnt[4] = {0, 0, 0, 0};
+
+            for (int f = 0; f < f_cnt; f++) {
+                for (int q = 0; q < quota[f]; q++) {
+                    int best_k = -1;
+                    int best_dist = 999999;
+                    for (int k = 0; k < usable_cnt; k++) {
+                        if (unit_assigned[k]) continue;
+                        int upid = units[usable_idx[k]].province_id;
+                        int min_d = 999999;
+                        for (int p = 0; p < f_pcnt[f]; p++) {
+                            if (upid == f_provs[f][p]) {
+                                min_d = 0;
+                                break;
+                            }
+                            int d = front_path_len(provs, prov_count, neighbors, neighbor_count,
+                                                   nid, passable, upid, f_provs[f][p]);
+                            if (d >= 0 && d < min_d) min_d = d;
+                        }
+                        if (min_d < best_dist) {
+                            best_dist = min_d;
+                            best_k = k;
+                        }
+                    }
+                    if (best_k < 0) break;
+                    unit_assigned[best_k] = true;
+                    assigned_uids[f][assigned_cnt[f]++] = units[usable_idx[best_k]].id;
+                    units[usable_idx[best_k]].army_id = front_army_id[f];
+                }
+            }
+
+            for (int f = 0; f < f_cnt; f++) {
+                if (front_army_id[f] <= 0) continue;
+                if (assigned_cnt[f] > 0) {
+                    db_assign_units_to_army(conn, nid, assigned_uids[f], assigned_cnt[f], front_army_id[f]);
+                }
+                db_upsert_army_frontline(conn, nid, front_army_id[f], fronts[f].target_nid, 0);
+            }
+        }
+
+        for (int f = 0; f < f_cnt; f++) {
+            int aid = front_army_id[f];
+            if (aid <= 0) continue;
+            bool has_ready_idle = false;
+            int f_provs[64];
+            int f_pcnt = count_shared_border_provs(provs, prov_count, neighbors, neighbor_count,
+                                                   nid, fronts[f].target_nid, nations[ni].capital_province_id,
+                                                   f_provs, 64, NULL);
+            for (int u = 0; u < unit_count; u++) {
+                if (units[u].nation_id == nid &&
+                    units[u].army_id == aid &&
+                    units[u].target_province_id == 0 &&
+                    !units[u].is_encircled) {
+                    double max_org = units[u].max_org > 0.0 ? units[u].max_org : 1.0;
+                    if ((units[u].org / max_org) >= 0.30) {
+                        bool on_this_front = false;
+                        for (int p = 0; p < f_pcnt; p++) {
+                            if (units[u].province_id == f_provs[p]) {
+                                on_this_front = true;
+                                break;
+                            }
+                        }
+                        if (!on_this_front || needs_rebalance) {
                             has_ready_idle = true;
                             break;
                         }
                     }
                 }
-                if (has_ready_idle) {
-                    distribute_army_to_frontline_core(db, nid, army_id, target_nid, NULL, 0, false);
-                }
+            }
+            if (has_ready_idle) {
+                distribute_army_to_frontline_core(db, nid, aid, fronts[f].target_nid, NULL, 0, false);
             }
         }
     }
@@ -4000,6 +4795,7 @@ static void step_historical_war_start(HoIDB *db,
     }
 
     log_event(db, "WAR", "01.09.39: Germany invades Poland. Britain and France declare war on Germany.");
+    call_allies_to_war(db, ger_id, pol_id);
 }
 
 int engine_step_day(HoIDB *db) {
@@ -4017,18 +4813,18 @@ int engine_step_day(HoIDB *db) {
         return -1;
     }
 
-    DbNation nations[32];
+    DbNation nations[64];
     int nation_count = 0;
-    DbProvince provs[128];
+    DbProvince provs[256];
     int prov_count = 0;
-    DbNeighbor neighbors[512];
+    DbNeighbor neighbors[1024];
     int neighbor_count = 0;
     DbUnit units[512];
     int unit_count = 0;
 
-    if (db_load_nations(db, nations, 32, &nation_count) != 0 ||
-        db_load_provinces(db, provs, 128, &prov_count) != 0 ||
-        db_load_neighbors(db, neighbors, 512, &neighbor_count) != 0 ||
+    if (db_load_nations(db, nations, 64, &nation_count) != 0 ||
+        db_load_provinces(db, provs, 256, &prov_count) != 0 ||
+        db_load_neighbors(db, neighbors, 1024, &neighbor_count) != 0 ||
         db_load_units(db, units, 512, &unit_count) != 0) {
         db_rollback(db);
         return -1;
@@ -4166,8 +4962,17 @@ int engine_step_day(HoIDB *db) {
         db_load_units(db, units, 512, &unit_count);
     }
 
-    if (day % 15 == 1) {
-        step_ai_armies(db, nations, nation_count, provs, prov_count, neighbors, neighbor_count, units, unit_count);
+    bool ai_needs_armies = (day == 1 || day % 15 == 1 || ai_deployed);
+    if (!ai_needs_armies) {
+        for (int ni = 0; ni < nation_count; ni++) {
+            if (!nations[ni].is_player && is_nation_at_war(conn, nations[ni].id)) {
+                ai_needs_armies = true;
+                break;
+            }
+        }
+    }
+    if (ai_needs_armies) {
+        step_ai_armies(db, day, nations, nation_count, provs, prov_count, neighbors, neighbor_count, units, unit_count);
         db_load_units(db, units, 512, &unit_count);
     }
 
@@ -4175,6 +4980,8 @@ int engine_step_day(HoIDB *db) {
         db_rollback(db);
         return -1;
     }
+
+    step_ai_capital_defense(db, nations, nation_count, provs, prov_count, neighbors, neighbor_count, units, unit_count);
 
     bool destroyed[512];
     memset(destroyed, 0, sizeof(destroyed));
@@ -4189,18 +4996,18 @@ int engine_step_day(HoIDB *db) {
     }
 
     
-    double prov_sup_ratio[128];
+    double prov_sup_ratio[256];
     for (int p = 0; p < prov_count; p++) prov_sup_ratio[p] = 1.0;
-    bool nation_starving[32];
+    bool nation_starving[64];
     memset(nation_starving, 0, sizeof(nation_starving));
     for (int ni = 0; ni < nation_count; ni++) {
         DbNationEconomy f_econ = {0};
         if (db_get_nation_economy(db, nations[ni].id, &f_econ) == 0 && f_econ.food_stock <= 0.0) {
             nation_starving[ni] = true;
         }
-        DbProvinceSupply ps[128];
+        DbProvinceSupply ps[256];
         int psc = 0;
-        if (db_compute_nation_supply(db, nations[ni].id, ps, 128, &psc) == 0) {
+        if (db_compute_nation_supply(db, nations[ni].id, ps, 256, &psc) == 0) {
             for (int k = 0; k < psc; k++) {
                 int pi = find_province_idx(provs, prov_count, ps[k].province_id);
                 if (pi >= 0) prov_sup_ratio[pi] = ps[k].ratio;
@@ -4347,7 +5154,7 @@ int engine_step_day(HoIDB *db) {
     bool is_attacking[512];
     int atk_river[512];
     double unit_move_speed[512];
-    bool battle_done_prov[128];
+    bool battle_done_prov[256];
     memset(is_attacking, 0, sizeof(is_attacking));
     memset(atk_river, 0, sizeof(atk_river));
     memset(unit_move_speed, 0, sizeof(unit_move_speed));
@@ -4640,7 +5447,7 @@ int engine_step_day(HoIDB *db) {
                 int reg = db_province_region_id(target_id);
                 add_region_escalation(db, reg, 3.5);
                 add_nation_threat(db, units[i].nation_id, 2.0);
-                if (db_load_provinces(db, provs, 128, &prov_count) != 0) {
+                if (db_load_provinces(db, provs, 256, &prov_count) != 0) {
                     db_rollback(db);
                     return -1;
                 }
@@ -4852,7 +5659,7 @@ int engine_step_day(HoIDB *db) {
             int reg = db_province_region_id(pid);
             add_region_escalation(db, reg, 3.5);
             add_nation_threat(db, new_ctrl, 2.0);
-            if (db_load_provinces(db, provs, 128, &prov_count) != 0) {
+            if (db_load_provinces(db, provs, 256, &prov_count) != 0) {
                 db_rollback(db);
                 return -1;
             }
@@ -4911,7 +5718,7 @@ int engine_step_day(HoIDB *db) {
     }
 
     
-    db_load_nations(db, nations, 32, &nation_count);
+    db_load_nations(db, nations, 64, &nation_count);
 
     
     for (int ni = 0; ni < nation_count; ni++) {
@@ -4983,7 +5790,7 @@ int engine_step_day(HoIDB *db) {
             char cdesc[160];
             snprintf(cdesc, sizeof(cdesc), "%s (%s) collapsed and capitulated!", n->name, n->tag);
             log_event(db, "CAPITULATION", cdesc);
-            db_load_provinces(db, provs, 128, &prov_count);
+            db_load_provinces(db, provs, 256, &prov_count);
         }
     }
 

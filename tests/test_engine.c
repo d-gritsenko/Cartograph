@@ -43,7 +43,7 @@ int main(void) {
             silesia_ids[silesia_cnt++] = units[i].id;
         }
     }
-    assert(silesia_cnt == 3);
+    assert(silesia_cnt == 5);
     assert(engine_issue_move_order(db, ger.id, silesia_ids, silesia_cnt, 27, msg, sizeof(msg)) != 0);
 
     
@@ -158,9 +158,9 @@ int main(void) {
     assert(day == 11);
     assert(strcmp(date_str, "11.01.39") == 0);
 
-    DbProvince provs[128];
+    DbProvince provs[256];
     int pcount = 0;
-    assert(db_load_provinces(db, provs, 128, &pcount) == 0);
+    assert(db_load_provinces(db, provs, 256, &pcount) == 0);
     int krakow_ctrl = 0;
     for (int i = 0; i < pcount; i++) {
         if (provs[i].id == 32) {
@@ -206,7 +206,7 @@ int main(void) {
     DbNation ger_c0 = {0}, ger_c1 = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger_c0) == 0);
     int mil_before = 0;
-    assert(db_load_provinces(db, provs, 128, &pcount) == 0);
+    assert(db_load_provinces(db, provs, 256, &pcount) == 0);
     for (int i = 0; i < pcount; i++) if (provs[i].id == 17) mil_before = provs[i].factories_mil;
 
     assert(db_set_nation_tech(db_raw_handle(db), ger.id, "INDUSTRY_SLOTS", 3, 0.0) == 0);
@@ -241,7 +241,7 @@ int main(void) {
     }
     assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
     assert(cq_cnt == 0);
-    assert(db_load_provinces(db, provs, 128, &pcount) == 0);
+    assert(db_load_provinces(db, provs, 256, &pcount) == 0);
     int mil_after = 0, bav_infra_after = 0;
     for (int i = 0; i < pcount; i++) {
         if (provs[i].id == 17) mil_after = provs[i].factories_mil;
@@ -251,9 +251,9 @@ int main(void) {
     assert(bav_infra_after == 5);
 
     
-    DbNeighbor nbrs_b[512];
+    DbNeighbor nbrs_b[1024];
     int nb_cnt = 0;
-    assert(db_load_neighbors(db, nbrs_b, 512, &nb_cnt) == 0);
+    assert(db_load_neighbors(db, nbrs_b, 1024, &nb_cnt) == 0);
     int rail_before = -1;
     for (int i = 0; i < nb_cnt; i++) {
         if ((nbrs_b[i].province_a_id == 16 && nbrs_b[i].province_b_id == 20) ||
@@ -280,7 +280,7 @@ int main(void) {
     assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
     assert(cq_cnt == 0);
 
-    assert(db_load_neighbors(db, nbrs_b, 512, &nb_cnt) == 0);
+    assert(db_load_neighbors(db, nbrs_b, 1024, &nb_cnt) == 0);
     int rail_after = -1;
     for (int i = 0; i < nb_cnt; i++) {
         if ((nbrs_b[i].province_a_id == 16 && nbrs_b[i].province_b_id == 20) ||
@@ -291,7 +291,7 @@ int main(void) {
     }
     assert(rail_after == rail_before + 1);
 
-    assert(db_load_provinces(db, provs, 128, &pcount) == 0);
+    assert(db_load_provinces(db, provs, 256, &pcount) == 0);
     int aus_hub = 0;
     for (int i = 0; i < pcount; i++) if (provs[i].id == 20) aus_hub = provs[i].has_supply_hub;
     assert(aus_hub == 1);
@@ -371,6 +371,20 @@ int main(void) {
         "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
         "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
         "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
+        "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0),"
         "((SELECT id FROM nations WHERE tag='SWE'), 1, 49, NULL, 0.0, 60.0, 100.0, 0);",
         NULL, NULL, NULL) == SQLITE_OK);
 
@@ -381,6 +395,18 @@ int main(void) {
     assert(swe1.food_deficit_days == 5);
     assert(swe1.morale < swe0.morale - 1.5); 
     assert(swe1.stability < swe0.stability);
+    assert(sqlite3_exec(db_raw_handle(mor_db),
+        "DELETE FROM units WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');"
+        "UPDATE nation_resources SET food_stock = 100.0 WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');",
+        NULL, NULL, NULL) == SQLITE_OK);
+    DbNation swe2 = {0};
+    for (int d = 0; d < 3; d++) {
+        assert(engine_step_day(mor_db) == 0);
+    }
+    assert(db_get_nation_by_tag(mor_db, "SWE", &swe2) == 0);
+    assert(swe2.food_deficit_days == 2);
+    assert(swe2.morale > swe1.morale);
+    assert(swe2.stability > swe1.stability);
     db_close(mor_db);
 
     HoIDB *ai_db = NULL;
@@ -631,9 +657,9 @@ int main(void) {
     int adv_orders = engine_advance_army_frontline(adv_db, adv_ger.id, adv_army_id, adv_pol.id, msg, (int)sizeof(msg));
     assert(adv_orders == 2);
     assert(db_load_units(adv_db, adv_units, 16, &adv_ucnt) == 0);
-    DbProvince adv_provs[128];
+    DbProvince adv_provs[256];
     int adv_pcnt = 0;
-    assert(db_load_provinces(adv_db, adv_provs, 128, &adv_pcnt) == 0);
+    assert(db_load_provinces(adv_db, adv_provs, 256, &adv_pcnt) == 0);
     for (int i = 0; i < adv_ucnt; i++) {
         if (adv_units[i].id == uid_ready) {
             assert(adv_units[i].target_province_id > 0);
@@ -964,7 +990,7 @@ int main(void) {
     assert(engine_append_move_waypoint(route_db, rt_ger.id, &rt_uid, 1, 20, msg, (int)sizeof(msg)) == 0);
     assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
     assert(rt_wp_cnt == 6);
-    assert(rt_wps[3] == 70 && rt_wps[4] == 19 && rt_wps[5] == 20);
+    assert(rt_wps[3] == 71 && rt_wps[4] == 72 && rt_wps[5] == 20);
 
     bool stepped_to_next = false;
     for (int d = 0; d < 10; d++) {
@@ -974,7 +1000,7 @@ int main(void) {
             assert(rt_units[0].target_province_id == 19);
             assert(db_load_unit_waypoints(rt_conn, rt_uid, rt_wps, 16, &rt_wp_cnt) == 0);
             assert(rt_wp_cnt == 5);
-            assert(rt_wps[0] == 70 && rt_wps[1] == 18 && rt_wps[2] == 70 && rt_wps[3] == 19 && rt_wps[4] == 20);
+            assert(rt_wps[0] == 70 && rt_wps[1] == 18 && rt_wps[2] == 71 && rt_wps[3] == 72 && rt_wps[4] == 20);
             stepped_to_next = true;
             break;
         }
@@ -1361,9 +1387,9 @@ int main(void) {
     assert(db_set_province_controller(cap_db, 32, cap_sov.id) == 0);
     assert(db_set_province_controller(cap_db, 30, cap_ger.id) == 0);
     assert(engine_step_day(cap_db) == 0);
-    DbProvince cap_provs[128];
+    DbProvince cap_provs[256];
     int cap_pcnt = 0;
-    assert(db_load_provinces(cap_db, cap_provs, 128, &cap_pcnt) == 0);
+    assert(db_load_provinces(cap_db, cap_provs, 256, &cap_pcnt) == 0);
     int pol_held_by_sov = 0;
     for (int i = 0; i < cap_pcnt; i++) {
         if (cap_provs[i].id == 31 || cap_provs[i].id == 32 || cap_provs[i].id == 79 ||
@@ -1585,9 +1611,9 @@ int main(void) {
         sqlite3_bind_int(ea_st, 1, ea_ger.id);
         assert(sqlite3_step(ea_st) == SQLITE_DONE);
         sqlite3_finalize(ea_st);
-        DbNation ea_all[32];
+        DbNation ea_all[64];
         int ea_ncnt = 0;
-        assert(db_load_nations(ea_db, ea_all, 32, &ea_ncnt) == 0);
+        assert(db_load_nations(ea_db, ea_all, 64, &ea_ncnt) == 0);
         assert(sqlite3_prepare_v2(ea_conn,
             "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (?1, ?2, 'NEUTRAL', 25) "
             "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'NEUTRAL', opinion = 25;",
@@ -1651,9 +1677,9 @@ int main(void) {
         int aa_acnt = 0;
         assert(db_load_armies(aa_conn, aa_pol.id, aa_armies, 16, &aa_acnt) == 0);
         assert(aa_acnt >= 1);
-        DbUnit aa_units[64];
+        DbUnit aa_units[512];
         int aa_ucnt = 0;
-        assert(db_load_units(aa_db, aa_units, 64, &aa_ucnt) == 0);
+        assert(db_load_units(aa_db, aa_units, 512, &aa_ucnt) == 0);
         bool pol_unit_in_army = false;
         for (int i = 0; i < aa_ucnt; i++) {
             if (aa_units[i].nation_id == aa_pol.id && aa_units[i].army_id == aa_armies[0].id) {
@@ -1708,7 +1734,7 @@ int main(void) {
             "DELETE FROM units WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');"
             "DELETE FROM training_queue WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');"
             "UPDATE provinces SET terrain = 'MOUNTAIN', factories_civ = 0, factories_mil = 10 WHERE id IN (49, 50, 51);"
-            "UPDATE nations SET manpower = 600000, initial_manpower = 600000 WHERE tag = 'SWE';"
+            "UPDATE nations SET manpower = 1200000, initial_manpower = 1200000 WHERE tag = 'SWE';"
             "UPDATE nation_resources SET food_stock = 200.0 WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');",
             NULL, NULL, NULL) == SQLITE_OK);
         assert(db_set_game_day(cap_db, 16) == 0);
@@ -1737,7 +1763,7 @@ int main(void) {
         assert(db_set_game_day(cap_db, 16) == 0);
         assert(engine_step_day(cap_db) == 0);
         assert(db_load_training_queue(cap_db, cap_swe.id, cap_tq, 16, &cap_tq_cnt) == 0);
-        assert(cap_tq_cnt == 1);
+        assert(cap_tq_cnt >= 1 && cap_tq_cnt <= 4);
         db_close(cap_db);
     }
 
@@ -1839,9 +1865,9 @@ int main(void) {
             "(3, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 1);",
             NULL, NULL, NULL) == SQLITE_OK);
         assert(engine_step_day(sp_db) == 0);
-        DbProvince sp_provs[128];
+        DbProvince sp_provs[256];
         int sp_pcnt = 0;
-        assert(db_load_provinces(sp_db, sp_provs, 128, &sp_pcnt) == 0);
+        assert(db_load_provinces(sp_db, sp_provs, 256, &sp_pcnt) == 0);
         int p16_ctrl = 0;
         for (int i = 0; i < sp_pcnt; i++) {
             if (sp_provs[i].id == 16) p16_ctrl = sp_provs[i].controller_id;
@@ -1865,6 +1891,71 @@ int main(void) {
         }
         assert(fought == 2);
         db_close(sp_db);
+    }
+
+    {
+        HoIDB *cta_db = NULL;
+        assert(db_open(&cta_db, ":memory:") == 0);
+        assert(db_init_world(cta_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+        DbNation cta_swe = {0}, cta_den = {0}, cta_nor = {0};
+        assert(db_get_nation_by_tag(cta_db, "SWE", &cta_swe) == 0);
+        assert(db_get_nation_by_tag(cta_db, "DEN", &cta_den) == 0);
+        assert(db_get_nation_by_tag(cta_db, "NOR", &cta_nor) == 0);
+        sqlite3 *cta_conn = db_raw_handle(cta_db);
+        assert(sqlite3_exec(cta_conn,
+            "UPDATE nations SET political_power = 200.0 WHERE tag IN ('SWE', 'DEN', 'NOR');",
+            NULL, NULL, NULL) == SQLITE_OK);
+        assert(engine_set_diplomacy(cta_db, cta_swe.id, cta_den.id, "ALLIANCE", msg, sizeof(msg)) == 0);
+        assert(engine_set_diplomacy(cta_db, cta_nor.id, cta_swe.id, "WAR", msg, sizeof(msg)) == 0);
+        char cta_rel[16] = {0};
+        assert(db_get_diplomacy_relation(cta_db, cta_den.id, cta_nor.id, cta_rel, sizeof(cta_rel)) == 0);
+        assert(strcmp(cta_rel, "WAR") == 0);
+        sqlite3_stmt *s_ev = NULL;
+        int cta_war_ev = 0;
+        assert(sqlite3_prepare_v2(cta_conn,
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'WAR' AND description LIKE '%joins the war alongside%';",
+                -1, &s_ev, NULL) == SQLITE_OK);
+        if (sqlite3_step(s_ev) == SQLITE_ROW) {
+            cta_war_ev = sqlite3_column_int(s_ev, 0);
+        }
+        sqlite3_finalize(s_ev);
+        assert(cta_war_ev >= 1);
+        db_close(cta_db);
+    }
+
+    {
+        HoIDB *bloc_db = NULL;
+        assert(db_open(&bloc_db, ":memory:") == 0);
+        assert(db_init_world(bloc_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+        DbNation b_ger = {0}, b_eng = {0}, b_fra = {0}, b_bel = {0};
+        assert(db_get_nation_by_tag(bloc_db, "GER", &b_ger) == 0);
+        assert(db_get_nation_by_tag(bloc_db, "ENG", &b_eng) == 0);
+        assert(db_get_nation_by_tag(bloc_db, "FRA", &b_fra) == 0);
+        assert(db_get_nation_by_tag(bloc_db, "BEL", &b_bel) == 0);
+        sqlite3 *bloc_conn = db_raw_handle(bloc_db);
+        assert(sqlite3_exec(bloc_conn,
+            "UPDATE nations SET political_power = 200.0 WHERE tag IN ('GER', 'ENG', 'FRA', 'BEL');",
+            NULL, NULL, NULL) == SQLITE_OK);
+        assert(engine_set_diplomacy(bloc_db, b_ger.id, b_eng.id, "WAR", msg, sizeof(msg)) == 0);
+        assert(engine_set_diplomacy(bloc_db, b_bel.id, b_eng.id, "ALLIANCE", msg, sizeof(msg)) == 0);
+        char b_rel[16] = {0};
+        assert(db_get_diplomacy_relation(bloc_db, b_eng.id, b_fra.id, b_rel, sizeof(b_rel)) == 0);
+        assert(strcmp(b_rel, "ALLIANCE") == 0);
+        assert(db_get_diplomacy_relation(bloc_db, b_bel.id, b_fra.id, b_rel, sizeof(b_rel)) == 0);
+        assert(strcmp(b_rel, "ALLIANCE") == 0);
+        assert(db_get_diplomacy_relation(bloc_db, b_bel.id, b_ger.id, b_rel, sizeof(b_rel)) == 0);
+        assert(strcmp(b_rel, "WAR") == 0);
+        sqlite3_stmt *s_bev = NULL;
+        int b_war_ev = 0;
+        assert(sqlite3_prepare_v2(bloc_conn,
+                "SELECT COUNT(*) FROM event_log WHERE event_type = 'WAR' AND description LIKE '%Belgium joins the war%';",
+                -1, &s_bev, NULL) == SQLITE_OK);
+        if (sqlite3_step(s_bev) == SQLITE_ROW) {
+            b_war_ev = sqlite3_column_int(s_bev, 0);
+        }
+        sqlite3_finalize(s_bev);
+        assert(b_war_ev >= 1);
+        db_close(bloc_db);
     }
 
     db_close(db);

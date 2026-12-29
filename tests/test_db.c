@@ -54,15 +54,15 @@ int main(void) {
     assert(db_get_game_date(db, &day, date_str, sizeof(date_str)) == 0);
     assert(day == 1 && strcmp(date_str, "01.01.39") == 0);
 
-    DbNation nations[32];
+    DbNation nations[64];
     int nation_count = 0;
-    assert(db_load_nations(db, nations, 32, &nation_count) == 0);
-    assert(nation_count == 23);
+    assert(db_load_nations(db, nations, 64, &nation_count) == 0);
+    assert(nation_count == 27);
 
-    DbProvince provinces[128];
+    DbProvince provinces[256];
     int prov_count = 0;
-    assert(db_load_provinces(db, provinces, 128, &prov_count) == 0);
-    assert(prov_count == 81);
+    assert(db_load_provinces(db, provinces, 256, &prov_count) == 0);
+    assert(prov_count == 131);
 
     DbNation ger = {0}, pol = {0}, sov = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
@@ -77,7 +77,7 @@ int main(void) {
     assert(ger_econ.factories_mil == 26);
     assert(ger_econ.steel == 50);
     assert(ger_econ.raw_materials == 53);
-    assert(ger_econ.fuel == 2);
+    assert(ger_econ.fuel == 6);
     assert(ger_econ.food > 0);
     assert(ger_econ.budget_income > 0);
 
@@ -85,10 +85,10 @@ int main(void) {
     int reg_count = 0;
     assert(db_load_escalation_regions(db, regs, 8, &reg_count) == 0);
     assert(reg_count == 4);
-    DbNationThreat threats[32];
+    DbNationThreat threats[64];
     int threat_count = 0;
-    assert(db_load_nation_threats(db, threats, 32, &threat_count) == 0);
-    assert(threat_count == 23);
+    assert(db_load_nation_threats(db, threats, 64, &threat_count) == 0);
+    assert(threat_count == 27);
     double global_esc = 0.0;
     assert(db_get_global_escalation(db, &global_esc) == 0);
     assert(global_esc >= 70.0);
@@ -132,9 +132,9 @@ int main(void) {
     assert(db_commit(db) == 0);
     assert(encircled == 0);
 
-    DbProvinceSupply ger_sup[128];
+    DbProvinceSupply ger_sup[256];
     int ger_sup_cnt = 0;
-    assert(db_compute_nation_supply(db, ger.id, ger_sup, 128, &ger_sup_cnt) == 0);
+    assert(db_compute_nation_supply(db, ger.id, ger_sup, 256, &ger_sup_cnt) == 0);
     assert(ger_sup_cnt == 16);
     double cap_cap = 0.0, cap_far = 0.0;
     for (int i = 0; i < ger_sup_cnt; i++) {
@@ -163,7 +163,7 @@ int main(void) {
         "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0),"
         "(1, 3, 14, NULL, 0.0, 45.0, 100.0, 0);",
         NULL, NULL, NULL) == SQLITE_OK);
-    assert(db_compute_nation_supply(db, ger.id, ger_sup, 128, &ger_sup_cnt) == 0);
+    assert(db_compute_nation_supply(db, ger.id, ger_sup, 256, &ger_sup_cnt) == 0);
     double r_overload = 1.0;
     for (int i = 0; i < ger_sup_cnt; i++) {
         if (ger_sup[i].province_id == 14) r_overload = ger_sup[i].ratio;
@@ -207,6 +207,7 @@ int main(void) {
         "UPDATE units SET province_id = 44 WHERE province_id = 57 AND nation_id = 2;",
         NULL, NULL, NULL) == SQLITE_OK);
     assert(db_set_province_controller(db, 57, ger.id) == 0);
+    assert(db_set_province_controller(db, 119, ger.id) == 0);
     assert(db_update_supply(db, &encircled) == 0);
     assert(db_commit(db) == 0);
     assert(encircled == 1);
@@ -217,15 +218,15 @@ int main(void) {
     assert(crimea_idx >= 0 && units[crimea_idx].is_encircled == 1);
     assert(moscow_idx >= 0 && units[moscow_idx].is_encircled == 0);
 
-    int supplied[128];
+    int supplied[256];
     int supplied_count = 0;
-    assert(db_get_supplied_provinces(db, sov.id, supplied, 128, &supplied_count) == 0);
-    assert(supplied_count == 9);
+    assert(db_get_supplied_provinces(db, sov.id, supplied, 256, &supplied_count) == 0);
+    assert(supplied_count == 19);
 
     assert(db_begin(db) == 0);
     assert(db_set_province_controller(db, 31, ger.id) == 0);
     assert(db_rollback(db) == 0);
-    assert(count_events_of_type(db, "CAPTURE") == 2);
+    assert(count_events_of_type(db, "CAPTURE") == 3);
 
     assert(db_begin(db) == 0);
     assert(db_set_game_day(db, 18) == 0);
@@ -270,7 +271,7 @@ int main(void) {
     for (int i = 0; i < front_count; i++) {
         assert(front[i].enemy_nation_id != pol.id);
     }
-    assert(db_load_provinces(db, provinces, 128, &prov_count) == 0);
+    assert(db_load_provinces(db, provinces, 256, &prov_count) == 0);
     for (int i = 0; i < prov_count; i++) {
         assert(provinces[i].owner_id != pol.id);
         assert(provinces[i].controller_id != pol.id);
@@ -291,7 +292,7 @@ int main(void) {
     assert(strcmp(info.nation_tag, "SOV") == 0);
     assert(info.game_day == 18);
     assert(strcmp(info.game_date, "18.01.39") == 0);
-    assert(info.provinces_controlled == 10);
+    assert(info.provinces_controlled == 20);
 
     const char *snap_path = "build/test_snapshot.db";
     remove(snap_path);
@@ -467,6 +468,6 @@ int main(void) {
     assert(emb_cnt == 0);
 
     db_close(db);
-    printf("DB tests passed: 81 provinces, 23 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
+    printf("DB tests passed: 131 provinces, 27 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
     return 0;
 }
