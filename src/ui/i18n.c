@@ -608,6 +608,12 @@ void i18n_format_event_desc(const char *raw, char *out, int out_sz) {
         }
     }
 
+    if (strstr(raw, "01.01.39: Tense peace in Europe as nations rearm.") != NULL) {
+        snprintf(out, (size_t)out_sz,
+                 "01.01.39: Напряжённый мир в Европе — державы перевооружаются.");
+        return;
+    }
+
     if (strstr(raw, "Germany invades Poland") != NULL) {
         snprintf(out, (size_t)out_sz,
                  "01.09.39: Германия вторглась в Польшу. Британия и Франция объявили войну Германии.");

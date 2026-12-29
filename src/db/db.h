@@ -405,7 +405,9 @@ int db_set_embargo(sqlite3 *db, int issuer_id, int target_id, int active);
 int db_load_embargoes(sqlite3 *db, DbTradeEmbargo *out, int max_count, int *out_count);
 
 int db_get_nation_decision_active(sqlite3 *db, int nation_id, const char *code);
+int db_get_nation_decision_days_left(sqlite3 *db, int nation_id, const char *code);
 int db_set_nation_decision(sqlite3 *db, int nation_id, const char *code, int active);
+int db_set_nation_decision_days(sqlite3 *db, int nation_id, const char *code, int active, int days_left);
 int db_get_nation_trade_surplus(sqlite3 *db, int nation_id, const char *resource_type, int *out_surplus);
 
 typedef struct {

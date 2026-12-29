@@ -442,7 +442,7 @@ static MenuAction draw_nation_select(MenuState *menu, int sw, int sh,
         ui_draw_text(buf, dx + ui_s(206), dy, 12, M_TEXT);
         dy += ui_s(30);
 
-        snprintf(buf, sizeof(buf), "%s: 01.09.39", i18n_t("Start Date", "Дата старта"));
+        snprintf(buf, sizeof(buf), "%s: 01.01.39", i18n_t("Start Date", "Дата старта"));
         ui_draw_text(buf, dx, dy, 13, M_GREEN);
 
         if (menu_button((Rectangle){(float)dx, detail.y + detail.height - (float)ui_s(62), (float)dw, (float)ui_s(44)},

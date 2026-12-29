@@ -2868,7 +2868,7 @@ int engine_enact_decision(HoIDB *db,
         return -1;
     }
 
-    if (db_set_nation_decision(conn, nation_id, decision_code, 1) != 0) {
+    if (db_set_nation_decision_days(conn, nation_id, decision_code, 1, 120) != 0) {
         db_rollback(db);
         return -1;
     }
@@ -3243,6 +3243,91 @@ static void step_ai_diplomacy(HoIDB *db,
     }
 }
 
+static bool nation_controls_any_province(const DbProvince *provs, int prov_count, int nation_id) {
+    for (int i = 0; i < prov_count; i++) {
+        if (provs[i].controller_id == nation_id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int find_nation_idx_by_tag(const DbNation *nations, int n, const char *tag) {
+    for (int i = 0; i < n; i++) {
+        if (strcmp(nations[i].tag, tag) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void force_war_relation(sqlite3 *conn, int nation_a, int nation_b) {
+    int a = nation_a < nation_b ? nation_a : nation_b;
+    int b = nation_a < nation_b ? nation_b : nation_a;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) "
+            "VALUES (?1, ?2, 'WAR', -100) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET "
+            "relation_type = 'WAR', opinion = -100;",
+            -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(stmt, 1, a);
+        sqlite3_bind_int(stmt, 2, b);
+        sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+    }
+}
+
+static void step_historical_war_start(HoIDB *db,
+                                      int new_day,
+                                      const DbNation *nations,
+                                      int nation_count,
+                                      const DbProvince *provs,
+                                      int prov_count) {
+    if (new_day != 244) {
+        return;
+    }
+    int ger_i = find_nation_idx_by_tag(nations, nation_count, "GER");
+    int pol_i = find_nation_idx_by_tag(nations, nation_count, "POL");
+    if (ger_i < 0 || pol_i < 0) {
+        return;
+    }
+    int ger_id = nations[ger_i].id;
+    int pol_id = nations[pol_i].id;
+    if (!nation_controls_any_province(provs, prov_count, ger_id) ||
+        !nation_controls_any_province(provs, prov_count, pol_id)) {
+        return;
+    }
+    char rel[16] = {0};
+    if (db_get_diplomacy_relation(db, ger_id, pol_id, rel, sizeof(rel)) != 0 ||
+        strcmp(rel, "NEUTRAL") != 0) {
+        return;
+    }
+
+    sqlite3 *conn = db_raw_handle(db);
+    force_war_relation(conn, ger_id, pol_id);
+
+    int eng_i = find_nation_idx_by_tag(nations, nation_count, "ENG");
+    if (eng_i >= 0 && nation_controls_any_province(provs, prov_count, nations[eng_i].id)) {
+        char erel[16] = {0};
+        if (db_get_diplomacy_relation(db, ger_id, nations[eng_i].id, erel, sizeof(erel)) == 0 &&
+            strcmp(erel, "NEUTRAL") == 0) {
+            force_war_relation(conn, ger_id, nations[eng_i].id);
+        }
+    }
+
+    int fra_i = find_nation_idx_by_tag(nations, nation_count, "FRA");
+    if (fra_i >= 0 && nation_controls_any_province(provs, prov_count, nations[fra_i].id)) {
+        char frel[16] = {0};
+        if (db_get_diplomacy_relation(db, ger_id, nations[fra_i].id, frel, sizeof(frel)) == 0 &&
+            strcmp(frel, "NEUTRAL") == 0) {
+            force_war_relation(conn, ger_id, nations[fra_i].id);
+        }
+    }
+
+    log_event(db, "WAR", "01.09.39: Germany invades Poland. Britain and France declare war on Germany.");
+}
+
 int engine_step_day(HoIDB *db) {
     if (!db) {
         return -1;
@@ -3282,8 +3367,24 @@ int engine_step_day(HoIDB *db) {
 
     step_trade_contracts(db);
 
-    
     sqlite3 *conn = db_raw_handle(db);
+    for (int ni = 0; ni < nation_count; ni++) {
+        if (db_get_nation_decision_active(conn, nations[ni].id, "CIVILIAN_RATION") == 1) {
+            int days_left = db_get_nation_decision_days_left(conn, nations[ni].id, "CIVILIAN_RATION");
+            int next_days = days_left - 1;
+            if (next_days <= 0) {
+                db_set_nation_decision_days(conn, nations[ni].id, "CIVILIAN_RATION", 0, 0);
+                char dmsg[180];
+                snprintf(dmsg, sizeof(dmsg), "%s ended Civilian Rationing.", nations[ni].name);
+                log_event(db, "DECISION", dmsg);
+            } else {
+                db_set_nation_decision_days(conn, nations[ni].id, "CIVILIAN_RATION", 1, next_days);
+            }
+        }
+    }
+
+    step_historical_war_start(db, day + 1, nations, nation_count, provs, prov_count);
+
     for (int ni = 0; ni < nation_count; ni++) {
         DbNationTech techs[16];
         int tech_cnt = 0;

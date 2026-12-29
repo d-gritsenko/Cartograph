@@ -1,7 +1,7 @@
 PRAGMA foreign_keys = ON;
 BEGIN TRANSACTION;
 
-INSERT INTO game_state (id, current_day, start_date) VALUES (1, 1, '1939-09-01');
+INSERT INTO game_state (id, current_day, start_date) VALUES (1, 1, '1939-01-01');
 
 INSERT INTO nations (id, tag, name, color_hex, ideology, political_power, manpower, leader_name, leader_title, capital_province_id, is_player) VALUES (1, 'GER', 'German Reich', '#52585E', 'FASCISM', 75.0, 1250000, 'Adolf Hitler', 'Führer', NULL, 1);
 INSERT INTO nations (id, tag, name, color_hex, ideology, political_power, manpower, leader_name, leader_title, capital_province_id, is_player) VALUES (2, 'SOV', 'Soviet Union', '#7D3E3B', 'COMMUNISM', 60.0, 2400000, 'Joseph Stalin', 'General Secretary', NULL, 0);
@@ -430,9 +430,9 @@ INSERT INTO production_lines (nation_id, template_id, factories_assigned, progre
 INSERT INTO production_lines (nation_id, template_id, factories_assigned, progress) VALUES (5, 1, 6, 15.0);
 INSERT INTO production_lines (nation_id, template_id, factories_assigned, progress) VALUES (6, 1, 5, 10.0);
 
-INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (1, 6, 'WAR', -100);
-INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (1, 4, 'WAR', -90);
-INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (1, 3, 'WAR', -90);
+INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (1, 6, 'NEUTRAL', -100);
+INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (1, 4, 'NEUTRAL', -90);
+INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (1, 3, 'NEUTRAL', -90);
 INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (3, 4, 'ALLIANCE', 90);
 INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (4, 6, 'ALLIANCE', 70);
 INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (3, 6, 'ALLIANCE', 70);
@@ -479,6 +479,6 @@ INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonu
 INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (22, 'Alexandros Papagos', 0.09, 0.14, 0.06, 0.11);
 INSERT INTO commanders (nation_id, name, attack_bonus, defense_bonus, speed_bonus, supply_bonus) VALUES (23, 'Fevzi Çakmak', 0.08, 0.12, 0.06, 0.10);
 
-INSERT INTO event_log (game_day, event_type, description) VALUES (1, 'WAR', '01.09.39: Germany invades Poland. Britain and France declare war on Germany.');
+INSERT INTO event_log (game_day, event_type, description) VALUES (1, 'INFO', '01.01.39: Tense peace in Europe as nations rearm.');
 
 COMMIT;

@@ -14,6 +14,11 @@ int main(void) {
     HoIDB *db = NULL;
     assert(db_open(&db, db_path) == 0);
     assert(db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(sqlite3_exec(db_raw_handle(db),
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+        "(1, 3, 'WAR', -100), (1, 4, 'WAR', -100), (1, 6, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;",
+        NULL, NULL, NULL) == SQLITE_OK);
 
     DbNation ger = {0}, ita = {0}, swe = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
@@ -164,7 +169,7 @@ int main(void) {
     char date_str[32] = {0};
     assert(db_get_game_date(db, &day, date_str, sizeof(date_str)) == 0);
     assert(day == 11);
-    assert(strcmp(date_str, "11.09.39") == 0);
+    assert(strcmp(date_str, "11.01.39") == 0);
 
     DbProvince provs[128];
     int pcount = 0;
@@ -192,7 +197,7 @@ int main(void) {
     }
     assert(db_get_game_date(db, &day, date_str, sizeof(date_str)) == 0);
     assert(day == 21);
-    assert(strcmp(date_str, "21.09.39") == 0);
+    assert(strcmp(date_str, "21.01.39") == 0);
 
     DbNation ger_c0 = {0}, ger_c1 = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger_c0) == 0);
@@ -548,6 +553,9 @@ int main(void) {
     assert(db_get_nation_by_tag(fl_db, "SWE", &fl_swe) == 0);
     sqlite3 *fl_conn = db_raw_handle(fl_db);
     assert(sqlite3_exec(fl_conn,
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+        "(1, 6, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
         "DELETE FROM units;"
         "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
         "(1, 1, 16, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
@@ -588,6 +596,9 @@ int main(void) {
     assert(db_get_nation_by_tag(adv_db, "SWE", &adv_swe) == 0);
     sqlite3 *adv_conn = db_raw_handle(adv_db);
     assert(sqlite3_exec(adv_conn,
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+        "(1, 6, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
         "DELETE FROM units;"
         "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
         "(1, 1, 18, NULL, 0.0, 60.0, 100.0, 1.0, 0),"
@@ -649,6 +660,9 @@ int main(void) {
         assert(db_get_nation_by_tag(t1_db, "POL", &t1_pol) == 0);
         sqlite3 *t1_conn = db_raw_handle(t1_db);
         assert(sqlite3_exec(t1_conn,
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+            "(1, 6, 'WAR', -100) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
             "DELETE FROM province_neighbors;"
             "INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES "
             "(16, 17, 0),(17, 16, 0),(17, 18, 0),(18, 17, 0),(18, 30, 0),(30, 18, 0);"
@@ -693,6 +707,9 @@ int main(void) {
         assert(db_get_nation_by_tag(t2_db, "POL", &t2_pol) == 0);
         sqlite3 *t2_conn = db_raw_handle(t2_db);
         assert(sqlite3_exec(t2_conn,
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+            "(1, 6, 'WAR', -100) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
             "DELETE FROM province_neighbors;"
             "INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES "
             "(16, 17, 0),(17, 16, 0),(17, 18, 0),(18, 17, 0),(18, 30, 0),(30, 18, 0);"
@@ -729,6 +746,9 @@ int main(void) {
         assert(db_get_nation_by_tag(t3_db, "SWI", &t3_swi) == 0);
         sqlite3 *t3_conn = db_raw_handle(t3_db);
         assert(sqlite3_exec(t3_conn,
+            "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+            "(1, 6, 'WAR', -100) "
+            "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
             "DELETE FROM province_neighbors;"
             "INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES "
             "(16, 15, 0),(15, 16, 0),(15, 18, 0),(18, 15, 0),"
@@ -969,12 +989,18 @@ int main(void) {
     assert(db_open(&cmb2_db, ":memory:") == 0);
     assert(db_init_world(cmb2_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
     assert(sqlite3_exec(db_raw_handle(cmb1_db),
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+        "(1, 6, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
         "DELETE FROM units;"
         "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
         "(1, 1, 21, 30, 0.0, 60.0, 100.0, 1.0, 0),"
         "(6, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
         NULL, NULL, NULL) == SQLITE_OK);
     assert(sqlite3_exec(db_raw_handle(cmb2_db),
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+        "(1, 6, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
         "DELETE FROM units;"
         "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
         "(1, 1, 21, 30, 0.0, 60.0, 100.0, 1.0, 0),"
@@ -1115,6 +1141,7 @@ int main(void) {
     assert(dec_ger1.political_power > 49.99 && dec_ger1.political_power < 50.01);
     assert(dec_ger1.stability > 59.99 && dec_ger1.stability < 60.01);
     assert(db_get_nation_decision_active(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 1);
+    assert(db_get_nation_decision_days_left(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 120);
     assert(engine_enact_decision(dec_a, dec_ger0.id, "CIVILIAN_RATION", msg, (int)sizeof(msg)) == -1);
     DbEvent dec_ev[128];
     int dec_ev_cnt = 0;
@@ -1125,11 +1152,21 @@ int main(void) {
     }
     assert(found_dec_ev);
     assert(engine_step_day(dec_a) == 0);
+    assert(db_get_nation_decision_active(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 1);
+    assert(db_get_nation_decision_days_left(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 119);
     assert(engine_step_day(dec_b) == 0);
     DbNationEconomy dec_ea = {0}, dec_eb = {0};
     assert(db_get_nation_economy(dec_a, dec_ger0.id, &dec_ea) == 0);
     assert(db_get_nation_economy(dec_b, dec_ger0.id, &dec_eb) == 0);
     assert(dec_ea.food_stock > dec_eb.food_stock + 0.01);
+    for (int d = 0; d < 118; d++) {
+        assert(engine_step_day(dec_a) == 0);
+    }
+    assert(db_get_nation_decision_active(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 1);
+    assert(db_get_nation_decision_days_left(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 1);
+    assert(engine_step_day(dec_a) == 0);
+    assert(db_get_nation_decision_active(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 0);
+    assert(db_get_nation_decision_days_left(db_raw_handle(dec_a), dec_ger0.id, "CIVILIAN_RATION") == 0);
     db_close(dec_a);
     db_close(dec_b);
 
@@ -1140,12 +1177,18 @@ int main(void) {
     assert(db_open(&stv_low, ":memory:") == 0);
     assert(db_init_world(stv_low, "sql/schema.sql", "sql/seed_europe.sql") == 0);
     assert(sqlite3_exec(db_raw_handle(stv_fed),
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+        "(1, 6, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
         "DELETE FROM units;"
         "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "
         "(1, 1, 21, 30, 0.0, 60.0, 100.0, 1.0, 0),"
         "(6, 1, 30, NULL, 0.0, 60.0, 100.0, 1.0, 0);",
         NULL, NULL, NULL) == SQLITE_OK);
     assert(sqlite3_exec(db_raw_handle(stv_low),
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+        "(1, 6, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;"
         "DELETE FROM units;"
         "UPDATE nation_resources SET food_stock = 0.0 WHERE nation_id = 1;"
         "UPDATE nations SET initial_manpower = 10000000 WHERE id = 1;"
@@ -1194,6 +1237,42 @@ int main(void) {
     assert(ae_emb[0].target_id == ae_ger.id);
     assert(ae_emb[0].issuer_id != ae_ger.id);
     db_close(ae_db);
+
+    HoIDB *hw_db = NULL;
+    assert(db_open(&hw_db, ":memory:") == 0);
+    assert(db_init_world(hw_db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNation hw_ger = {0}, hw_pol = {0}, hw_eng = {0}, hw_fra = {0};
+    assert(db_get_nation_by_tag(hw_db, "GER", &hw_ger) == 0);
+    assert(db_get_nation_by_tag(hw_db, "POL", &hw_pol) == 0);
+    assert(db_get_nation_by_tag(hw_db, "ENG", &hw_eng) == 0);
+    assert(db_get_nation_by_tag(hw_db, "FRA", &hw_fra) == 0);
+    char hw_rel[16] = {0};
+    assert(db_get_diplomacy_relation(hw_db, hw_ger.id, hw_pol.id, hw_rel, sizeof(hw_rel)) == 0);
+    assert(strcmp(hw_rel, "NEUTRAL") == 0);
+    assert(db_set_game_day(hw_db, 243) == 0);
+    assert(engine_step_day(hw_db) == 0);
+    int hw_day = 0;
+    char hw_date[32] = {0};
+    assert(db_get_game_date(hw_db, &hw_day, hw_date, sizeof(hw_date)) == 0);
+    assert(hw_day == 244 && strcmp(hw_date, "01.09.39") == 0);
+    assert(db_get_diplomacy_relation(hw_db, hw_ger.id, hw_pol.id, hw_rel, sizeof(hw_rel)) == 0);
+    assert(strcmp(hw_rel, "WAR") == 0);
+    assert(db_get_diplomacy_relation(hw_db, hw_ger.id, hw_eng.id, hw_rel, sizeof(hw_rel)) == 0);
+    assert(strcmp(hw_rel, "WAR") == 0);
+    assert(db_get_diplomacy_relation(hw_db, hw_ger.id, hw_fra.id, hw_rel, sizeof(hw_rel)) == 0);
+    assert(strcmp(hw_rel, "WAR") == 0);
+    DbEvent hw_ev[128];
+    int hw_ev_cnt = 0;
+    assert(db_load_events(hw_db, hw_ev, 128, &hw_ev_cnt) == 0);
+    bool found_hw_ev = false;
+    for (int i = 0; i < hw_ev_cnt; i++) {
+        if (strcmp(hw_ev[i].event_type, "WAR") == 0 &&
+            strstr(hw_ev[i].description, "01.09.39: Germany invades Poland") != NULL) {
+            found_hw_ev = true;
+        }
+    }
+    assert(found_hw_ev);
+    db_close(hw_db);
 
     db_close(db);
     printf("Stage 3 & 4 engine tests passed: date=%s, Krakow captured, war summary (GER losses=%d, sides=%d vs %d), stacked combat/lethal pocket/equip OK.\n",

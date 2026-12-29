@@ -475,6 +475,7 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
         "    decision_code TEXT NOT NULL,"
         "    active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),"
+        "    days_left INTEGER NOT NULL DEFAULT 0,"
         "    PRIMARY KEY (nation_id, decision_code)"
         ");"
         "CREATE TABLE IF NOT EXISTS army_frontlines ("
@@ -483,6 +484,7 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "    target_nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
         "    autoplan INTEGER NOT NULL DEFAULT 0 CHECK (autoplan IN (0, 1))"
         ");");
+    ensure_column_exists(db, "nation_decisions", "days_left", "INTEGER NOT NULL DEFAULT 0");
     ensure_trade_contracts_check(db);
 
     sqlite3_stmt *stmt = NULL;
@@ -2801,6 +2803,31 @@ int db_get_nation_decision_active(sqlite3 *db, int nation_id, const char *code) 
     return active;
 }
 
+int db_get_nation_decision_days_left(sqlite3 *db, int nation_id, const char *code) {
+    if (!db || nation_id <= 0 || !code || code[0] == '\0') {
+        return 0;
+    }
+    const char *sql =
+        "SELECT active, days_left FROM nation_decisions "
+        "WHERE nation_id = ?1 AND decision_code = ?2 LIMIT 1;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return 0;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, code, -1, SQLITE_STATIC);
+    int days_left = 0;
+    if (sqlite3_step(stmt) == SQLITE_ROW) {
+        int active = sqlite3_column_int(stmt, 0);
+        int dl = sqlite3_column_int(stmt, 1);
+        if (active != 0 && dl > 0) {
+            days_left = dl;
+        }
+    }
+    sqlite3_finalize(stmt);
+    return days_left;
+}
+
 int db_set_nation_decision(sqlite3 *db, int nation_id, const char *code, int active) {
     if (!db || nation_id <= 0 || !code || code[0] == '\0') {
         return -1;
@@ -2816,6 +2843,28 @@ int db_set_nation_decision(sqlite3 *db, int nation_id, const char *code, int act
     sqlite3_bind_int(stmt, 1, nation_id);
     sqlite3_bind_text(stmt, 2, code, -1, SQLITE_STATIC);
     sqlite3_bind_int(stmt, 3, active ? 1 : 0);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_nation_decision_days(sqlite3 *db, int nation_id, const char *code, int active, int days_left) {
+    if (!db || nation_id <= 0 || !code || code[0] == '\0') {
+        return -1;
+    }
+    const char *sql =
+        "INSERT INTO nation_decisions (nation_id, decision_code, active, days_left) "
+        "VALUES (?1, ?2, ?3, ?4) "
+        "ON CONFLICT(nation_id, decision_code) DO UPDATE SET "
+        "active = excluded.active, days_left = excluded.days_left;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, code, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 3, active ? 1 : 0);
+    sqlite3_bind_int(stmt, 4, days_left > 0 ? days_left : 0);
     int rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     return rc == SQLITE_DONE ? 0 : -1;

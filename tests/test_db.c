@@ -52,7 +52,7 @@ int main(void) {
     int day = 0;
     char date_str[32] = {0};
     assert(db_get_game_date(db, &day, date_str, sizeof(date_str)) == 0);
-    assert(day == 1 && strcmp(date_str, "01.09.39") == 0);
+    assert(day == 1 && strcmp(date_str, "01.01.39") == 0);
 
     DbNation nations[32];
     int nation_count = 0;
@@ -95,6 +95,15 @@ int main(void) {
 
     DbFrontlineEdge front[64];
     int front_count = 0;
+    assert(db_load_frontline(db, ger.id, front, 64, &front_count) == 0);
+    assert(front_count == 0);
+
+    assert(sqlite3_exec(db_raw_handle(db),
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES "
+        "(1, 3, 'WAR', -100), (1, 4, 'WAR', -100), (1, 6, 'WAR', -100) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;",
+        NULL, NULL, NULL) == SQLITE_OK);
+
     assert(db_load_frontline(db, ger.id, front, 64, &front_count) == 0);
     assert(front_count > 0);
     for (int i = 0; i < front_count; i++) {
@@ -279,7 +288,7 @@ int main(void) {
     assert(db_peek_save_info(db_path, &info) == 0);
     assert(strcmp(info.nation_tag, "SOV") == 0);
     assert(info.game_day == 18);
-    assert(strcmp(info.game_date, "18.09.39") == 0);
+    assert(strcmp(info.game_date, "18.01.39") == 0);
     assert(info.provinces_controlled == 10);
 
     const char *snap_path = "build/test_snapshot.db";
@@ -418,10 +427,16 @@ int main(void) {
     assert(tc_cnt == 0);
 
     assert(db_get_nation_decision_active(conn, swe.id, "CIVILIAN_RATION") == 0);
+    assert(db_get_nation_decision_days_left(conn, swe.id, "CIVILIAN_RATION") == 0);
     assert(db_set_nation_decision(conn, swe.id, "CIVILIAN_RATION", 1) == 0);
     assert(db_get_nation_decision_active(conn, swe.id, "CIVILIAN_RATION") == 1);
-    assert(db_set_nation_decision(conn, swe.id, "CIVILIAN_RATION", 0) == 0);
+    assert(db_get_nation_decision_days_left(conn, swe.id, "CIVILIAN_RATION") == 0);
+    assert(db_set_nation_decision_days(conn, swe.id, "CIVILIAN_RATION", 1, 120) == 0);
+    assert(db_get_nation_decision_active(conn, swe.id, "CIVILIAN_RATION") == 1);
+    assert(db_get_nation_decision_days_left(conn, swe.id, "CIVILIAN_RATION") == 120);
+    assert(db_set_nation_decision_days(conn, swe.id, "CIVILIAN_RATION", 0, 0) == 0);
     assert(db_get_nation_decision_active(conn, swe.id, "CIVILIAN_RATION") == 0);
+    assert(db_get_nation_decision_days_left(conn, swe.id, "CIVILIAN_RATION") == 0);
 
     int raw_s = -1, fuel_s = -1, food_s = -1;
     assert(db_get_nation_trade_surplus(conn, swe.id, "RAW", &raw_s) == 0);

@@ -1473,13 +1473,19 @@ static bool draw_side_drawer(HudState *hud,
                      x + ui_s(12), y + ui_s(50), 10,
                      active ? COL_TEXT_DIM : (can_afford ? COL_ACCENT : COL_RED));
 
-        Rectangle act_r = {(float)(x + w - ui_s(98)), (float)(y + ui_s(25)),
-                           (float)ui_s(88), (float)ui_s(26)};
+        Rectangle act_r = {(float)(x + w - ui_s(122)), (float)(y + ui_s(25)),
+                           (float)ui_s(112), (float)ui_s(26)};
         if (active) {
+            int days_left = raw ? db_get_nation_decision_days_left(raw, world->player_nation.id, "CIVILIAN_RATION") : 0;
+            char lbl[64];
+            snprintf(lbl, sizeof(lbl), i18n_t("Active (%dd)", "Активно (%d дн.)"), days_left);
+            int lw = ui_measure_text(lbl, 11);
+            if ((float)(lw + ui_s(14)) > act_r.width) {
+                act_r.width = (float)(lw + ui_s(14));
+                act_r.x = (float)(x + w - ui_s(10)) - act_r.width;
+            }
             DrawRectangleRec(act_r, (Color){38, 62, 42, 255});
             DrawRectangleLinesEx(act_r, 1.0f, COL_GREEN);
-            const char *lbl = i18n_t("Active", "Активно");
-            int lw = ui_measure_text(lbl, 11);
             ui_draw_text(lbl, (int)(act_r.x + (act_r.width - (float)lw) * 0.5f),
                          (int)(act_r.y + (act_r.height - (float)ui_s(11)) * 0.5f),
                          11, COL_GREEN);

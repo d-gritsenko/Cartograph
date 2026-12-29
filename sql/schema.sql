@@ -4,7 +4,7 @@ PRAGMA journal_mode = WAL;
 CREATE TABLE IF NOT EXISTS game_state (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     current_day INTEGER NOT NULL DEFAULT 1,
-    start_date TEXT NOT NULL DEFAULT '1939-09-01'
+    start_date TEXT NOT NULL DEFAULT '1939-01-01'
 );
 
 CREATE TABLE IF NOT EXISTS nations (
@@ -232,6 +232,7 @@ CREATE TABLE IF NOT EXISTS nation_decisions (
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
     decision_code TEXT NOT NULL,
     active INTEGER NOT NULL DEFAULT 0 CHECK (active IN (0, 1)),
+    days_left INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (nation_id, decision_code)
 );
 
