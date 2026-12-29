@@ -457,13 +457,14 @@ static Rectangle escalation_rect(int screen_w, int screen_h) {
     return (Rectangle){(float)(screen_w - ESC_W - ui_s(12)), (float)(HUD_BAR_TOTAL + ui_s(8)), (float)ESC_W, h};
 }
 
-static Rectangle war_badge_rect(const HudState *hud) {
+static int g_active_alert_count = 0;
+
+static Rectangle alert_slot_rect(int slot_idx) {
     int sz = ui_s(42);
-    int bx = (hud->active_drawer != HUD_DRAWER_NONE)
-                 ? (ui_s(12) + DRAWER_W + ui_s(10))
-                 : ui_s(12);
+    int step = ui_s(48);
+    int bx = ui_s(12) + DRAWER_W + ui_s(14);
     int by = HUD_BAR_TOTAL + ui_s(10);
-    return (Rectangle){(float)bx, (float)by, (float)sz, (float)sz};
+    return (Rectangle){(float)(bx + slot_idx * step), (float)by, (float)sz, (float)sz};
 }
 
 static Rectangle war_popup_rect(int screen_w, int screen_h) {
@@ -541,8 +542,17 @@ bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int s
         CheckCollisionPointRec(mouse_pos, escalation_rect(screen_w, screen_h))) {
         return true;
     }
-    if (hud->at_war && CheckCollisionPointRec(mouse_pos, war_badge_rect(hud))) {
-        return true;
+    int alert_cnt = g_active_alert_count;
+    if (hud->at_war && alert_cnt < 1) alert_cnt = 1;
+    if (alert_cnt > 0) {
+        Rectangle first = alert_slot_rect(0);
+        int sz = ui_s(42);
+        int step = ui_s(48);
+        Rectangle strip = {first.x, first.y,
+                           (float)((alert_cnt - 1) * step + sz), first.height};
+        if (CheckCollisionPointRec(mouse_pos, strip)) {
+            return true;
+        }
     }
     if (hud->at_war && hud->war_open &&
         CheckCollisionPointRec(mouse_pos, war_popup_rect(screen_w, screen_h))) {
@@ -2768,7 +2778,46 @@ static bool draw_side_drawer(HudState *hud,
     return dirty;
 }
 
+static bool is_build_event_type(const char *t) {
+    if (!t) return false;
+    return strcmp(t, "BUILD") == 0 ||
+           strcmp(t, "CONSTRUCTION") == 0 ||
+           strcmp(t, "FACTORY") == 0 ||
+           strcmp(t, "INFRA") == 0 ||
+           strcmp(t, "RAIL") == 0 ||
+           strcmp(t, "HUB") == 0;
+}
+
+static bool is_global_news_event_type(const char *t) {
+    if (!t) return false;
+    return strcmp(t, "WAR") == 0 ||
+           strcmp(t, "ALLIANCE") == 0 ||
+           strcmp(t, "PEACE") == 0 ||
+           strcmp(t, "EMBARGO") == 0 ||
+           strcmp(t, "CAPITULATION") == 0;
+}
+
+static bool is_tag_word_char(char c) {
+    return (c >= 'A' && c <= 'Z') ||
+           (c >= 'a' && c <= 'z') ||
+           (c >= '0' && c <= '9');
+}
+
+static bool desc_mentions_player_tag(const char *desc, const char *tag) {
+    if (!desc || !tag || tag[0] == '\0') return false;
+    size_t tlen = strlen(tag);
+    const char *p = desc;
+    while ((p = strstr(p, tag)) != NULL) {
+        bool left_ok = (p == desc) || !is_tag_word_char(*(p - 1));
+        bool right_ok = !is_tag_word_char(p[tlen]);
+        if (left_ok && right_ok) return true;
+        p += 1;
+    }
+    return false;
+}
+
 static void push_toast(HudState *hud, const char *event_type, const char *text) {
+    if (is_build_event_type(event_type)) return;
     for (int i = HUD_MAX_TOASTS - 1; i > 0; i--) {
         hud->toasts[i] = hud->toasts[i - 1];
     }
@@ -2795,7 +2844,11 @@ void hud_sync_events(HudState *hud, const WorldSnapshot *world, bool initial_loa
     for (int i = world->event_count - 1; i >= 0; i--) {
         const DbEvent *e = &world->events[i];
         if (e->id <= hud->last_seen_event_id) continue;
-        push_toast(hud, e->event_type, e->description);
+        if (!is_build_event_type(e->event_type) &&
+            (is_global_news_event_type(e->event_type) ||
+             desc_mentions_player_tag(e->description, world->player_nation.tag))) {
+            push_toast(hud, e->event_type, e->description);
+        }
         if (strcmp(e->event_type, "CAPITULATION") == 0) {
             hud->modal_active = true;
             snprintf(hud->modal_title, sizeof(hud->modal_title), "%s",
@@ -3562,50 +3615,243 @@ static void draw_war_side_table(int x, int y, int w, int max_y,
     ui_draw_text(eqline, x + ui_s(4), fy + ui_s(18), 11, COL_TEXT_DIM);
 }
 
-static void draw_war_notification_and_popup(HudState *hud, const WorldSnapshot *world,
+static void draw_alert_icon_factory(Rectangle r, Color fg) {
+    float cx = r.x + r.width * 0.5f;
+    float by = r.y + r.height * 0.78f;
+    float s = r.width / 42.0f;
+    DrawRectangle((int)(cx - 12.0f * s), (int)(by - 10.0f * s), (int)(24.0f * s), (int)(10.0f * s), fg);
+    DrawTriangle(
+        (Vector2){cx - 12.0f * s, by - 10.0f * s},
+        (Vector2){cx - 4.0f * s, by - 10.0f * s},
+        (Vector2){cx - 4.0f * s, by - 17.0f * s}, fg);
+    DrawTriangle(
+        (Vector2){cx - 4.0f * s, by - 10.0f * s},
+        (Vector2){cx + 4.0f * s, by - 10.0f * s},
+        (Vector2){cx + 4.0f * s, by - 17.0f * s}, fg);
+    DrawRectangle((int)(cx + 6.0f * s), (int)(by - 23.0f * s), (int)(5.0f * s), (int)(13.0f * s), fg);
+    DrawRectangle((int)(cx - 8.0f * s), (int)(by - 6.0f * s), (int)(3.0f * s), (int)(3.0f * s), (Color){32, 24, 12, 230});
+    DrawRectangle((int)(cx - 2.0f * s), (int)(by - 6.0f * s), (int)(3.0f * s), (int)(3.0f * s), (Color){32, 24, 12, 230});
+    DrawRectangle((int)(cx + 4.0f * s), (int)(by - 6.0f * s), (int)(3.0f * s), (int)(3.0f * s), (Color){32, 24, 12, 230});
+}
+
+static void draw_alert_icon_flask(Rectangle r, Color fg) {
+    float cx = r.x + r.width * 0.5f;
+    float cy = r.y + r.height * 0.5f;
+    float s = r.width / 42.0f;
+    Vector2 tl = {cx - 3.0f * s, cy - 11.0f * s};
+    Vector2 tr = {cx + 3.0f * s, cy - 11.0f * s};
+    Vector2 nl = {cx - 3.0f * s, cy - 3.0f * s};
+    Vector2 nr = {cx + 3.0f * s, cy - 3.0f * s};
+    Vector2 bl = {cx - 11.0f * s, cy + 11.0f * s};
+    Vector2 br = {cx + 11.0f * s, cy + 11.0f * s};
+    Vector2 ll = {cx - 7.0f * s, cy + 4.0f * s};
+    Vector2 lr = {cx + 7.0f * s, cy + 4.0f * s};
+    DrawTriangle(ll, bl, br, (Color){fg.r, fg.g, fg.b, 185});
+    DrawTriangle(ll, br, lr, (Color){fg.r, fg.g, fg.b, 185});
+    DrawLineEx((Vector2){cx - 5.0f * s, cy - 11.0f * s}, (Vector2){cx + 5.0f * s, cy - 11.0f * s}, 2.0f * s, fg);
+    DrawLineEx(tl, nl, 1.8f * s, fg);
+    DrawLineEx(tr, nr, 1.8f * s, fg);
+    DrawLineEx(nl, bl, 1.8f * s, fg);
+    DrawLineEx(nr, br, 1.8f * s, fg);
+    DrawLineEx(bl, br, 1.8f * s, fg);
+    DrawCircle((int)(cx - 2.0f * s), (int)(cy + 7.5f * s), 1.4f * s, (Color){220, 240, 255, 220});
+    DrawCircle((int)(cx + 3.0f * s), (int)(cy + 6.0f * s), 1.1f * s, (Color){220, 240, 255, 220});
+}
+
+static void draw_alert_icon_deploy(Rectangle r, Color fg) {
+    float cx = r.x + r.width * 0.5f;
+    float cy = r.y + r.height * 0.5f;
+    float s = r.width / 42.0f;
+    Rectangle box = {cx - 10.0f * s, cy - 11.0f * s, 20.0f * s, 12.0f * s};
+    DrawRectangleLinesEx(box, 1.6f * s, fg);
+    DrawLineEx((Vector2){box.x, box.y}, (Vector2){box.x + box.width, box.y + box.height}, 1.3f * s, fg);
+    DrawLineEx((Vector2){box.x + box.width, box.y}, (Vector2){box.x, box.y + box.height}, 1.3f * s, fg);
+    DrawLineEx((Vector2){cx, cy + 3.0f * s}, (Vector2){cx, cy + 10.0f * s}, 2.2f * s, fg);
+    DrawTriangle(
+        (Vector2){cx - 6.0f * s, cy + 7.0f * s},
+        (Vector2){cx, cy + 14.0f * s},
+        (Vector2){cx + 6.0f * s, cy + 7.0f * s}, fg);
+}
+
+static bool has_available_research(HoIDB *db, int nation_id) {
+    if (!db || nation_id <= 0) return false;
+    sqlite3 *raw = db_raw_handle(db);
+    if (!raw) return false;
+    DbNationTech techs[16];
+    int tech_count = 0;
+    if (db_load_nation_techs(raw, nation_id, techs, 16, &tech_count) != 0) {
+        return false;
+    }
+    static const char *const codes[5] = {
+        "MIL_INF_KIT", "MIL_TRUCK", "MIL_TANK", "INDUSTRY_SLOTS", "INDUSTRY_EFF"
+    };
+    for (int c = 0; c < 5; c++) {
+        int lvl = 0;
+        double prog = 0.0;
+        for (int t = 0; t < tech_count; t++) {
+            if (strcmp(techs[t].tech_code, codes[c]) == 0) {
+                lvl = techs[t].level;
+                prog = techs[t].progress;
+                break;
+            }
+        }
+        if (lvl < 5 && prog <= 0.0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void draw_war_notification_and_popup(HudState *hud, HoIDB *db, const WorldSnapshot *world,
                                             int screen_w, int screen_h) {
     hud->at_war = world->at_war;
     if (!world->at_war) {
         hud->war_open = false;
-        return;
     }
 
-    Rectangle badge = war_badge_rect(hud);
     Vector2 m = GetMousePosition();
-    bool hov = !g_modal_block && CheckCollisionPointRec(m, badge);
+    int slot = 0;
 
-    float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 3.5f);
-    Color bg = hud->war_open ? (Color){84, 30, 32, 248}
-                             : (hov ? (Color){78, 28, 30, 246} : (Color){56, 22, 24, 238});
-    Color border = (hud->war_open || hov)
-                       ? COL_ACCENT
-                       : (Color){(unsigned char)(180 + (int)(45.0f * pulse)), 72, 68, 255};
+    if (world->at_war) {
+        Rectangle badge = alert_slot_rect(slot++);
+        bool hov = !g_modal_block && CheckCollisionPointRec(m, badge);
 
-    DrawRectangleRec(badge, bg);
-    DrawRectangleLinesEx(badge, hud->war_open ? 2.0f : 1.5f, border);
-    draw_hud_icon(ICON_WAR, badge.x + (float)ui_s(7), badge.y + (float)ui_s(7), (float)ui_s(28));
+        float pulse = 0.5f + 0.5f * sinf((float)GetTime() * 3.5f);
+        Color bg = hud->war_open ? (Color){84, 30, 32, 248}
+                                 : (hov ? (Color){78, 28, 30, 246} : (Color){56, 22, 24, 238});
+        Color border = (hud->war_open || hov)
+                           ? COL_ACCENT
+                           : (Color){(unsigned char)(180 + (int)(45.0f * pulse)), 72, 68, 255};
 
-    if (world->war_side_b_count > 0) {
+        DrawRectangleRec(badge, bg);
+        DrawRectangleLinesEx(badge, hud->war_open ? 2.0f : 1.5f, border);
+        draw_hud_icon(ICON_WAR, badge.x + (float)ui_s(7), badge.y + (float)ui_s(7), (float)ui_s(28));
+
+        if (world->war_side_b_count > 0) {
+            char cbuf[16];
+            snprintf(cbuf, sizeof(cbuf), "%d", world->war_side_b_count);
+            int cw = ui_measure_text(cbuf, 11);
+            float px = badge.x + badge.width - (float)cw - (float)ui_s(6);
+            float py = badge.y + badge.height - (float)ui_s(14);
+            DrawRectangle((int)px - 2, (int)py - 1, cw + 5, ui_s(13), (Color){18, 20, 24, 235});
+            ui_draw_text(cbuf, (int)px, (int)py, 11, COL_ACCENT);
+        }
+
+        if (hov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                     i18n_t("Active War — click for summary (divisions, industry, losses)",
+                            "Активная война — клик для сводки (дивизии, пром., потери)"));
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                hud->war_open = !hud->war_open;
+                hud->war_scroll = 0;
+            }
+        }
+    }
+
+    if (world->player_econ.factories_civ > world->construction_count * 10) {
+        Rectangle badge = alert_slot_rect(slot++);
+        bool hov = !g_modal_block && CheckCollisionPointRec(m, badge);
+        bool act = (hud->active_drawer == HUD_DRAWER_CONSTRUCTION);
+        Color bg = act ? (Color){82, 58, 22, 248}
+                       : (hov ? (Color){74, 52, 20, 246} : (Color){52, 38, 16, 238});
+        Color border = (act || hov) ? COL_ACCENT : (Color){222, 164, 72, 255};
+        DrawRectangleRec(badge, bg);
+        DrawRectangleLinesEx(badge, act ? 2.0f : 1.5f, border);
+        draw_alert_icon_factory(badge, (Color){242, 194, 96, 255});
+
+        if (hov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                     i18n_t("Free civilian factories — click to open Construction",
+                            "Свободные ГЗ — клик: открыть Стройку"));
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                hud->active_drawer = HUD_DRAWER_CONSTRUCTION;
+            }
+        }
+    }
+
+    int free_mil = world->player_econ.factories_mil - world->player_econ.assigned_mil_factories;
+    if (free_mil > 0) {
+        Rectangle badge = alert_slot_rect(slot++);
+        bool hov = !g_modal_block && CheckCollisionPointRec(m, badge);
+        bool act = (hud->active_drawer == HUD_DRAWER_PRODUCTION);
+        Color bg = act ? (Color){78, 48, 24, 248}
+                       : (hov ? (Color){70, 42, 20, 246} : (Color){48, 30, 14, 238});
+        Color border = (act || hov) ? COL_ACCENT : (Color){224, 134, 62, 255};
+        DrawRectangleRec(badge, bg);
+        DrawRectangleLinesEx(badge, act ? 2.0f : 1.5f, border);
+        draw_hud_icon(ICON_MIL_FACTORY, badge.x + (float)ui_s(7), badge.y + (float)ui_s(7), (float)ui_s(28));
+
+        if (hov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                     i18n_t("Free military factories — click to open Production",
+                            "Свободные ВЗ — клик: открыть Производство"));
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                hud->active_drawer = HUD_DRAWER_PRODUCTION;
+            }
+        }
+    }
+
+    if (has_available_research(db, world->player_nation.id)) {
+        Rectangle badge = alert_slot_rect(slot++);
+        bool hov = !g_modal_block && CheckCollisionPointRec(m, badge);
+        bool act = (hud->active_drawer == HUD_DRAWER_RESEARCH);
+        Color bg = act ? (Color){24, 52, 82, 248}
+                       : (hov ? (Color){22, 48, 76, 246} : (Color){16, 36, 58, 238});
+        Color border = (act || hov) ? COL_ACCENT : (Color){96, 168, 228, 255};
+        DrawRectangleRec(badge, bg);
+        DrawRectangleLinesEx(badge, act ? 2.0f : 1.5f, border);
+        draw_alert_icon_flask(badge, (Color){132, 196, 245, 255});
+
+        if (hov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                     i18n_t("Free research slot — click to open Research",
+                            "Свободный слот исследования — клик: открыть Исследования"));
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                hud->active_drawer = HUD_DRAWER_RESEARCH;
+            }
+        }
+    }
+
+    int ready_cnt = 0;
+    for (int i = 0; i < world->training_count; i++) {
+        if (world->training_queue[i].training_progress >= 20.0) {
+            ready_cnt++;
+        }
+    }
+    if (ready_cnt > 0) {
+        Rectangle badge = alert_slot_rect(slot++);
+        bool hov = !g_modal_block && CheckCollisionPointRec(m, badge);
+        bool act = (hud->active_drawer == HUD_DRAWER_ARMY && hud->army_subtab == 1);
+        Color bg = act ? (Color){28, 68, 38, 248}
+                       : (hov ? (Color){26, 62, 34, 246} : (Color){18, 46, 26, 238});
+        Color border = (act || hov) ? COL_ACCENT : (Color){116, 194, 118, 255};
+        DrawRectangleRec(badge, bg);
+        DrawRectangleLinesEx(badge, act ? 2.0f : 1.5f, border);
+        draw_alert_icon_deploy(badge, (Color){142, 214, 138, 255});
+
         char cbuf[16];
-        snprintf(cbuf, sizeof(cbuf), "%d", world->war_side_b_count);
+        snprintf(cbuf, sizeof(cbuf), "%d", ready_cnt);
         int cw = ui_measure_text(cbuf, 11);
         float px = badge.x + badge.width - (float)cw - (float)ui_s(6);
         float py = badge.y + badge.height - (float)ui_s(14);
         DrawRectangle((int)px - 2, (int)py - 1, cw + 5, ui_s(13), (Color){18, 20, 24, 235});
         ui_draw_text(cbuf, (int)px, (int)py, 11, COL_ACCENT);
-    }
 
-    if (hov) {
-        snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
-                 i18n_t("Active War — click for summary (divisions, industry, losses)",
-                        "Активная война — клик для сводки (дивизии, пром., потери)"));
-        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-            hud->war_open = !hud->war_open;
-            hud->war_scroll = 0;
+        if (hov) {
+            snprintf(g_tooltip_text, sizeof(g_tooltip_text),
+                     i18n_t("%d division(s) ready to deploy — click to open Deployment",
+                            "Дивизий готово к развёртке: %d — клик: открыть Развёртывание"),
+                     ready_cnt);
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                hud->active_drawer = HUD_DRAWER_ARMY;
+                hud->army_subtab = 1;
+            }
         }
     }
 
-    if (!hud->war_open) return;
+    g_active_alert_count = slot;
+
+    if (!world->at_war || !hud->war_open) return;
 
     Rectangle r = war_popup_rect(screen_w, screen_h);
     DrawRectangleRec(r, COL_BG_PANEL);
@@ -3694,6 +3940,7 @@ bool hud_update_and_draw(HudState *hud,
         refresh_army_cache(db, world->player_nation.id);
     }
     map_render_set_build_mode(hud->active_build_type);
+    map_render_set_slot_tech_level(db ? db_get_nation_tech_level(db_raw_handle(db), world->player_nation.id, "INDUSTRY_SLOTS") : 0);
     map_render_set_army_frontlines(g_army_frontlines, g_army_frontline_count);
     draw_top_bars(hud, world, sw);
     draw_status_banner(hud, sw);
@@ -3707,7 +3954,7 @@ bool hud_update_and_draw(HudState *hud,
             dirty = true;
         }
     }
-    draw_war_notification_and_popup(hud, world, sw, sh);
+    draw_war_notification_and_popup(hud, db, world, sw, sh);
     draw_map_mode_rail(hud, sw, sh);
     if (draw_army_strip(hud, db, world, sw, sh, *selected_province_id)) {
         dirty = true;

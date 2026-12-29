@@ -93,6 +93,7 @@ int map_geometry_build(MapGeometry *geo, const DbProvince *provinces, int provin
 int map_pick_province(const MapGeometry *geo, Vector2 world_pos);
 
 void map_render_set_build_mode(const char *build_type);
+void map_render_set_slot_tech_level(int level);
 void map_render_set_army_frontlines(const ArmyFrontline *items, int count);
 
 void map_render_world(const MapGeometry *geo,

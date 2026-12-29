@@ -339,6 +339,7 @@ int map_pick_province(const MapGeometry *geo, Vector2 world_pos) {
 
 static MapMode g_last_map_mode = MAP_MODE_POLITICAL;
 static char g_build_mode[16] = {0};
+static int g_slot_tech_level = 0;
 static ArmyFrontline g_army_frontlines[MAP_MAX_ARMY_FRONTLINES];
 static int g_army_frontline_count = 0;
 
@@ -360,21 +361,39 @@ void map_render_set_army_frontlines(const ArmyFrontline *items, int count) {
     g_army_frontline_count = n;
 }
 
+void map_render_set_slot_tech_level(int level) {
+    g_slot_tech_level = level > 0 ? level : 0;
+}
+
 static int build_mode_slot_limit(const DbProvince *prov) {
-    if (!prov) return 3;
-    if (strcmp(prov->terrain, "URBAN") == 0) return 6;
-    if (strcmp(prov->terrain, "PLAINS") == 0) return 4;
-    if (strcmp(prov->terrain, "FOREST") == 0) return 3;
-    if (strcmp(prov->terrain, "MARSH") == 0) return 2;
-    if (strcmp(prov->terrain, "MOUNTAIN") == 0) return 2;
-    return 3;
+    int base = 9;
+    if (prov) {
+        if (strcmp(prov->terrain, "URBAN") == 0) base = 12;
+        else if (strcmp(prov->terrain, "PLAINS") == 0) base = 10;
+        else if (strcmp(prov->terrain, "FOREST") == 0) base = 9;
+        else if (strcmp(prov->terrain, "MARSH") == 0) base = 7;
+        else if (strcmp(prov->terrain, "MOUNTAIN") == 0) base = 7;
+    }
+    return base + 2 * g_slot_tech_level;
+}
+
+static int queued_factory_count(const WorldSnapshot *world, int province_id) {
+    int cnt = 0;
+    for (int i = 0; i < world->construction_count; i++) {
+        const DbConstructionItem *ci = &world->construction_queue[i];
+        if (ci->province_id == province_id &&
+            (strcmp(ci->building_type, "CIV") == 0 || strcmp(ci->building_type, "MIL") == 0)) {
+            cnt++;
+        }
+    }
+    return cnt;
 }
 
 static bool build_mode_can_build(const WorldSnapshot *world, const DbProvince *prov, const char *btype) {
     if (!world || !prov || !btype || btype[0] == '\0') return false;
     if (prov->controller_id != world->player_nation.id) return false;
     if (strcmp(btype, "CIV") == 0 || strcmp(btype, "MIL") == 0) {
-        return (prov->factories_civ + prov->factories_mil) < build_mode_slot_limit(prov);
+        return (prov->factories_civ + prov->factories_mil + queued_factory_count(world, prov->id)) < build_mode_slot_limit(prov);
     }
     if (strcmp(btype, "INFRA") == 0) {
         return prov->infrastructure < 5;
@@ -1337,7 +1356,8 @@ void map_render_labels(const WorldSnapshot *world,
                 bool can_b = build_mode_can_build(world, p, g_build_mode);
                 if (strcmp(g_build_mode, "CIV") == 0 || strcmp(g_build_mode, "MIL") == 0) {
                     snprintf(bbuf, sizeof(bbuf), "%d/%d",
-                             p->factories_civ + p->factories_mil, build_mode_slot_limit(p));
+                             p->factories_civ + p->factories_mil + queued_factory_count(world, p->id),
+                             build_mode_slot_limit(p));
                 } else if (strcmp(g_build_mode, "INFRA") == 0) {
                     snprintf(bbuf, sizeof(bbuf), "INF %d/5", p->infrastructure);
                 } else if (strcmp(g_build_mode, "HUB") == 0) {

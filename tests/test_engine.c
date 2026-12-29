@@ -236,7 +236,7 @@ int main(void) {
     assert(engine_queue_construction(db, ger.id, 16, "INFRA", msg, sizeof(msg)) == 0);
 
     
-    for (int d = 0; d < 40; d++) {
+    for (int d = 0; d < 100; d++) {
         assert(engine_step_day(db) == 0);
     }
     assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);
@@ -274,7 +274,7 @@ int main(void) {
     
     assert(engine_queue_construction(db, ger.id, 20, "HUB", msg, sizeof(msg)) != 0);
 
-    for (int d = 0; d < 45; d++) {
+    for (int d = 0; d < 190; d++) {
         assert(engine_step_day(db) == 0);
     }
     assert(db_load_construction_queue(db, ger.id, cq, 16, &cq_cnt) == 0);

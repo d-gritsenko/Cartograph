@@ -1858,7 +1858,19 @@ static int queue_construction_core(HoIDB *db,
 
     if (is_civ || is_mil) {
         int limit = engine_province_slot_limit(db_raw_handle(db), nation_id, provs[pi].terrain);
-        if (provs[pi].factories_civ + provs[pi].factories_mil >= limit) {
+        int queued_fac = 0;
+        sqlite3_stmt *s_q = NULL;
+        if (sqlite3_prepare_v2(db_raw_handle(db),
+                "SELECT COUNT(*) FROM construction_queue "
+                "WHERE province_id = ?1 AND building_type IN ('CIV', 'MIL');",
+                -1, &s_q, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_q, 1, province_id);
+            if (sqlite3_step(s_q) == SQLITE_ROW) {
+                queued_fac = sqlite3_column_int(s_q, 0);
+            }
+            sqlite3_finalize(s_q);
+        }
+        if (provs[pi].factories_civ + provs[pi].factories_mil + queued_fac >= limit) {
             if (out_msg && msg_sz > 0) {
                 snprintf(out_msg, msg_sz, "%s",
                          et("No free building slots in province",
@@ -1911,7 +1923,7 @@ static int queue_construction_core(HoIDB *db,
         }
     }
 
-    double cost = is_hub ? 400.0 : (is_infra ? 300.0 : (is_mil ? 600.0 : 900.0));
+    double cost = is_hub ? 2340.0 : (is_infra ? 910.0 : (is_mil ? 1300.0 : 1560.0));
 
     if (manage_tx && db_begin(db) != 0) return -1;
     sqlite3_stmt *stmt = NULL;
@@ -2067,7 +2079,7 @@ int engine_queue_rail_construction(HoIDB *db,
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db_raw_handle(db),
             "INSERT INTO construction_queue (nation_id, province_id, target_province_id, building_type, progress, cost) "
-            "VALUES (?1, ?2, ?3, 'RAIL', 0.0, 200.0);",
+            "VALUES (?1, ?2, ?3, 'RAIL', 0.0, 130.0);",
             -1, &stmt, NULL) != SQLITE_OK) {
         db_rollback(db);
         return -1;
