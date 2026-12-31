@@ -37,6 +37,9 @@ typedef struct {
     int provinces_controlled;
     int factories_civ;
     int factories_mil;
+    int dockyards;
+    int has_port;
+    int is_coastal;
     int infrastructure;
     int has_supply_hub;
     int steel;
@@ -147,6 +150,9 @@ typedef struct {
     char terrain[16];
     int factories_civ;
     int factories_mil;
+    int dockyards;
+    int has_port;
+    int is_coastal;
     int infrastructure;
     int has_supply_hub;
     int steel;
@@ -458,5 +464,31 @@ int db_decrement_war_reparation(sqlite3 *db, int payer_id, int receiver_id, int 
 int db_load_diplomacy_war_entry(sqlite3 *db, int a_id, int b_id, int *out_start_day, double *out_score_a, double *out_score_b);
 int db_add_war_score(sqlite3 *db, int attacker_id, int defender_id, double delta);
 int db_set_war_start_day(sqlite3 *db, int nation_a, int nation_b, int start_day);
+
+typedef struct {
+    int nation_id;
+    char sea_zone[16];
+    int destroyers;
+    int battleships;
+} DbFleet;
+
+typedef struct {
+    int id;
+    int nation_id;
+    char ship_type[16];
+    char sea_zone[16];
+    int dockyards_assigned;
+    double progress;
+    double cost;
+} DbShipProduction;
+
+int db_load_fleets(sqlite3 *db, int nation_id, DbFleet *out, int max_count, int *out_count);
+int db_upsert_fleet(sqlite3 *db, int nation_id, const char *sea_zone, int dd_delta, int bb_delta);
+int db_set_fleet_counts(sqlite3 *db, int nation_id, const char *sea_zone, int dd, int bb);
+int db_load_ship_production(sqlite3 *db, int nation_id, DbShipProduction *out, int max_count, int *out_count);
+int db_add_ship_production(sqlite3 *db, int nation_id, const char *ship_type, const char *sea_zone, int dockyards, double cost);
+int db_update_ship_production(sqlite3 *db, int id, int dockyards, double progress);
+int db_delete_ship_production(sqlite3 *db, int id);
+int db_get_nation_dockyards(sqlite3 *db, int nation_id, int *out_total, int *out_assigned);
 
 #endif

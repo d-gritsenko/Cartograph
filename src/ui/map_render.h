@@ -17,7 +17,8 @@ typedef enum {
     MAP_MODE_POLITICAL  = 0,
     MAP_MODE_SUPPLY     = 1,
     MAP_MODE_ESCALATION = 2,
-    MAP_MODE_RESOURCES  = 3
+    MAP_MODE_RESOURCES  = 3,
+    MAP_MODE_NAVY       = 4
 } MapMode;
 
 typedef struct {

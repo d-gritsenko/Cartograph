@@ -38,6 +38,9 @@ CREATE TABLE IF NOT EXISTS provinces (
     terrain TEXT NOT NULL CHECK (terrain IN ('PLAINS', 'FOREST', 'HILLS', 'MOUNTAIN', 'URBAN', 'MARSH')),
     factories_civ INTEGER NOT NULL DEFAULT 0,
     factories_mil INTEGER NOT NULL DEFAULT 0,
+    dockyards INTEGER NOT NULL DEFAULT 0,
+    has_port INTEGER NOT NULL DEFAULT 0 CHECK (has_port IN (0, 1)),
+    is_coastal INTEGER NOT NULL DEFAULT 0 CHECK (is_coastal IN (0, 1)),
     infrastructure INTEGER NOT NULL DEFAULT 3 CHECK (infrastructure >= 0 AND infrastructure <= 5),
     has_supply_hub INTEGER NOT NULL DEFAULT 0 CHECK (has_supply_hub IN (0, 1)),
     steel INTEGER NOT NULL DEFAULT 0,
@@ -221,9 +224,27 @@ CREATE TABLE IF NOT EXISTS construction_queue (
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
     province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
     target_province_id INTEGER REFERENCES provinces(id) ON DELETE CASCADE,
-    building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'INFRA', 'RAIL', 'HUB')),
+    building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'DOCKYARD', 'PORT', 'INFRA', 'RAIL', 'HUB')),
     progress REAL NOT NULL DEFAULT 0.0,
     cost REAL NOT NULL DEFAULT 600.0
+);
+
+CREATE TABLE IF NOT EXISTS nation_fleets (
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    sea_zone TEXT NOT NULL CHECK (sea_zone IN ('CHANNEL', 'NORTH_SEA', 'BALTIC', 'MED')),
+    destroyers INTEGER NOT NULL DEFAULT 0,
+    battleships INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (nation_id, sea_zone)
+);
+
+CREATE TABLE IF NOT EXISTS ship_production (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    ship_type TEXT NOT NULL CHECK (ship_type IN ('DESTROYER', 'BATTLESHIP')),
+    sea_zone TEXT NOT NULL CHECK (sea_zone IN ('CHANNEL', 'NORTH_SEA', 'BALTIC', 'MED')),
+    dockyards_assigned INTEGER NOT NULL DEFAULT 1,
+    progress REAL NOT NULL DEFAULT 0.0,
+    cost REAL NOT NULL DEFAULT 2000.0
 );
 
 CREATE TABLE IF NOT EXISTS nation_tech (

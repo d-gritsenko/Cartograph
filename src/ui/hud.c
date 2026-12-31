@@ -539,7 +539,7 @@ static bool is_unit_selected(const HudState *hud, int unit_id) {
 static Rectangle map_modes_rect(int screen_w, int screen_h) {
     int sz = ui_s(38);
     int gap = ui_s(6);
-    int total_h = sz * 4 + gap * 3;
+    int total_h = sz * 5 + gap * 4;
     int x = screen_w - sz - ui_s(12);
     int y = screen_h - ui_s(36) - total_h;
     return (Rectangle){(float)x, (float)y, (float)sz, (float)total_h};
@@ -836,10 +836,11 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         {HUD_DRAWER_RESOURCES,    "Resources",    "Ресурсы",       88},
         {HUD_DRAWER_CONSTRUCTION, "Construction", "Стройка",       86},
         {HUD_DRAWER_PRODUCTION,   "Production",   "Производство", 112},
-        {HUD_DRAWER_ARMY,         "Army",         "Армия",         74}
+        {HUD_DRAWER_ARMY,         "Army",         "Армия",         74},
+        {HUD_DRAWER_NAVY,         "Navy",         "Флот",          68}
     };
     float tx = (float)ui_s(10);
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 8; i++) {
         float bw = (float)ui_s(tabs[i].w);
         if (ui_button((Rectangle){tx, (float)(HUD_TOP_H + ui_s(4)), bw, (float)ui_s(22)},
                       i18n_t(tabs[i].en, tabs[i].ru), hud->active_drawer == tabs[i].tab)) {
@@ -913,6 +914,14 @@ static void draw_map_mode_icon(MapMode mode, Rectangle r, Color col) {
             DrawPoly((Vector2){cx, cy}, 4, s * 0.42f, 0.0f, COL_BG_DARK);
             break;
         }
+        case MAP_MODE_NAVY: {
+            DrawCircleLines((int)cx, (int)(cy - s * 0.56f), s * 0.20f, col);
+            DrawLineEx((Vector2){cx, cy - s * 0.36f}, (Vector2){cx, cy + s * 0.68f}, 1.8f, col);
+            DrawLineEx((Vector2){cx - s * 0.44f, cy - s * 0.14f}, (Vector2){cx + s * 0.44f, cy - s * 0.14f}, 1.6f, col);
+            DrawLineEx((Vector2){cx - s * 0.58f, cy + s * 0.30f}, (Vector2){cx, cy + s * 0.70f}, 1.8f, col);
+            DrawLineEx((Vector2){cx + s * 0.58f, cy + s * 0.30f}, (Vector2){cx, cy + s * 0.70f}, 1.8f, col);
+            break;
+        }
     }
 }
 
@@ -921,14 +930,15 @@ static void draw_map_mode_rail(HudState *hud, int screen_w, int screen_h) {
     int sz = ui_s(38);
     int gap = ui_s(6);
     Vector2 m = GetMousePosition();
-    MapMode modes[4] = {
+    MapMode modes[5] = {
         MAP_MODE_POLITICAL,
         MAP_MODE_SUPPLY,
         MAP_MODE_ESCALATION,
-        MAP_MODE_RESOURCES
+        MAP_MODE_RESOURCES,
+        MAP_MODE_NAVY
     };
 
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         Rectangle r = {rail.x, rail.y + (float)(i * (sz + gap)), (float)sz, (float)sz};
         bool active = (hud->map_mode == modes[i]);
         bool hov = !g_modal_block && CheckCollisionPointRec(m, r);
@@ -1513,6 +1523,9 @@ static bool draw_side_drawer(HudState *hud,
         case HUD_DRAWER_ARMY:
             title = i18n_t("Army & Division Templates", "Армия и шаблоны дивизий");
             break;
+        case HUD_DRAWER_NAVY:
+            title = i18n_t("Navy & Dockyards", "Флот и верфи");
+            break;
         case HUD_DRAWER_RESOURCES:
             title = i18n_t("National Resources", "Ресурсы державы");
             break;
@@ -1894,6 +1907,22 @@ static bool draw_side_drawer(HudState *hud,
                  i18n_nation_name(world->player_nation.tag, world->player_nation.name));
         ui_draw_text(phdr, x + ui_s(30), y + ui_s(8), 14, COL_TEXT);
 
+        sqlite3 *d_raw = db_raw_handle(db);
+        if (d_raw) {
+            DbFleet p_fl[16];
+            int p_fcnt = 0;
+            int p_dd = 0, p_bb = 0;
+            db_load_fleets(d_raw, world->player_nation.id, p_fl, 16, &p_fcnt);
+            for (int f = 0; f < p_fcnt; f++) {
+                p_dd += p_fl[f].destroyers;
+                p_bb += p_fl[f].battleships;
+            }
+            char s_tot[64];
+            snprintf(s_tot, sizeof(s_tot), i18n_t("Ships: %d", "Корабли: %d"), p_dd + p_bb);
+            int stw = ui_measure_text(s_tot, 11);
+            ui_draw_text(s_tot, x + w - stw - ui_s(10), y + ui_s(10), 11, COL_BLUE);
+        }
+
         char plead[160];
         if (world->player_nation.leader_name[0] != '\0' && world->player_nation.leader_title[0] != '\0') {
             snprintf(plead, sizeof(plead), "%s — %s",
@@ -2025,6 +2054,238 @@ static bool draw_side_drawer(HudState *hud,
             }
             y += step_y;
         }
+    } else if (hud->active_drawer == HUD_DRAWER_NAVY) {
+        sqlite3 *raw = db_raw_handle(db);
+        int tot_d = 0, asg_d = 0;
+        if (raw) db_get_nation_dockyards(raw, world->player_nation.id, &tot_d, &asg_d);
+        int free_d = tot_d - asg_d;
+        if (free_d < 0) free_d = 0;
+
+        char hdr[128];
+        snprintf(hdr, sizeof(hdr),
+                 i18n_t("Dockyards: %d / %d  (Free: %d)",
+                        "Верфи: %d / %d  (Свободно: %d)"),
+                 asg_d, tot_d, free_d);
+        ui_draw_text(hdr, x, y, 12, COL_ACCENT);
+        y += ui_s(22);
+
+        static const char *const z_codes[4] = {"CHANNEL", "NORTH_SEA", "BALTIC", "MED"};
+        static const char *const z_en[4] = {"English Channel", "North Sea", "Baltic Sea", "Mediterranean"};
+        static const char *const z_ru[4] = {"Ла-Манш", "Северное море", "Балтика", "Средиземное море"};
+        static const char *const z_short_en[4] = {"Chan.", "N.Sea", "Balt.", "Med."};
+        static const char *const z_short_ru[4] = {"Ла-Манш", "Сев.м.", "Балт.", "Сред.м."};
+        static int g_split_from_z = -1;
+        static int g_split_to_z = 1;
+        static int g_split_dd = 0;
+        static int g_split_bb = 0;
+        static int g_navy_scroll = 0;
+
+        DbFleet my_fl[16];
+        int my_fcnt = 0;
+        if (raw) db_load_fleets(raw, world->player_nation.id, my_fl, 16, &my_fcnt);
+
+        int z_dd[4] = {0, 0, 0, 0};
+        int z_bb[4] = {0, 0, 0, 0};
+        int total_dd = 0;
+        int total_bb = 0;
+        for (int z = 0; z < 4; z++) {
+            for (int f = 0; f < my_fcnt; f++) {
+                if (strcmp(my_fl[f].sea_zone, z_codes[z]) == 0) {
+                    z_dd[z] = my_fl[f].destroyers;
+                    z_bb[z] = my_fl[f].battleships;
+                    total_dd += my_fl[f].destroyers;
+                    total_bb += my_fl[f].battleships;
+                }
+            }
+        }
+
+        char tot_hdr[128];
+        snprintf(tot_hdr, sizeof(tot_hdr),
+                 i18n_t("Fleet: %d total  (DD: %d | BB: %d)",
+                        "Флот: всего %d  (Эсм.: %d | Линк.: %d)"),
+                 total_dd + total_bb, total_dd, total_bb);
+        ui_draw_text(tot_hdr, x, y, 11, COL_BLUE);
+        y += ui_s(18);
+
+        if (g_split_from_z >= 0 && g_split_from_z < 4) {
+            if (g_split_dd > z_dd[g_split_from_z]) g_split_dd = z_dd[g_split_from_z];
+            if (g_split_bb > z_bb[g_split_from_z]) g_split_bb = z_bb[g_split_from_z];
+            if (g_split_dd < 0) g_split_dd = 0;
+            if (g_split_bb < 0) g_split_bb = 0;
+            if (z_dd[g_split_from_z] == 0 && z_bb[g_split_from_z] == 0) {
+                g_split_from_z = -1;
+            }
+        }
+
+        DbShipProduction sp[32];
+        int sp_cnt = 0;
+        if (raw) db_load_ship_production(raw, world->player_nation.id, sp, 32, &sp_cnt);
+
+        int ch = ui_s(56);
+        int z_gap = ui_s(5);
+        int split_h = (g_split_from_z >= 0) ? ui_s(124) : 0;
+        int sh = ui_s(42);
+        int q_gap = ui_s(4);
+        int total_h = 4 * (ch + z_gap) + (split_h > 0 ? split_h + ui_s(8) : 0) + ui_s(26) + sp_cnt * (sh + q_gap);
+        int view_h = max_y - y;
+        if (view_h < ui_s(80)) view_h = ui_s(80);
+        int max_scroll = total_h > view_h ? total_h - view_h : 0;
+        if (wheel != 0.0f) {
+            g_navy_scroll -= (int)(wheel * (float)ui_s(36));
+        }
+        if (g_navy_scroll < 0) g_navy_scroll = 0;
+        if (g_navy_scroll > max_scroll) g_navy_scroll = max_scroll;
+
+        int clip_top = y;
+        int draw_y = y - g_navy_scroll;
+        BeginScissorMode(x - ui_s(2), clip_top, w + ui_s(4), view_h);
+
+        for (int z = 0; z < 4; z++) {
+            int dd = z_dd[z];
+            int bb = z_bb[z];
+            double sup = engine_naval_superiority(db, world->player_nation.id, z_codes[z]);
+            bool is_split_src = (g_split_from_z == z);
+            Rectangle card = {(float)x, (float)draw_y, (float)w, (float)ch};
+            DrawRectangleRec(card, is_split_src ? COL_BG_BTN_ACT : COL_BG_CARD);
+            DrawRectangleLinesEx(card, 1.0f, is_split_src ? COL_ACCENT : COL_BORDER);
+            DrawRectangle(x, draw_y, ui_s(4), ch, sup >= 0.60 ? COL_BLUE : (sup <= 0.40 ? COL_RED : COL_ACCENT));
+
+            char zhdr[128];
+            snprintf(zhdr, sizeof(zhdr), "%s  |  %d%%", i18n_t(z_en[z], z_ru[z]), (int)(sup * 100.0 + 0.5));
+            ui_draw_text(zhdr, x + ui_s(10), draw_y + ui_s(7), 11, COL_TEXT);
+
+            char sbuf[96];
+            snprintf(sbuf, sizeof(sbuf), i18n_t("DD: %d   BB: %d", "Эсм.: %d   Линк.: %d"), dd, bb);
+            ui_draw_text(sbuf, x + ui_s(10), draw_y + ui_s(26), 11, COL_TEXT_DIM);
+
+            bool in_clip = (draw_y + ui_s(16) >= clip_top && draw_y + ui_s(40) <= clip_top + view_h);
+            if (ui_button((Rectangle){(float)(x + w - ui_s(194)), (float)(draw_y + ui_s(16)), (float)ui_s(58), (float)ui_s(24)},
+                          i18n_t("+DD", "+Эсм"), false) && in_clip) {
+                engine_queue_ship(db, world->player_nation.id, "DESTROYER", z_codes[z], free_d > 20 ? 20 : free_d,
+                                  hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            if (ui_button((Rectangle){(float)(x + w - ui_s(132)), (float)(draw_y + ui_s(16)), (float)ui_s(58), (float)ui_s(24)},
+                          i18n_t("+BB", "+Линк"), false) && in_clip) {
+                engine_queue_ship(db, world->player_nation.id, "BATTLESHIP", z_codes[z], free_d > 8 ? 8 : free_d,
+                                  hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+            }
+            if (ui_button((Rectangle){(float)(x + w - ui_s(70)), (float)(draw_y + ui_s(16)), (float)ui_s(62), (float)ui_s(24)},
+                          i18n_t("Split", "Делить"), is_split_src) && in_clip && (dd > 0 || bb > 0)) {
+                if (is_split_src) {
+                    g_split_from_z = -1;
+                } else {
+                    g_split_from_z = z;
+                    g_split_to_z = (z + 1) % 4;
+                    g_split_dd = (dd > 1) ? (dd / 2) : dd;
+                    g_split_bb = (bb > 1) ? (bb / 2) : bb;
+                }
+            }
+            draw_y += ch + z_gap;
+        }
+
+        if (g_split_from_z >= 0 && g_split_from_z < 4) {
+            int fz = g_split_from_z;
+            if (g_split_to_z == fz) g_split_to_z = (fz + 1) % 4;
+            Rectangle pcard = {(float)x, (float)(draw_y + ui_s(2)), (float)w, (float)split_h};
+            DrawRectangleRec(pcard, COL_BG_DARK);
+            DrawRectangleLinesEx(pcard, 1.0f, COL_ACCENT);
+
+            int py = draw_y + ui_s(8);
+            char sphdr[128];
+            snprintf(sphdr, sizeof(sphdr),
+                     i18n_t("Split from %s →", "Разделить из %s →"),
+                     i18n_t(z_en[fz], z_ru[fz]));
+            ui_draw_text(sphdr, x + ui_s(8), py + ui_s(2), 11, COL_ACCENT);
+            bool in_p = (py >= clip_top && py + ui_s(110) <= clip_top + view_h);
+            if (ui_button((Rectangle){(float)(x + w - ui_s(28)), (float)py, (float)ui_s(22), (float)ui_s(18)}, "x", false) && in_p) {
+                g_split_from_z = -1;
+            }
+            py += ui_s(22);
+
+            float tzw = ((float)(w - ui_s(16)) - (float)ui_s(12)) / 3.0f;
+            int col_i = 0;
+            for (int tz = 0; tz < 4; tz++) {
+                if (tz == fz) continue;
+                bool sel_t = (g_split_to_z == tz);
+                if (ui_button((Rectangle){(float)(x + ui_s(8)) + (tzw + (float)ui_s(6)) * (float)col_i, (float)py, tzw, (float)ui_s(20)},
+                              i18n_t(z_short_en[tz], z_short_ru[tz]), sel_t) && in_p) {
+                    g_split_to_z = tz;
+                }
+                col_i++;
+            }
+            py += ui_s(26);
+
+            char ddbuf[48];
+            snprintf(ddbuf, sizeof(ddbuf), i18n_t("DD: %d/%d", "Эсм.: %d/%d"), g_split_dd, z_dd[fz]);
+            ui_draw_text(ddbuf, x + ui_s(8), py + ui_s(3), 11, COL_TEXT);
+            if (ui_button((Rectangle){(float)(x + w - ui_s(160)), (float)py, (float)ui_s(28), (float)ui_s(20)}, "-", false) && in_p && g_split_dd > 0) g_split_dd--;
+            if (ui_button((Rectangle){(float)(x + w - ui_s(128)), (float)py, (float)ui_s(28), (float)ui_s(20)}, "+", false) && in_p && g_split_dd < z_dd[fz]) g_split_dd++;
+            if (ui_button((Rectangle){(float)(x + w - ui_s(96)), (float)py, (float)ui_s(38), (float)ui_s(20)}, "1/2", false) && in_p) g_split_dd = z_dd[fz] / 2;
+            if (ui_button((Rectangle){(float)(x + w - ui_s(54)), (float)py, (float)ui_s(46), (float)ui_s(20)}, i18n_t("All", "Все"), false) && in_p) g_split_dd = z_dd[fz];
+            py += ui_s(24);
+
+            char bbbuf[48];
+            snprintf(bbbuf, sizeof(bbbuf), i18n_t("BB: %d/%d", "Линк.: %d/%d"), g_split_bb, z_bb[fz]);
+            ui_draw_text(bbbuf, x + ui_s(8), py + ui_s(3), 11, COL_TEXT);
+            if (ui_button((Rectangle){(float)(x + w - ui_s(160)), (float)py, (float)ui_s(28), (float)ui_s(20)}, "-", false) && in_p && g_split_bb > 0) g_split_bb--;
+            if (ui_button((Rectangle){(float)(x + w - ui_s(128)), (float)py, (float)ui_s(28), (float)ui_s(20)}, "+", false) && in_p && g_split_bb < z_bb[fz]) g_split_bb++;
+            if (ui_button((Rectangle){(float)(x + w - ui_s(96)), (float)py, (float)ui_s(38), (float)ui_s(20)}, "1/2", false) && in_p) g_split_bb = z_bb[fz] / 2;
+            if (ui_button((Rectangle){(float)(x + w - ui_s(54)), (float)py, (float)ui_s(46), (float)ui_s(20)}, i18n_t("All", "Все"), false) && in_p) g_split_bb = z_bb[fz];
+            py += ui_s(24);
+
+            bool can_send = (g_split_dd > 0 || g_split_bb > 0) && g_split_to_z != fz;
+            if (ui_button((Rectangle){(float)(x + ui_s(8)), (float)py, (float)(w - ui_s(16)), (float)ui_s(22)},
+                          i18n_t("Transfer Detachment", "Перебросить отряд"), can_send) && in_p && can_send) {
+                engine_transfer_fleet(db, world->player_nation.id, z_codes[fz], z_codes[g_split_to_z],
+                                      g_split_dd, g_split_bb, hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f;
+                dirty = true;
+                g_split_dd = 0;
+                g_split_bb = 0;
+                g_split_from_z = -1;
+            }
+
+            draw_y += split_h + ui_s(8);
+        }
+
+        ui_draw_text(i18n_t("Ship Queue", "Очередь постройки"), x, draw_y + ui_s(4), 12, COL_ACCENT);
+        draw_y += ui_s(22);
+
+        for (int i = 0; i < sp_cnt; i++) {
+            bool is_dd = (strcmp(sp[i].ship_type, "DESTROYER") == 0);
+            Rectangle sc = {(float)x, (float)draw_y, (float)w, (float)sh};
+            DrawRectangleRec(sc, COL_BG_CARD);
+            DrawRectangleLinesEx(sc, 1.0f, COL_BORDER);
+            char lbl[96];
+            snprintf(lbl, sizeof(lbl), "%s -> %s (%d)",
+                     is_dd ? i18n_t("DD", "Эсм.") : i18n_t("BB", "Линк."),
+                     sp[i].sea_zone, sp[i].dockyards_assigned);
+            ui_draw_text(lbl, x + ui_s(8), draw_y + ui_s(6), 11, COL_TEXT);
+            float pct = (sp[i].cost > 0.0) ? (float)(sp[i].progress / sp[i].cost) : 0.0f;
+            if (pct > 1.0f) pct = 1.0f;
+            DrawRectangle(x + ui_s(8), draw_y + ui_s(24), w - ui_s(110), ui_s(8), (Color){26, 30, 38, 255});
+            DrawRectangle(x + ui_s(8), draw_y + ui_s(24), (int)((float)(w - ui_s(110)) * pct), ui_s(8), COL_BLUE);
+
+            bool in_q = (draw_y + ui_s(10) >= clip_top && draw_y + ui_s(32) <= clip_top + view_h);
+            if (ui_button((Rectangle){(float)(x + w - ui_s(94)), (float)(draw_y + ui_s(10)), (float)ui_s(24), (float)ui_s(22)}, "-", false) && in_q) {
+                engine_adjust_ship_dockyards(db, world->player_nation.id, sp[i].id, -1, hud->status_msg, sizeof(hud->status_msg));
+                dirty = true;
+            }
+            if (ui_button((Rectangle){(float)(x + w - ui_s(66)), (float)(draw_y + ui_s(10)), (float)ui_s(24), (float)ui_s(22)}, "+", false) && in_q) {
+                engine_adjust_ship_dockyards(db, world->player_nation.id, sp[i].id, 1, hud->status_msg, sizeof(hud->status_msg));
+                dirty = true;
+            }
+            if (ui_button((Rectangle){(float)(x + w - ui_s(38)), (float)(draw_y + ui_s(10)), (float)ui_s(28), (float)ui_s(22)}, "X", false) && in_q) {
+                engine_cancel_ship_production(db, world->player_nation.id, sp[i].id, hud->status_msg, sizeof(hud->status_msg));
+                dirty = true;
+            }
+            draw_y += sh + q_gap;
+        }
+        EndScissorMode();
     } else if (hud->active_drawer == HUD_DRAWER_PRODUCTION) {
         int free_mil = world->player_econ.factories_mil - world->player_econ.assigned_mil_factories;
         if (free_mil < 0) free_mil = 0;
@@ -2694,32 +2955,43 @@ static bool draw_side_drawer(HudState *hud,
         float bw3 = ((float)w - (float)ui_s(12)) / 3.0f;
         bool act_civ = (strcmp(hud->active_build_type, "CIV") == 0);
         bool act_mil = (strcmp(hud->active_build_type, "MIL") == 0);
+        bool act_dock = (strcmp(hud->active_build_type, "DOCKYARD") == 0);
+        bool act_port = (strcmp(hud->active_build_type, "PORT") == 0);
         bool act_inf = (strcmp(hud->active_build_type, "INFRA") == 0);
         bool act_rail = (strcmp(hud->active_build_type, "RAIL") == 0);
         bool act_hub = (strcmp(hud->active_build_type, "HUB") == 0);
 
         if (ui_button((Rectangle){(float)x, (float)y, bw3, (float)ui_s(22)},
-                      i18n_t("+CIV (900)", "+ГЗ (900)"), act_civ)) {
+                      i18n_t("+CIV (1560)", "+ГЗ (1560)"), act_civ)) {
             snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_civ ? "" : "CIV");
         }
         if (ui_button((Rectangle){(float)x + bw3 + (float)ui_s(6), (float)y, bw3, (float)ui_s(22)},
-                      i18n_t("+MIL (600)", "+ВЗ (600)"), act_mil)) {
+                      i18n_t("+MIL (1300)", "+ВЗ (1300)"), act_mil)) {
             snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_mil ? "" : "MIL");
         }
         if (ui_button((Rectangle){(float)x + (bw3 + (float)ui_s(6)) * 2.0f, (float)y, bw3, (float)ui_s(22)},
-                      i18n_t("+INF (300)", "+ИНФ (300)"), act_inf)) {
-            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_inf ? "" : "INFRA");
+                      i18n_t("+DOCK (1300)", "+Верфь (1300)"), act_dock)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_dock ? "" : "DOCKYARD");
         }
         y += ui_s(27);
 
-        float bw2 = ((float)w - (float)ui_s(6)) / 2.0f;
-        if (ui_button((Rectangle){(float)x, (float)y, bw2, (float)ui_s(22)},
-                      i18n_t("+RAIL (200)", "+ЖД (200)"), act_rail)) {
+        if (ui_button((Rectangle){(float)x, (float)y, bw3, (float)ui_s(22)},
+                      i18n_t("+INF (910)", "+ИНФ (910)"), act_inf)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_inf ? "" : "INFRA");
+        }
+        if (ui_button((Rectangle){(float)x + bw3 + (float)ui_s(6), (float)y, bw3, (float)ui_s(22)},
+                      i18n_t("+RAIL (130)", "+ЖД (130)"), act_rail)) {
             snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_rail ? "" : "RAIL");
         }
-        if (ui_button((Rectangle){(float)x + bw2 + (float)ui_s(6), (float)y, bw2, (float)ui_s(22)},
-                      i18n_t("+HUB (400)", "+ЦС (400)"), act_hub)) {
+        if (ui_button((Rectangle){(float)x + (bw3 + (float)ui_s(6)) * 2.0f, (float)y, bw3, (float)ui_s(22)},
+                      i18n_t("+HUB (2340)", "+ЦС (2340)"), act_hub)) {
             snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_hub ? "" : "HUB");
+        }
+        y += ui_s(27);
+
+        if (ui_button((Rectangle){(float)x, (float)y, bw3, (float)ui_s(22)},
+                      i18n_t("+PORT (2000)", "+Порт (2000)"), act_port)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_port ? "" : "PORT");
         }
         y += ui_s(28);
 
@@ -2760,12 +3032,16 @@ static bool draw_side_drawer(HudState *hud,
                 bool is_hub   = (strcmp(it->building_type, "HUB") == 0);
                 bool is_infra = (strcmp(it->building_type, "INFRA") == 0);
                 bool is_mil   = (strcmp(it->building_type, "MIL") == 0);
-                Color bcol = is_rail ? (Color){154, 186, 214, 255}
+                bool is_dock  = (strcmp(it->building_type, "DOCKYARD") == 0);
+                bool is_port  = (strcmp(it->building_type, "PORT") == 0);
+                Color bcol = is_port ? (Color){84, 192, 232, 255}
+                           : (is_dock ? (Color){72, 138, 214, 255}
+                           : (is_rail ? (Color){154, 186, 214, 255}
                            : (is_hub ? (Color){82, 186, 162, 255}
                            : (is_infra ? COL_BLUE
-                           : (is_mil ? COL_GREEN : COL_ACCENT)));
-                HudIconType bicon = is_rail ? ICON_RAIL
-                                  : (is_hub ? ICON_HUB
+                           : (is_mil ? COL_GREEN : COL_ACCENT)))));
+                HudIconType bicon = (is_port || is_dock || is_hub) ? ICON_HUB
+                                  : (is_rail ? ICON_RAIL
                                   : (is_infra ? ICON_INFRA
                                   : (is_mil ? ICON_MIL_FACTORY : ICON_CIV_FACTORY)));
 
@@ -2785,10 +3061,12 @@ static bool draw_side_drawer(HudState *hud,
                 } else {
                     snprintf(title_ln, sizeof(title_ln), "%s  —  %s",
                              i18n_province_name(it->province_name),
-                             is_hub ? i18n_t("Supply Hub", "Центр снабжения")
-                                    : (is_infra ? i18n_t("Infrastructure", "Инфраструктура")
-                                                : (is_mil ? i18n_t("MIL Factory", "Военный завод")
-                                                          : i18n_t("CIV Factory", "Гражд. фабрика"))));
+                             is_port ? i18n_t("Naval Port", "Порт")
+                                     : (is_dock ? i18n_t("Dockyard", "Верфь")
+                                                : (is_hub ? i18n_t("Supply Hub", "Центр снабжения")
+                                                          : (is_infra ? i18n_t("Infrastructure", "Инфраструктура")
+                                                                      : (is_mil ? i18n_t("MIL Factory", "Военный завод")
+                                                                                : i18n_t("CIV Factory", "Гражд. фабрика"))))));
                 }
                 ui_draw_text(title_ln, x + ui_s(32), y + ui_s(8), 12, COL_TEXT);
 
@@ -2843,20 +3121,41 @@ static bool draw_side_drawer(HudState *hud,
             {"MIL_TRUCK",      "Trucks",              "Грузовики",              "+6% speed",        "+6% скорость",     COL_GREEN,  0},
             {"MIL_TANK",       "Tanks",               "Танки",                  "+10% hard atk/def","+10% броне. атк/защ", COL_ORANGE, 0},
             {"INDUSTRY_SLOTS", "Industrial Dev.",     "Развитие промышленности","+2 slots",         "+2 слота",         COL_ACCENT, 1},
-            {"INDUSTRY_EFF",   "Industrial Eff.",     "Индустр. эффективность", "+10% build speed", "+10% скорость",    COL_BLUE,   1}
+            {"INDUSTRY_EFF",   "Industrial Eff.",     "Индустр. эффективность", "+10% build speed", "+10% скорость",    COL_BLUE,   1},
+            {"NAV_DD",         "Destroyers",          "Эсминцы (1..3)",         "+ctrl/+spd/+dmg",  "+контр/+скор/+урон", COL_BLUE, 2},
+            {"NAV_BB",         "Battleships",         "Линкоры (1..3)",         "+dmg/+arm/+spd",   "+урон/+брон/+скор", COL_ORANGE, 2}
         };
 
-        int card_h = ui_s(58);
+        static int g_research_scroll = 0;
+        int card_h = ui_s(56);
         int gap_y = ui_s(6);
+        int hdr_h = ui_s(18);
+        int branch_gap = ui_s(6);
+        int total_h = 3 * hdr_h + 7 * (card_h + gap_y) + 2 * branch_gap;
+        int view_h = max_y - y;
+        if (view_h < ui_s(80)) view_h = ui_s(80);
+        int max_scroll = total_h > view_h ? total_h - view_h : 0;
+        if (wheel != 0.0f) {
+            g_research_scroll -= (int)(wheel * (float)ui_s(36));
+        }
+        if (g_research_scroll < 0) g_research_scroll = 0;
+        if (g_research_scroll > max_scroll) g_research_scroll = max_scroll;
 
-        for (int branch = 0; branch < 2; branch++) {
+        int clip_top = y;
+        int draw_y = y - g_research_scroll;
+        BeginScissorMode(x - ui_s(2), clip_top, w + ui_s(4), view_h);
+
+        for (int branch = 0; branch < 3; branch++) {
             ui_draw_text(branch == 0 ? i18n_t("Military Branch", "Военная ветка")
-                                     : i18n_t("Industry Branch", "Промышленная ветка"),
-                         x, y, 12, COL_ACCENT);
-            y += ui_s(18);
+                       : (branch == 1 ? i18n_t("Industry Branch", "Промышленная ветка")
+                                      : i18n_t("Naval Branch", "Флотская ветка")),
+                         x, draw_y, 12, COL_ACCENT);
+            draw_y += hdr_h;
 
-            for (int d = 0; d < 5; d++) {
+            for (int d = 0; d < 7; d++) {
                 if (defs[d].branch != branch) continue;
+                int max_lvl = (strcmp(defs[d].code, "NAV_DD") == 0 ||
+                               strcmp(defs[d].code, "NAV_BB") == 0) ? 3 : 5;
                 int level = 0;
                 double progress = 0.0;
                 for (int t = 0; t < tech_count; t++) {
@@ -2867,39 +3166,40 @@ static bool draw_side_drawer(HudState *hud,
                     }
                 }
 
-                Rectangle card = {(float)x, (float)y, (float)w, (float)card_h};
+                Rectangle card = {(float)x, (float)draw_y, (float)w, (float)card_h};
                 DrawRectangleRec(card, COL_BG_CARD);
                 DrawRectangleLinesEx(card, 1.0f, COL_BORDER);
-                DrawRectangle(x, y, ui_s(4), card_h, defs[d].col);
+                DrawRectangle(x, draw_y, ui_s(4), card_h, defs[d].col);
 
                 ui_draw_text(i18n_t(defs[d].en_name, defs[d].ru_name),
-                             x + ui_s(10), y + ui_s(6), 12, COL_TEXT);
+                             x + ui_s(10), draw_y + ui_s(6), 12, COL_TEXT);
 
                 char lv_buf[32];
-                snprintf(lv_buf, sizeof(lv_buf), "Lv %d/5", level);
+                snprintf(lv_buf, sizeof(lv_buf), "Lv %d/%d", level, max_lvl);
                 int lv_w = ui_measure_text(lv_buf, 11);
-                ui_draw_text(lv_buf, x + w - lv_w - ui_s(10), y + ui_s(7), 11,
-                             level >= 5 ? COL_GREEN : COL_ACCENT);
+                ui_draw_text(lv_buf, x + w - lv_w - ui_s(10), draw_y + ui_s(7), 11,
+                             level >= max_lvl ? COL_GREEN : COL_ACCENT);
 
                 ui_draw_text(i18n_t(defs[d].en_bonus, defs[d].ru_bonus),
-                             x + ui_s(10), y + ui_s(24), 10, COL_TEXT_DIM);
+                             x + ui_s(10), draw_y + ui_s(24), 10, COL_TEXT_DIM);
 
                 if (progress > 0.0) {
-                    Rectangle pbar = {(float)(x + ui_s(10)), (float)(y + ui_s(41)),
+                    Rectangle pbar = {(float)(x + ui_s(10)), (float)(draw_y + ui_s(41)),
                                       (float)(w - ui_s(132)), (float)ui_s(10)};
                     draw_progress_bar(pbar, progress, 100.0, defs[d].col);
                     char pbuf[16];
                     snprintf(pbuf, sizeof(pbuf), "%.0f%%", progress);
-                    ui_draw_text(pbuf, x + w - ui_s(118), y + ui_s(40), 10, defs[d].col);
+                    ui_draw_text(pbuf, x + w - ui_s(118), draw_y + ui_s(40), 10, defs[d].col);
                 }
 
-                Rectangle btn_r = {(float)(x + w - ui_s(96)), (float)(y + ui_s(31)),
+                Rectangle btn_r = {(float)(x + w - ui_s(96)), (float)(draw_y + ui_s(31)),
                                    (float)ui_s(88), (float)ui_s(21)};
-                const char *btn_lbl = level >= 5
+                const char *btn_lbl = level >= max_lvl
                                           ? i18n_t("MAX", "МАКС")
                                           : (progress > 0.0 ? i18n_t("Active", "В работе")
                                                             : i18n_t("Research", "Исследовать"));
-                bool can_start = (raw != NULL && level < 5 && progress <= 0.0);
+                bool in_clip = (btn_r.y >= (float)clip_top && btn_r.y + btn_r.height <= (float)(clip_top + view_h));
+                bool can_start = (raw != NULL && in_clip && level < max_lvl && progress <= 0.0);
                 if (ui_button(btn_r, btn_lbl, progress > 0.0) && can_start) {
                     engine_start_research(raw, world->player_nation.id, defs[d].code,
                                           hud->status_msg, (int)sizeof(hud->status_msg));
@@ -2907,10 +3207,11 @@ static bool draw_side_drawer(HudState *hud,
                     dirty = true;
                 }
 
-                y += card_h + gap_y;
+                draw_y += card_h + gap_y;
             }
-            if (branch == 0) y += ui_s(6);
+            if (branch < 2) draw_y += branch_gap;
         }
+        EndScissorMode();
     }
     return dirty;
 }

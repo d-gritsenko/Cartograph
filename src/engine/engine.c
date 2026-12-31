@@ -1856,6 +1856,13 @@ int engine_province_slot_limit(sqlite3 *db, int nation_id, const char *terrain) 
     return base + 2 * lvl;
 }
 
+static int tech_max_level(const char *tech_code) {
+    if (tech_code && (strcmp(tech_code, "NAV_DD") == 0 || strcmp(tech_code, "NAV_BB") == 0)) {
+        return 3;
+    }
+    return 5;
+}
+
 static double tech_daily_progress(const char *tech_code) {
     if (!tech_code) return 100.0 / 230.0;
     if (strcmp(tech_code, "MIL_INF_KIT") == 0) return 100.0 / 200.0;
@@ -1863,6 +1870,8 @@ static double tech_daily_progress(const char *tech_code) {
     if (strcmp(tech_code, "MIL_TANK") == 0) return 100.0 / 250.0;
     if (strcmp(tech_code, "INDUSTRY_SLOTS") == 0) return 100.0 / 270.0;
     if (strcmp(tech_code, "INDUSTRY_EFF") == 0) return 100.0 / 230.0;
+    if (strcmp(tech_code, "NAV_DD") == 0) return 100.0 / 200.0;
+    if (strcmp(tech_code, "NAV_BB") == 0) return 100.0 / 230.0;
     return 100.0 / 230.0;
 }
 
@@ -1872,7 +1881,9 @@ static bool is_valid_tech_code(const char *tech_code) {
            strcmp(tech_code, "MIL_TRUCK") == 0 ||
            strcmp(tech_code, "MIL_TANK") == 0 ||
            strcmp(tech_code, "INDUSTRY_SLOTS") == 0 ||
-           strcmp(tech_code, "INDUSTRY_EFF") == 0;
+           strcmp(tech_code, "INDUSTRY_EFF") == 0 ||
+           strcmp(tech_code, "NAV_DD") == 0 ||
+           strcmp(tech_code, "NAV_BB") == 0;
 }
 
 int engine_start_research(sqlite3 *db, int nation_id, const char *tech_code, char *msg, int msg_len) {
@@ -1892,10 +1903,13 @@ int engine_start_research(sqlite3 *db, int nation_id, const char *tech_code, cha
         }
         return -1;
     }
-    if (level >= 5) {
+    int max_lvl = tech_max_level(tech_code);
+    if (level >= max_lvl) {
         if (msg && msg_len > 0) {
-            snprintf(msg, (size_t)msg_len, "%s",
-                     et("Technology already at max level (5)", "Технология уже на макс. уровне (5)"));
+            snprintf(msg, (size_t)msg_len,
+                     et("Technology already at max level (%d)",
+                        "Технология уже на макс. уровне (%d)"),
+                     max_lvl);
         }
         return -1;
     }
@@ -1944,6 +1958,8 @@ static int queue_construction_core(HoIDB *db,
     if (!db || nation_id <= 0 || province_id <= 0 || !building_type) return -1;
     if (strcmp(building_type, "CIV") != 0 &&
         strcmp(building_type, "MIL") != 0 &&
+        strcmp(building_type, "DOCKYARD") != 0 &&
+        strcmp(building_type, "PORT") != 0 &&
         strcmp(building_type, "INFRA") != 0 &&
         strcmp(building_type, "HUB") != 0) {
         return -1;
@@ -1965,14 +1981,33 @@ static int queue_construction_core(HoIDB *db,
     bool is_hub   = (strcmp(building_type, "HUB") == 0);
     bool is_mil   = (strcmp(building_type, "MIL") == 0);
     bool is_civ   = (strcmp(building_type, "CIV") == 0);
+    bool is_dock  = (strcmp(building_type, "DOCKYARD") == 0);
+    bool is_port  = (strcmp(building_type, "PORT") == 0);
 
-    if (is_civ || is_mil) {
+    if ((is_dock || is_port) && !provs[pi].is_coastal) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Can only be built in coastal provinces",
+                        "Можно строить только в прибрежной провинции"));
+        }
+        return -1;
+    }
+    if (is_port && provs[pi].has_port) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz, "%s",
+                     et("Port already built in province",
+                        "Порт уже построен в провинции"));
+        }
+        return -1;
+    }
+
+    if (is_civ || is_mil || is_dock) {
         int limit = engine_province_slot_limit(db_raw_handle(db), nation_id, provs[pi].terrain);
         int queued_fac = 0;
         sqlite3_stmt *s_q = NULL;
         if (sqlite3_prepare_v2(db_raw_handle(db),
                 "SELECT COUNT(*) FROM construction_queue "
-                "WHERE province_id = ?1 AND building_type IN ('CIV', 'MIL');",
+                "WHERE province_id = ?1 AND building_type IN ('CIV', 'MIL', 'DOCKYARD');",
                 -1, &s_q, NULL) == SQLITE_OK) {
             sqlite3_bind_int(s_q, 1, province_id);
             if (sqlite3_step(s_q) == SQLITE_ROW) {
@@ -1980,7 +2015,7 @@ static int queue_construction_core(HoIDB *db,
             }
             sqlite3_finalize(s_q);
         }
-        if (provs[pi].factories_civ + provs[pi].factories_mil + queued_fac >= limit) {
+        if (provs[pi].factories_civ + provs[pi].factories_mil + provs[pi].dockyards + queued_fac >= limit) {
             if (out_msg && msg_sz > 0) {
                 snprintf(out_msg, msg_sz, "%s",
                          et("No free building slots in province",
@@ -2033,7 +2068,7 @@ static int queue_construction_core(HoIDB *db,
         }
     }
 
-    double cost = is_hub ? 2340.0 : (is_infra ? 910.0 : (is_mil ? 1300.0 : 1560.0));
+    double cost = is_hub ? 2340.0 : (is_port ? 2000.0 : (is_infra ? 910.0 : ((is_mil || is_dock) ? 1300.0 : 1560.0)));
 
     if (manage_tx && db_begin(db) != 0) return -1;
     sqlite3_stmt *stmt = NULL;
@@ -2058,7 +2093,7 @@ static int queue_construction_core(HoIDB *db,
     if (out_msg && msg_sz > 0) {
         if (g_engine_ru) {
             snprintf(out_msg, msg_sz, "В очереди стройки: %s (0 ПВ)",
-                     is_hub ? "центр снабжения" : (is_infra ? "инфраструктура" : (is_mil ? "военный завод" : "гражданская фабрика")));
+                     is_hub ? "центр снабжения" : (is_port ? "порт" : (is_infra ? "инфраструктура" : (is_dock ? "верфь" : (is_mil ? "военный завод" : "гражданская фабрика")))));
         } else {
             snprintf(out_msg, msg_sz, "Queued %s in %s (0 PP)", building_type, provs[pi].name);
         }
@@ -2582,6 +2617,8 @@ static int step_economy_and_production(HoIDB *db,
             double prog = sqlite3_column_double(s_cq, 4);
             double cost = sqlite3_column_double(s_cq, 5);
             bool is_mil   = (bt && strcmp((const char *)bt, "MIL") == 0);
+            bool is_dock  = (bt && strcmp((const char *)bt, "DOCKYARD") == 0);
+            bool is_port  = (bt && strcmp((const char *)bt, "PORT") == 0);
             bool is_infra = (bt && strcmp((const char *)bt, "INFRA") == 0);
             bool is_hub   = (bt && strcmp((const char *)bt, "HUB") == 0);
             bool is_rail  = (bt && strcmp((const char *)bt, "RAIL") == 0);
@@ -2629,11 +2666,15 @@ static int step_economy_and_production(HoIDB *db,
                 } else {
                     const char *sql_fin = is_hub
                         ? "UPDATE provinces SET has_supply_hub = 1 WHERE id = ?1;"
-                        : (is_infra
-                            ? "UPDATE provinces SET infrastructure = MIN(5, infrastructure + 1) WHERE id = ?1;"
-                            : (is_mil
-                                ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
-                                : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;"));
+                        : (is_port
+                            ? "UPDATE provinces SET has_port = 1 WHERE id = ?1;"
+                            : (is_infra
+                                ? "UPDATE provinces SET infrastructure = MIN(5, infrastructure + 1) WHERE id = ?1;"
+                                : (is_dock
+                                    ? "UPDATE provinces SET dockyards = dockyards + 1 WHERE id = ?1;"
+                                    : (is_mil
+                                        ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
+                                        : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;"))));
                     sqlite3_stmt *s_fin = NULL;
                     if (sqlite3_prepare_v2(conn, sql_fin, -1, &s_fin, NULL) == SQLITE_OK) {
                         sqlite3_bind_int(s_fin, 1, pid);
@@ -2652,9 +2693,9 @@ static int step_economy_and_production(HoIDB *db,
                     snprintf(ev, sizeof(ev), "%s upgraded railway %s - %s",
                              nations[ni].tag, provs[pidx].name, provs[tidx].name);
                 } else {
-                    snprintf(ev, sizeof(ev), "%s finished +1 %s factory in %s",
+                    snprintf(ev, sizeof(ev), "%s finished +1 %s in %s",
                              nations[ni].tag,
-                             is_hub ? "HUB" : (is_infra ? "INFRA" : (is_mil ? "MIL" : "CIV")),
+                             is_hub ? "HUB" : (is_infra ? "INFRA" : (is_dock ? "DOCKYARD" : (is_mil ? "MIL" : "CIV"))),
                              provs[pidx].name);
                 }
                 log_event(db, "BUILD", ev);
@@ -5090,6 +5131,11 @@ static void step_war_reparations_and_puppets(HoIDB *db, const DbNation *nations,
     }
 }
 
+static void step_navy_daily(HoIDB *db,
+                            const DbNation *nations,
+                            int nation_count,
+                            int new_day);
+static bool is_strait_blocked_for_nation(HoIDB *db, int nation_id, int from_prov, int to_prov);
 static void adjust_morale_stab(sqlite3 *conn, int nation_id, double dm, double ds);
 static void step_historical_events(HoIDB *db,
                                    int new_day,
@@ -5258,13 +5304,14 @@ int engine_step_day(HoIDB *db) {
     step_historical_war_start(db, day + 1, nations, nation_count, provs, prov_count);
     step_historical_events(db, day + 1, nations, nation_count, provs, prov_count);
     step_war_reparations_and_puppets(db, nations, nation_count);
+    step_navy_daily(db, nations, nation_count, day + 1);
 
     for (int ni = 0; ni < nation_count; ni++) {
         DbNationTech techs[16];
         int tech_cnt = 0;
         if (db_load_nation_techs(conn, nations[ni].id, techs, 16, &tech_cnt) == 0) {
             for (int ti = 0; ti < tech_cnt; ti++) {
-                if (techs[ti].progress > 0.0 && techs[ti].level < 5) {
+                if (techs[ti].progress > 0.0 && techs[ti].level < tech_max_level(techs[ti].tech_code)) {
                     double new_prog = techs[ti].progress + tech_daily_progress(techs[ti].tech_code);
                     int new_level = techs[ti].level;
                     if (new_prog >= 100.0) {
@@ -5838,6 +5885,9 @@ int engine_step_day(HoIDB *db) {
         int target_id = units[i].target_province_id;
         int tp_idx = find_province_idx(provs, prov_count, target_id);
         if (tp_idx < 0) {
+            continue;
+        }
+        if (is_strait_blocked_for_nation(db, units[i].nation_id, units[i].province_id, target_id)) {
             continue;
         }
         char rel[16] = {0};
@@ -7238,6 +7288,11 @@ static void queue_or_run_event(HoIDB *db,
     }
 }
 
+static void step_navy_daily(HoIDB *db,
+                            const DbNation *nations,
+                            int nation_count,
+                            int new_day);
+static bool is_strait_blocked_for_nation(HoIDB *db, int nation_id, int from_prov, int to_prov);
 static void adjust_morale_stab(sqlite3 *conn, int nation_id, double dm, double ds);
 static void step_historical_events(HoIDB *db,
                                    int new_day,
@@ -7428,4 +7483,304 @@ int engine_resolve_event(HoIDB *db, int nation_id, const char *event_code, int c
         snprintf(out_msg, msg_sz, "%s", et("Decision taken", "Решение принято"));
     }
     return 0;
+}
+
+static const char *const g_sea_zones[4] = {"CHANNEL", "NORTH_SEA", "BALTIC", "MED"};
+
+static bool is_valid_sea_zone(const char *z) {
+    if (!z) return false;
+    return strcmp(z, "CHANNEL") == 0 ||
+           strcmp(z, "NORTH_SEA") == 0 ||
+           strcmp(z, "BALTIC") == 0 ||
+           strcmp(z, "MED") == 0;
+}
+
+static double dd_ctrl_mult(int lvl) {
+    if (lvl >= 1) return 1.05;
+    return 1.00;
+}
+
+static double dd_spd_mult(int lvl) {
+    if (lvl >= 3) return 1.10;
+    if (lvl >= 2) return 1.05;
+    return 1.00;
+}
+
+static double dd_dmg_mult(int lvl) {
+    if (lvl >= 3) return 1.05;
+    return 1.00;
+}
+
+static double bb_dmg_mult(int lvl) {
+    if (lvl >= 1) return 1.05;
+    return 1.00;
+}
+
+static double bb_arm_mult(int lvl) {
+    if (lvl >= 2) return 1.05;
+    return 1.00;
+}
+
+static double bb_spd_mult(int lvl) {
+    if (lvl >= 3) return 1.05;
+    return 1.00;
+}
+
+double engine_naval_superiority(HoIDB *db, int nation_id, const char *sea_zone) {
+    if (!db || nation_id <= 0 || !is_valid_sea_zone(sea_zone)) return 1.0;
+    sqlite3 *conn = db_raw_handle(db);
+    DbFleet fleets[128];
+    int fcnt = 0;
+    if (db_load_fleets(conn, 0, fleets, 128, &fcnt) != 0) return 1.0;
+
+    double my_ctrl = 0.0;
+    double enemy_ctrl = 0.0;
+    for (int i = 0; i < fcnt; i++) {
+        if (strcmp(fleets[i].sea_zone, sea_zone) != 0) continue;
+        int fid = fleets[i].nation_id;
+        int dd_lvl = db_get_nation_tech_level(conn, fid, "NAV_DD");
+        if (dd_lvl < 0) dd_lvl = 0;
+        double ctrl = (double)fleets[i].destroyers * 5.0 * dd_ctrl_mult(dd_lvl)
+                    + (double)fleets[i].battleships * 1.0;
+        if (ctrl <= 0.0) continue;
+        if (fid == nation_id) {
+            my_ctrl += ctrl;
+            continue;
+        }
+        char rel[16] = {0};
+        if (db_get_diplomacy_relation(db, nation_id, fid, rel, sizeof(rel)) == 0) {
+            if (strcmp(rel, "ALLIANCE") == 0) my_ctrl += ctrl;
+            else if (strcmp(rel, "WAR") == 0) enemy_ctrl += ctrl;
+        }
+    }
+    if (enemy_ctrl <= 0.0) return 1.0;
+    if (my_ctrl <= 0.0) return 0.0;
+    return my_ctrl / (my_ctrl + enemy_ctrl);
+}
+
+static bool is_strait_blocked_for_nation(HoIDB *db, int nation_id, int from_prov, int to_prov) {
+    int a = from_prov < to_prov ? from_prov : to_prov;
+    int b = from_prov < to_prov ? to_prov : from_prov;
+    const char *zone = NULL;
+    if ((a == 2 && b == 8) || (a == 2 && b == 3)) zone = "CHANNEL";
+    else if (a == 64 && b == 132) zone = "MED";
+    if (!zone) return false;
+    double sup = engine_naval_superiority(db, nation_id, zone);
+    return sup <= 0.40;
+}
+
+int engine_queue_ship(HoIDB *db, int nation_id, const char *ship_type, const char *sea_zone, int dockyards, char *out_msg, size_t msg_sz) {
+    if (!db || nation_id <= 0 || !ship_type || !is_valid_sea_zone(sea_zone)) return -1;
+    bool is_dd = (strcmp(ship_type, "DESTROYER") == 0);
+    bool is_bb = (strcmp(ship_type, "BATTLESHIP") == 0);
+    if (!is_dd && !is_bb) return -1;
+    int max_d = is_dd ? 20 : 8;
+    double cost = is_dd ? 2000.0 : 1800.0;
+    double budget_cost = is_dd ? 50.0 : 120.0;
+    int raw_req = is_dd ? 2 : 4;
+    sqlite3 *conn = db_raw_handle(db);
+    DbNationEconomy econ = {0};
+    if (db_get_nation_economy(db, nation_id, &econ) != 0) return -1;
+    if (econ.budget_treasury < budget_cost) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz,
+                     et("Not enough budget (need %.0f)", "Недостаточно бюджета (нужно %.0f)"),
+                     budget_cost);
+        }
+        return -1;
+    }
+    if (econ.raw_materials < raw_req) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz,
+                     et("Not enough raw materials (need %d)", "Недостаточно сырья (нужно %d)"),
+                     raw_req);
+        }
+        return -1;
+    }
+    int tot = 0, asg = 0;
+    db_get_nation_dockyards(conn, nation_id, &tot, &asg);
+    int free_d = tot - asg;
+    if (free_d <= 0) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("No free dockyards", "Нет свободных верфей"));
+        return -1;
+    }
+    int use_d = dockyards > 0 ? dockyards : free_d;
+    if (use_d > max_d) use_d = max_d;
+    if (use_d > free_d) use_d = free_d;
+    sqlite3_stmt *s_b = NULL;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE nation_resources SET budget_treasury = MAX(0.0, budget_treasury - ?1) WHERE nation_id = ?2;",
+            -1, &s_b, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(s_b, 1, budget_cost);
+        sqlite3_bind_int(s_b, 2, nation_id);
+        sqlite3_step(s_b);
+        sqlite3_finalize(s_b);
+    }
+    if (db_add_ship_production(conn, nation_id, ship_type, sea_zone, use_d, cost) != 0) return -1;
+    if (out_msg && msg_sz > 0) {
+        snprintf(out_msg, msg_sz, et("Ship queued (%d dockyards)", "Корабль в очереди (%d верф.)"), use_d);
+    }
+    return 0;
+}
+
+int engine_adjust_ship_dockyards(HoIDB *db, int nation_id, int prod_id, int delta, char *out_msg, size_t msg_sz) {
+    if (!db || nation_id <= 0 || prod_id <= 0 || delta == 0) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    DbShipProduction items[64];
+    int cnt = 0;
+    if (db_load_ship_production(conn, nation_id, items, 64, &cnt) != 0) return -1;
+    for (int i = 0; i < cnt; i++) {
+        if (items[i].id != prod_id) continue;
+        int max_d = (strcmp(items[i].ship_type, "DESTROYER") == 0) ? 20 : 8;
+        int tot = 0, asg = 0;
+        db_get_nation_dockyards(conn, nation_id, &tot, &asg);
+        int free_d = tot - asg;
+        int nd = items[i].dockyards_assigned + delta;
+        if (delta > 0 && nd - items[i].dockyards_assigned > free_d) nd = items[i].dockyards_assigned + free_d;
+        if (nd < 0) nd = 0;
+        if (nd > max_d) nd = max_d;
+        if (db_update_ship_production(conn, prod_id, nd, items[i].progress) != 0) return -1;
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, et("Dockyards: %d", "Верфей: %d"), nd);
+        return 0;
+    }
+    return -1;
+}
+
+int engine_cancel_ship_production(HoIDB *db, int nation_id, int prod_id, char *out_msg, size_t msg_sz) {
+    (void)nation_id;
+    if (!db || prod_id <= 0) return -1;
+    if (db_delete_ship_production(db_raw_handle(db), prod_id) != 0) return -1;
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Ship production cancelled", "Постройка корабля отменена"));
+    return 0;
+}
+
+int engine_transfer_fleet(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone, int dd, int bb, char *out_msg, size_t msg_sz) {
+    if (!db || nation_id <= 0 || !is_valid_sea_zone(from_zone) || !is_valid_sea_zone(to_zone)) return -1;
+    if (strcmp(from_zone, to_zone) == 0 || (dd <= 0 && bb <= 0)) return -1;
+    sqlite3 *conn = db_raw_handle(db);
+    DbFleet fl[16];
+    int cnt = 0;
+    if (db_load_fleets(conn, nation_id, fl, 16, &cnt) != 0) return -1;
+    for (int i = 0; i < cnt; i++) {
+        if (strcmp(fl[i].sea_zone, from_zone) != 0) continue;
+        int m_dd = dd > fl[i].destroyers ? fl[i].destroyers : dd;
+        int m_bb = bb > fl[i].battleships ? fl[i].battleships : bb;
+        if (m_dd <= 0 && m_bb <= 0) return -1;
+        if (db_begin(db) != 0) return -1;
+        db_upsert_fleet(conn, nation_id, from_zone, -m_dd, -m_bb);
+        db_upsert_fleet(conn, nation_id, to_zone, m_dd, m_bb);
+        if (db_commit(db) != 0) {
+            db_rollback(db);
+            return -1;
+        }
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Fleet transferred", "Флот переброшен"));
+        return 0;
+    }
+    return -1;
+}
+
+static void step_navy_daily(HoIDB *db,
+                            const DbNation *nations,
+                            int nation_count,
+                            int new_day) {
+    sqlite3 *conn = db_raw_handle(db);
+    DbShipProduction prods[128];
+    int pcnt = 0;
+    if (db_load_ship_production(conn, 0, prods, 128, &pcnt) == 0) {
+        for (int i = 0; i < pcnt; i++) {
+            bool is_dd = (strcmp(prods[i].ship_type, "DESTROYER") == 0);
+            int tlvl = db_get_nation_tech_level(conn, prods[i].nation_id, is_dd ? "NAV_DD" : "NAV_BB");
+            if (tlvl < 0) tlvl = 0;
+            double spm = is_dd ? dd_spd_mult(tlvl) : bb_spd_mult(tlvl);
+            double nprog = prods[i].progress + (double)prods[i].dockyards_assigned * spm;
+            if (nprog >= prods[i].cost) {
+                db_upsert_fleet(conn, prods[i].nation_id, prods[i].sea_zone, is_dd ? 1 : 0, is_dd ? 0 : 1);
+                db_delete_ship_production(conn, prods[i].id);
+            } else {
+                db_update_ship_production(conn, prods[i].id, prods[i].dockyards_assigned, nprog);
+            }
+        }
+    }
+
+    if (new_day % 3 != 0) {
+        return;
+    }
+
+    DbFleet fleets[128];
+    int fcnt = 0;
+    if (db_load_fleets(conn, 0, fleets, 128, &fcnt) != 0 || fcnt == 0) {
+        return;
+    }
+
+    for (int z = 0; z < 4; z++) {
+        const char *zone = g_sea_zones[z];
+        int idxs[32];
+        int zcnt = 0;
+        for (int i = 0; i < fcnt && zcnt < 32; i++) {
+            if (strcmp(fleets[i].sea_zone, zone) == 0 &&
+                (fleets[i].destroyers > 0 || fleets[i].battleships > 0)) {
+                idxs[zcnt++] = i;
+            }
+        }
+        for (int a = 0; a < zcnt; a++) {
+            for (int b = a + 1; b < zcnt; b++) {
+                DbFleet *fa = &fleets[idxs[a]];
+                DbFleet *fb = &fleets[idxs[b]];
+                char rel[16] = {0};
+                if (db_get_diplomacy_relation(db, fa->nation_id, fb->nation_id, rel, sizeof(rel)) != 0 ||
+                    strcmp(rel, "WAR") != 0) {
+                    continue;
+                }
+                int a_dd_l = db_get_nation_tech_level(conn, fa->nation_id, "NAV_DD");
+                int a_bb_l = db_get_nation_tech_level(conn, fa->nation_id, "NAV_BB");
+                int b_dd_l = db_get_nation_tech_level(conn, fb->nation_id, "NAV_DD");
+                int b_bb_l = db_get_nation_tech_level(conn, fb->nation_id, "NAV_BB");
+                if (a_dd_l < 0) a_dd_l = 0;
+                if (a_bb_l < 0) a_bb_l = 0;
+                if (b_dd_l < 0) b_dd_l = 0;
+                if (b_bb_l < 0) b_bb_l = 0;
+
+                DbNationEconomy ea = {0}, eb = {0};
+                db_get_nation_economy(db, fa->nation_id, &ea);
+                db_get_nation_economy(db, fb->nation_id, &eb);
+                double fa_fuel = (ea.fuel > 0) ? 1.0 : 0.50;
+                double fb_fuel = (eb.fuel > 0) ? 1.0 : 0.50;
+
+                double dmg_a = ((double)fa->destroyers * 10.0 * dd_dmg_mult(a_dd_l) +
+                                (double)fa->battleships * 70.0 * bb_dmg_mult(a_bb_l)) * 0.08 * fa_fuel;
+                double dmg_b = ((double)fb->destroyers * 10.0 * dd_dmg_mult(b_dd_l) +
+                                (double)fb->battleships * 70.0 * bb_dmg_mult(b_bb_l)) * 0.08 * fb_fuel;
+
+                double b_dd_arm = 10.0 * 1.0;
+                double b_bb_arm = 100.0 * bb_arm_mult(b_bb_l);
+                double a_dd_arm = 10.0 * 1.0;
+                double a_bb_arm = 100.0 * bb_arm_mult(a_bb_l);
+
+                int b_dd_lost = (int)(dmg_a / b_dd_arm);
+                if (b_dd_lost > fb->destroyers) b_dd_lost = fb->destroyers;
+                double rem_a = dmg_a - (double)b_dd_lost * b_dd_arm;
+                int b_bb_lost = rem_a > 0.0 ? (int)(rem_a / b_bb_arm) : 0;
+                if (b_bb_lost > fb->battleships) b_bb_lost = fb->battleships;
+
+                int a_dd_lost = (int)(dmg_b / a_dd_arm);
+                if (a_dd_lost > fa->destroyers) a_dd_lost = fa->destroyers;
+                double rem_b = dmg_b - (double)a_dd_lost * a_dd_arm;
+                int a_bb_lost = rem_b > 0.0 ? (int)(rem_b / a_bb_arm) : 0;
+                if (a_bb_lost > fa->battleships) a_bb_lost = fa->battleships;
+
+                if (a_dd_lost > 0 || a_bb_lost > 0) {
+                    fa->destroyers -= a_dd_lost;
+                    fa->battleships -= a_bb_lost;
+                    db_set_fleet_counts(conn, fa->nation_id, zone, fa->destroyers, fa->battleships);
+                }
+                if (b_dd_lost > 0 || b_bb_lost > 0) {
+                    fb->destroyers -= b_dd_lost;
+                    fb->battleships -= b_bb_lost;
+                    db_set_fleet_counts(conn, fb->nation_id, zone, fb->destroyers, fb->battleships);
+                }
+            }
+        }
+    }
+    (void)nations;
+    (void)nation_count;
 }

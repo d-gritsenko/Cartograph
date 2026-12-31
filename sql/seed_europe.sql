@@ -1014,4 +1014,33 @@ INSERT INTO units (nation_id, template_id, province_id, target_province_id, move
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (4, 1, 61, NULL, 0.0, 60.0, 100.0, 0);
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (4, 1, 84, NULL, 0.0, 60.0, 100.0, 0);
 
+UPDATE provinces SET is_coastal = 1 WHERE id IN (
+    1, 2, 3, 4, 6, 7, 8, 10, 11, 12, 15, 21, 23, 24, 25, 26, 27, 28, 30, 33, 40, 41, 42, 47, 48, 49, 51, 55, 58, 59, 60, 61, 63, 64, 65, 67, 69, 74, 78, 82, 83, 84, 86, 88, 89, 91, 92, 95, 96, 100, 101, 102, 103, 104, 105, 107, 108, 110, 112, 122, 123, 127, 130, 132
+);
+
+UPDATE provinces SET dockyards = 6 WHERE id = 2;
+UPDATE provinces SET dockyards = 4 WHERE id IN (1, 61, 83);
+UPDATE provinces SET dockyards = 4 WHERE id IN (8, 10);
+UPDATE provinces SET dockyards = 2 WHERE id = 74;
+UPDATE provinces SET dockyards = 4 WHERE id IN (23, 63, 64);
+UPDATE provinces SET dockyards = 4 WHERE id IN (15, 69);
+UPDATE provinces SET dockyards = 2 WHERE id = 67;
+UPDATE provinces SET dockyards = 4 WHERE id IN (42, 47);
+UPDATE provinces SET dockyards = 2 WHERE id IN (12, 11, 30, 25, 26, 27, 28, 40, 41, 95, 6, 4);
+UPDATE provinces SET has_port = 1 WHERE id IN (2, 8, 10, 23, 64, 15, 69, 42, 47);
+
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (4, 'CHANNEL', 12, 4);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (4, 'NORTH_SEA', 8, 3);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (4, 'MED', 6, 2);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (3, 'CHANNEL', 6, 2);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (3, 'MED', 6, 2);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (5, 'MED', 10, 3);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (1, 'NORTH_SEA', 4, 1);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (1, 'BALTIC', 4, 1);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (2, 'BALTIC', 6, 1);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (10, 'NORTH_SEA', 2, 0);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (15, 'BALTIC', 2, 0);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (22, 'MED', 2, 0);
+INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (23, 'MED', 2, 0);
+
 COMMIT;

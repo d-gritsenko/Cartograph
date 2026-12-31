@@ -395,6 +395,12 @@ static bool build_mode_can_build(const WorldSnapshot *world, const DbProvince *p
     if (strcmp(btype, "CIV") == 0 || strcmp(btype, "MIL") == 0) {
         return (prov->factories_civ + prov->factories_mil + queued_factory_count(world, prov->id)) < build_mode_slot_limit(prov);
     }
+    if (strcmp(btype, "DOCKYARD") == 0) {
+        return prov->is_coastal == 1 && (prov->factories_civ + prov->factories_mil + prov->dockyards + queued_factory_count(world, prov->id)) < build_mode_slot_limit(prov);
+    }
+    if (strcmp(btype, "PORT") == 0) {
+        return prov->is_coastal == 1 && !prov->has_port;
+    }
     if (strcmp(btype, "INFRA") == 0) {
         return prov->infrastructure < 5;
     }
@@ -837,6 +843,14 @@ void map_render_world(const MapGeometry *geo,
             else                  fill = (Color){46, 58, 70, 255};
         } else if (mode == MAP_MODE_RESOURCES) {
             fill = resource_mode_color(prov);
+        } else if (mode == MAP_MODE_NAVY) {
+            if (prov->has_port) {
+                fill = (Color){44, 122, 168, 255};
+            } else if (prov->is_coastal) {
+                fill = (Color){38, 74, 108, 255};
+            } else {
+                fill = (Color){32, 36, 44, 255};
+            }
         }
 
         if (mode == MAP_MODE_POLITICAL && world->player_nation.id > 0 &&
@@ -1358,6 +1372,10 @@ void map_render_labels(const WorldSnapshot *world,
                     snprintf(bbuf, sizeof(bbuf), "%d/%d",
                              p->factories_civ + p->factories_mil + queued_factory_count(world, p->id),
                              build_mode_slot_limit(p));
+                } else if (strcmp(g_build_mode, "DOCKYARD") == 0) {
+                    snprintf(bbuf, sizeof(bbuf), "%s", p->is_coastal ? "+DOCK" : "INLAND");
+                } else if (strcmp(g_build_mode, "PORT") == 0) {
+                    snprintf(bbuf, sizeof(bbuf), "%s", !p->is_coastal ? "INLAND" : (p->has_port ? "PORT" : "+PORT"));
                 } else if (strcmp(g_build_mode, "INFRA") == 0) {
                     snprintf(bbuf, sizeof(bbuf), "INF %d/5", p->infrastructure);
                 } else if (strcmp(g_build_mode, "HUB") == 0) {
@@ -1404,6 +1422,29 @@ void map_render_labels(const WorldSnapshot *world,
                         draw_map_resource_icon(ricons[ri], rx + (float)ri * (isz + gap), ry, isz);
                     }
                 }
+            } else if (g_last_map_mode == MAP_MODE_NAVY && (p->has_port || p->dockyards > 0)) {
+                char nbuf[32];
+                if (p->has_port && p->dockyards > 0) {
+                    snprintf(nbuf, sizeof(nbuf), "%s • D:%d", i18n_t("PORT", "ПОРТ"), p->dockyards);
+                } else if (p->has_port) {
+                    snprintf(nbuf, sizeof(nbuf), "%s", i18n_t("PORT", "ПОРТ"));
+                } else {
+                    snprintf(nbuf, sizeof(nbuf), "D:%d", p->dockyards);
+                }
+                int n_fs = 10;
+                int nw_t = ui_measure_text(nbuf, n_fs);
+                float pw = (float)nw_t + (float)ui_s(10);
+                float ph = (float)ui_s(16);
+                Rectangle npill = {sc.x - pw * 0.5f, (float)(ty + ui_s(prov_fs + 4)), pw, ph};
+                DrawRectangleRounded(npill, 0.35f, 4, (Color){14, 28, 42, 232});
+                DrawRectangleRoundedLinesEx(npill, 0.35f, 4, 1.0f,
+                                            p->has_port ? (Color){92, 196, 240, 235}
+                                                        : (Color){78, 128, 168, 210});
+                ui_draw_text(nbuf,
+                             (int)(npill.x + (pw - (float)nw_t) * 0.5f),
+                             (int)(npill.y + (ph - (float)ui_s(n_fs)) * 0.5f),
+                             n_fs,
+                             p->has_port ? (Color){168, 228, 255, 255} : (Color){140, 184, 218, 255});
             }
         }
     }

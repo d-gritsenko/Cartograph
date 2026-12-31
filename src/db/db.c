@@ -1041,7 +1041,8 @@ int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_co
     }
     const char *sql =
         "SELECT id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, "
-        "infrastructure, has_supply_hub, steel, oil, rubber, center_x, center_y, polygon_json "
+        "infrastructure, has_supply_hub, steel, oil, rubber, center_x, center_y, polygon_json, "
+        "COALESCE(dockyards, 0), COALESCE(is_coastal, 0), COALESCE(has_port, 0) "
         "FROM provinces ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -1070,6 +1071,9 @@ int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_co
             p->center_x = sqlite3_column_double(stmt, 12);
             p->center_y = sqlite3_column_double(stmt, 13);
             copy_str(p->polygon_json, sizeof(p->polygon_json), sqlite3_column_text(stmt, 14));
+            p->dockyards = sqlite3_column_int(stmt, 15);
+            p->is_coastal = sqlite3_column_int(stmt, 16);
+            p->has_port = sqlite3_column_int(stmt, 17);
             count++;
         }
     }
@@ -3416,4 +3420,161 @@ int db_set_war_start_day(sqlite3 *db, int nation_a, int nation_b, int start_day)
     int rc = sqlite3_step(stmt);
     sqlite3_finalize(stmt);
     return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_load_fleets(sqlite3 *db, int nation_id, DbFleet *out, int max_count, int *out_count) {
+    if (!db || !out || !out_count || max_count <= 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    const char *sql = (nation_id > 0)
+        ? "SELECT nation_id, sea_zone, destroyers, battleships FROM nation_fleets WHERE nation_id = ?1 ORDER BY sea_zone;"
+        : "SELECT nation_id, sea_zone, destroyers, battleships FROM nation_fleets ORDER BY nation_id, sea_zone;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    if (nation_id > 0) sqlite3_bind_int(stmt, 1, nation_id);
+    int cnt = 0;
+    while (sqlite3_step(stmt) == SQLITE_ROW && cnt < max_count) {
+        out[cnt].nation_id = sqlite3_column_int(stmt, 0);
+        copy_str(out[cnt].sea_zone, sizeof(out[cnt].sea_zone), sqlite3_column_text(stmt, 1));
+        out[cnt].destroyers = sqlite3_column_int(stmt, 2);
+        out[cnt].battleships = sqlite3_column_int(stmt, 3);
+        cnt++;
+    }
+    sqlite3_finalize(stmt);
+    *out_count = cnt;
+    return 0;
+}
+
+int db_upsert_fleet(sqlite3 *db, int nation_id, const char *sea_zone, int dd_delta, int bb_delta) {
+    if (!db || nation_id <= 0 || !sea_zone) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) "
+            "VALUES (?1, ?2, MAX(0, ?3), MAX(0, ?4)) "
+            "ON CONFLICT(nation_id, sea_zone) DO UPDATE SET "
+            "destroyers = MAX(0, nation_fleets.destroyers + ?3), "
+            "battleships = MAX(0, nation_fleets.battleships + ?4);",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, sea_zone, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 3, dd_delta);
+    sqlite3_bind_int(stmt, 4, bb_delta);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_fleet_counts(sqlite3 *db, int nation_id, const char *sea_zone, int dd, int bb) {
+    if (!db || nation_id <= 0 || !sea_zone) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) "
+            "VALUES (?1, ?2, MAX(0, ?3), MAX(0, ?4)) "
+            "ON CONFLICT(nation_id, sea_zone) DO UPDATE SET "
+            "destroyers = MAX(0, ?3), battleships = MAX(0, ?4);",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, sea_zone, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 3, dd);
+    sqlite3_bind_int(stmt, 4, bb);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_load_ship_production(sqlite3 *db, int nation_id, DbShipProduction *out, int max_count, int *out_count) {
+    if (!db || !out || !out_count || max_count <= 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    const char *sql = (nation_id > 0)
+        ? "SELECT id, nation_id, ship_type, sea_zone, dockyards_assigned, progress, cost FROM ship_production WHERE nation_id = ?1 ORDER BY id;"
+        : "SELECT id, nation_id, ship_type, sea_zone, dockyards_assigned, progress, cost FROM ship_production ORDER BY id;";
+    if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK) return -1;
+    if (nation_id > 0) sqlite3_bind_int(stmt, 1, nation_id);
+    int cnt = 0;
+    while (sqlite3_step(stmt) == SQLITE_ROW && cnt < max_count) {
+        out[cnt].id = sqlite3_column_int(stmt, 0);
+        out[cnt].nation_id = sqlite3_column_int(stmt, 1);
+        copy_str(out[cnt].ship_type, sizeof(out[cnt].ship_type), sqlite3_column_text(stmt, 2));
+        copy_str(out[cnt].sea_zone, sizeof(out[cnt].sea_zone), sqlite3_column_text(stmt, 3));
+        out[cnt].dockyards_assigned = sqlite3_column_int(stmt, 4);
+        out[cnt].progress = sqlite3_column_double(stmt, 5);
+        out[cnt].cost = sqlite3_column_double(stmt, 6);
+        cnt++;
+    }
+    sqlite3_finalize(stmt);
+    *out_count = cnt;
+    return 0;
+}
+
+int db_add_ship_production(sqlite3 *db, int nation_id, const char *ship_type, const char *sea_zone, int dockyards, double cost) {
+    if (!db || nation_id <= 0 || !ship_type || !sea_zone || dockyards < 0 || cost <= 0.0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "INSERT INTO ship_production (nation_id, ship_type, sea_zone, dockyards_assigned, progress, cost) "
+            "VALUES (?1, ?2, ?3, ?4, 0.0, ?5);",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+    sqlite3_bind_text(stmt, 2, ship_type, -1, SQLITE_STATIC);
+    sqlite3_bind_text(stmt, 3, sea_zone, -1, SQLITE_STATIC);
+    sqlite3_bind_int(stmt, 4, dockyards);
+    sqlite3_bind_double(stmt, 5, cost);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_update_ship_production(sqlite3 *db, int id, int dockyards, double progress) {
+    if (!db || id <= 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db,
+            "UPDATE ship_production SET dockyards_assigned = ?1, progress = ?2 WHERE id = ?3;",
+            -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, dockyards);
+    sqlite3_bind_double(stmt, 2, progress);
+    sqlite3_bind_int(stmt, 3, id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_delete_ship_production(sqlite3 *db, int id) {
+    if (!db || id <= 0) return -1;
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db, "DELETE FROM ship_production WHERE id = ?1;", -1, &stmt, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, id);
+    int rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_get_nation_dockyards(sqlite3 *db, int nation_id, int *out_total, int *out_assigned) {
+    if (!db || nation_id <= 0) return -1;
+    int tot = 0, asg = 0;
+    sqlite3_stmt *s1 = NULL;
+    if (sqlite3_prepare_v2(db,
+            "SELECT COALESCE(SUM(dockyards), 0) FROM provinces WHERE controller_id = ?1;",
+            -1, &s1, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s1, 1, nation_id);
+        if (sqlite3_step(s1) == SQLITE_ROW) tot = sqlite3_column_int(s1, 0);
+        sqlite3_finalize(s1);
+    }
+    sqlite3_stmt *s2 = NULL;
+    if (sqlite3_prepare_v2(db,
+            "SELECT COALESCE(SUM(dockyards_assigned), 0) FROM ship_production WHERE nation_id = ?1;",
+            -1, &s2, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s2, 1, nation_id);
+        if (sqlite3_step(s2) == SQLITE_ROW) asg = sqlite3_column_int(s2, 0);
+        sqlite3_finalize(s2);
+    }
+    if (out_total) *out_total = tot;
+    if (out_assigned) *out_assigned = asg;
+    return 0;
 }

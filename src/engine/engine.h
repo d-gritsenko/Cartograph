@@ -222,4 +222,10 @@ int engine_get_season(int game_day);
 int engine_get_province_season(int game_day, double center_y);
 const char *engine_season_name(int game_day);
 
+double engine_naval_superiority(HoIDB *db, int nation_id, const char *sea_zone);
+int engine_queue_ship(HoIDB *db, int nation_id, const char *ship_type, const char *sea_zone, int dockyards, char *out_msg, size_t msg_sz);
+int engine_adjust_ship_dockyards(HoIDB *db, int nation_id, int prod_id, int delta, char *out_msg, size_t msg_sz);
+int engine_cancel_ship_production(HoIDB *db, int nation_id, int prod_id, char *out_msg, size_t msg_sz);
+int engine_transfer_fleet(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone, int dd, int bb, char *out_msg, size_t msg_sz);
+
 #endif

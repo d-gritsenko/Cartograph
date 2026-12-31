@@ -569,6 +569,7 @@ const char *i18n_map_mode_name(int mode) {
         case MAP_MODE_SUPPLY:     return i18n_t("Supply", "Снабжение");
         case MAP_MODE_ESCALATION: return i18n_t("Escalation", "Эскалац.");
         case MAP_MODE_RESOURCES:  return i18n_t("Resources", "Ресурсы");
+        case MAP_MODE_NAVY:       return i18n_t("Navy", "Флот");
         default:                  return i18n_t("Political", "Политич.");
     }
 }
