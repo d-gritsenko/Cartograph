@@ -14,6 +14,61 @@ static const char *et(const char *en, const char *ru) {
     return g_engine_ru ? ru : en;
 }
 
+int engine_get_season(int game_day) {
+    int doy = (game_day > 0 ? game_day - 1 : 0) % 365;
+    if (doy >= 334 || doy < 59) return 0;
+    if (doy < 105) return 1;
+    if (doy < 151) return 2;
+    if (doy < 243) return 3;
+    if (doy < 288) return 4;
+    return 5;
+}
+
+int engine_get_province_season(int game_day, double center_y) {
+    int doy = (game_day > 0 ? game_day - 1 : 0) % 365;
+    if (center_y < 430.0) {
+        if (doy >= 304 || doy < 90) return 0;
+        if (doy < 120) return 1;
+        if (doy < 151) return 2;
+        if (doy < 243) return 3;
+        if (doy < 273) return 4;
+        return 5;
+    }
+    if (center_y > 960.0) {
+        if (doy >= 334 || doy < 59) return 4;
+        return 3;
+    }
+    return engine_get_season(game_day);
+}
+
+const char *engine_season_name(int game_day) {
+    int s = engine_get_season(game_day);
+    if (s == 0) return et("Winter", "Зима");
+    if (s == 1) return et("Early Spring", "Ранняя весна");
+    if (s == 2) return et("Late Spring", "Поздняя весна");
+    if (s == 3) return et("Summer", "Лето");
+    if (s == 4) return et("Early Autumn", "Ранняя осень");
+    return et("Late Autumn", "Поздняя осень");
+}
+
+static double season_move_mult(int game_day, double center_y) {
+    int s = engine_get_province_season(game_day, center_y);
+    if (s == 0) return 0.80;
+    if (s == 1) return 0.85;
+    if (s == 2) return 0.95;
+    if (s == 4) return 0.95;
+    if (s == 5) return 0.90;
+    return 1.00;
+}
+
+static double season_attack_mult(int game_day, double center_y) {
+    int s = engine_get_province_season(game_day, center_y);
+    if (s == 0) return 0.85;
+    if (s == 1) return 0.95;
+    if (s == 5) return 0.95;
+    return 1.00;
+}
+
 static double terrain_move_factor(const char *terrain) {
     if (strcmp(terrain, "MOUNTAIN") == 0) return 0.55;
     if (strcmp(terrain, "MARSH") == 0)    return 0.65;
@@ -5557,6 +5612,7 @@ int engine_step_day(HoIDB *db) {
         int a_trk_lvl = db_get_nation_tech_level(conn, units[i].nation_id, "MIL_TRUCK");
         if (a_trk_lvl < 0) a_trk_lvl = 0;
         double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed * (1.0 + 0.06 * (double)a_trk_lvl) * (1.0 + a_cmd_spd);
+        speed *= season_move_mult(day + 1, provs[tp_idx].center_y);
         if (has_river) speed *= 0.75;
         if (units[i].is_encircled) speed *= 0.50;
         unit_move_speed[i] = speed;
@@ -5697,6 +5753,8 @@ int engine_step_day(HoIDB *db) {
             double a_mor_mult = (ani >= 0) ? morale_combat_mult(nations[ani].morale) : 1.0;
             double atk_str = eff_atk * (units[ai].hp / atk_max_hp) * atk_eq_mult
                            * a_sup_mult * a_mor_mult * (1.0 + a_cmd_atk)
+                           * season_attack_mult(day + 1, provs[tp_idx].center_y)
+                           * (db_get_nation_decision_active(conn, units[ai].nation_id, "BARB_BLITZ") == 1 ? 1.10 : 1.0)
                            * (atk_river[ai] ? 0.75 : 1.0)
                            * ((ani >= 0 && nation_starving[ani]) ? 0.75 : 1.0);
             total_atk_str += atk_str;
@@ -5924,6 +5982,7 @@ int engine_step_day(HoIDB *db) {
                 double a_mor_mult = (ani >= 0) ? morale_combat_mult(nations[ani].morale) : 1.0;
                 double atk_str = eff_atk * (units[ai].hp / atk_max_hp) * atk_eq_mult
                                * a_sup_mult * a_mor_mult * (1.0 + a_cmd_atk)
+                               * season_attack_mult(day + 1, provs[p].center_y)
                                * (db_get_nation_decision_active(conn, units[ai].nation_id, "BARB_BLITZ") == 1 ? 1.10 : 1.0)
                                * ((ani >= 0 && nation_starving[ani]) ? 0.75 : 1.0);
                 total_atk_str += atk_str;

@@ -218,4 +218,8 @@ typedef struct {
 int engine_load_pending_event(HoIDB *db, int nation_id, EnginePendingEvent *out_ev);
 int engine_resolve_event(HoIDB *db, int nation_id, const char *event_code, int choice, char *out_msg, size_t msg_sz);
 
+int engine_get_season(int game_day);
+int engine_get_province_season(int game_day, double center_y);
+const char *engine_season_name(int game_day);
+
 #endif

@@ -744,8 +744,48 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
     if (right_x < px + ui_s(6)) right_x = px + ui_s(6);
     if (right_x + ui_s(284) + fs_pad <= screen_w) {
         ui_draw_text(world->game_date, right_x, ui_s(9), 15, hud->paused ? COL_ACCENT : COL_GREEN);
-        ui_draw_text(hud->paused ? i18n_t("PAUSED", "ПАУЗА") : i18n_t("RUNNING", "ИДЁТ"),
-                     right_x, ui_s(29), 11, hud->paused ? COL_ACCENT : COL_GREEN);
+        int seas = engine_get_season(world->game_day);
+        Color seas_col = (seas == 0) ? (Color){150, 200, 245, 255}
+                       : (seas == 1) ? (Color){140, 198, 130, 255}
+                       : (seas == 2) ? (Color){170, 222, 120, 255}
+                       : (seas == 3) ? (Color){240, 210, 100, 255}
+                       : (seas == 4) ? (Color){230, 180, 100, 255}
+                                     : (Color){215, 135, 85, 255};
+        const char *st_txt = hud->paused ? i18n_t("PAUSED", "ПАУЗА") : i18n_t("RUNNING", "ИДЁТ");
+        ui_draw_text(st_txt, right_x, ui_s(29), 11, hud->paused ? COL_ACCENT : COL_GREEN);
+        int st_w = ui_measure_text(st_txt, 11);
+        const char *sn_txt = engine_season_name(world->game_day);
+        int sn_x = right_x + st_w + ui_s(8);
+        int sn_w = ui_measure_text(sn_txt, 11);
+        ui_draw_text(sn_txt, sn_x, ui_s(29), 11, seas_col);
+        Rectangle sn_r = {(float)sn_x, (float)ui_s(27), (float)sn_w, (float)ui_s(15)};
+        if (!g_modal_block && CheckCollisionPointRec(GetMousePosition(), sn_r)) {
+            if (seas == 0) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Winter: -20% speed, -15% attack (climate varies by region)",
+                                "Зима: -20% скорость, -15% атака (зависит от региона)"));
+            } else if (seas == 1) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Early Spring: -15% speed, -5% attack (climate varies by region)",
+                                "Ранняя весна: -15% скорость, -5% атака (зависит от региона)"));
+            } else if (seas == 2) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Late Spring: -5% speed, no attack penalty",
+                                "Поздняя весна: -5% скорость, атака без штрафа"));
+            } else if (seas == 3) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Summer: clear weather, no penalties",
+                                "Лето: ясная погода, без штрафов"));
+            } else if (seas == 4) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Early Autumn: -5% speed, no attack penalty",
+                                "Ранняя осень: -5% скорость, атака без штрафа"));
+            } else {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s",
+                         i18n_t("Late Autumn: -10% speed, -5% attack (climate varies by region)",
+                                "Поздняя осень: -10% скорость, -5% атака (зависит от региона)"));
+            }
+        }
 
         float bx = (float)(right_x + ui_s(112));
         if (ui_button((Rectangle){bx, (float)ui_s(13), (float)ui_s(26), (float)ui_s(26)}, "||", hud->paused)) {
