@@ -965,8 +965,8 @@ int main(void) {
     int wp_b = wp_swe.id < wp_den.id ? wp_den.id : wp_swe.id;
     sqlite3_stmt *wp_st = NULL;
     assert(sqlite3_prepare_v2(wp_conn,
-        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion) VALUES (?1, ?2, 'WAR', -100) "
-        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100;",
+        "INSERT INTO diplomacy (nation_a_id, nation_b_id, relation_type, opinion, war_start_day) VALUES (?1, ?2, 'WAR', -100, 1) "
+        "ON CONFLICT(nation_a_id, nation_b_id) DO UPDATE SET relation_type = 'WAR', opinion = -100, war_start_day = 1;",
         -1, &wp_st, NULL) == SQLITE_OK);
     sqlite3_bind_int(wp_st, 1, wp_a);
     sqlite3_bind_int(wp_st, 2, wp_b);
@@ -981,6 +981,10 @@ int main(void) {
     assert(db_set_game_day(wp_db, 14) == 0);
     assert(engine_step_day(wp_db) == 0);
     char wp_rel[16] = {0};
+    assert(db_get_diplomacy_relation(wp_db, wp_swe.id, wp_den.id, wp_rel, sizeof(wp_rel)) == 0);
+    assert(strcmp(wp_rel, "WAR") == 0);
+    assert(db_set_game_day(wp_db, 389) == 0);
+    assert(engine_step_day(wp_db) == 0);
     assert(db_get_diplomacy_relation(wp_db, wp_swe.id, wp_den.id, wp_rel, sizeof(wp_rel)) == 0);
     assert(strcmp(wp_rel, "NEUTRAL") == 0);
     db_close(wp_db);
@@ -1740,8 +1744,8 @@ int main(void) {
             "UPDATE equipment_stockpile SET inf_kit = 20000.0, trucks = 5000.0, tanks = 5000.0 WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');"
             "UPDATE nation_resources SET food_stock = 200.0, budget_treasury = 500.0 WHERE nation_id = (SELECT id FROM nations WHERE tag = 'SWE');"
             "UPDATE provinces SET controller_id = 1 WHERE controller_id = (SELECT id FROM nations WHERE tag = 'SWE') AND id NOT IN (49, 50, 51);"
-            "UPDATE provinces SET controller_id = (SELECT id FROM nations WHERE tag = 'SWE'), terrain = 'PLAINS', factories_civ = 10, factories_mil = 10 WHERE id IN (49, 50, 51);"
-            "UPDATE nations SET capital_province_id = 49 WHERE tag = 'SWE';",
+            "UPDATE provinces SET controller_id = (SELECT id FROM nations WHERE tag = 'SWE'), terrain = 'MOUNTAIN', factories_civ = 10, factories_mil = 10 WHERE id IN (49, 50, 51);"
+            "UPDATE nations SET capital_province_id = 49, manpower = 300000, initial_manpower = 300000 WHERE tag = 'SWE';",
             NULL, NULL, NULL) == SQLITE_OK);
         assert(sqlite3_exec(cap_conn,
             "INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, equip_ratio, is_encircled) VALUES "

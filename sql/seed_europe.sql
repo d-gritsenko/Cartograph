@@ -73,7 +73,7 @@ INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (39, 'Bulgaria', 21, 21, 'MOUNTAIN', 1, 1, 3, 1, 0, 0, 874.9, 979.9, '[[844.0,945.7],[851.0,947.1],[922.3,950.4],[908.5,966.9],[901.6,990.0],[908.5,1006.5],[887.8,1009.8],[869.4,1016.4],[844.0,1018.4]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (40, 'Central Greece', 22, 22, 'MOUNTAIN', 2, 1, 3, 1, 0, 0, 775.5, 1134.3, '[[789.7,1094.0],[788.9,1112.1],[811.9,1141.8],[800.4,1161.6],[779.7,1188.0],[759.0,1164.9],[754.4,1135.2],[745.2,1108.8],[734.9,1094.0]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (41, 'Western Turkey', 23, 23, 'MOUNTAIN', 1, 1, 3, 1, 0, 0, 934.1, 1138.1, '[[983.2,1097.3],[983.2,1183.3],[970.6,1178.1],[929.2,1184.7],[890.1,1171.5],[878.6,1128.6],[885.5,1102.2],[882.8,1097.3]]');
-INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (42, 'Leningrad', 2, 2, 'FOREST', 3, 2, 3, 2, 0, 0, 1029.2, 382.5, '[[989.0,330.0],[976.4,293.7],[1087.9,293.7],[1161.5,346.5],[1081.0,429.0],[989.0,495.0],[949.9,462.0],[910.8,432.3],[929.2,415.8],[949.9,412.5],[903.9,396.0],[949.9,372.9]]');
+INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (42, 'Leningrad', 2, 2, 'FOREST', 3, 2, 3, 2, 0, 0, 1048.0, 385.0, '[[985.0,334.0],[989.0,330.0],[976.4,293.7],[1087.9,293.7],[1161.5,346.5],[1081.0,429.0],[989.0,495.0],[985.0,491.7]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (43, 'Western Belarus', 2, 2, 'MARSH', 1, 1, 3, 1, 0, 0, 870.2, 606.5, '[[904.4,667.7],[805.0,613.8],[825.7,590.7],[867.1,570.9],[903.9,537.9],[903.9,485.1],[904.4,481.6]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (44, 'Moscow', 2, 2, 'PLAINS', 4, 3, 3, 5, 1, 1, 1056.1, 556.5, '[[1104.0,676.0],[1012.0,669.9],[1005.1,584.1],[989.0,495.0],[1081.0,429.0],[1104.0,405.4]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (45, 'Western Ukraine', 2, 2, 'PLAINS', 3, 2, 3, 4, 1, 0, 863.9, 729.1, '[[908.5,669.9],[928.0,669.9],[928.0,833.0],[920.0,825.0],[874.0,798.6],[851.0,801.9],[830.3,815.1],[807.3,792.0],[784.3,772.2],[809.6,735.9],[807.3,686.4],[814.2,650.1],[805.0,613.8]]');
@@ -87,7 +87,7 @@ INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (53, 'Eastern Anatolia', 23, 23, 'MOUNTAIN', 1, 1, 3, 1, 0, 0, 1038.4, 1146.5, '[[1100.1,1104.8],[1097.1,1155.0],[1078.7,1184.7],[1018.9,1197.9],[983.2,1183.3],[983.2,1104.8]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (54, 'Central Finland', 16, 16, 'FOREST', 1, 1, 3, 1, 0, 0, 885.6, 260.8, '[[920.0,211.2],[966.0,198.0],[966.0,264.0],[979.4,302.5],[773.0,302.5],[818.8,221.1],[874.0,221.1]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (55, 'Aquitaine', 3, 3, 'PLAINS', 1, 1, 3, 1, 0, 0, 274.1, 878.7, '[[319.7,848.1],[326.6,840.3],[326.6,898.0],[234.6,929.2],[234.6,881.1],[216.2,841.5],[266.8,844.8]]');
-INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (56, 'Smolensk', 2, 2, 'FOREST', 1, 1, 3, 1, 0, 0, 951.1, 570.3, '[[949.9,462.0],[989.0,495.0],[1005.1,584.1],[1012.0,669.9],[908.5,669.9],[904.4,667.7],[904.4,481.6],[910.8,432.3]]');
+INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (56, 'Smolensk', 2, 2, 'FOREST', 1, 1, 3, 1, 0, 0, 982.0, 578.0, '[[955.0,466.3],[989.0,495.0],[1005.1,584.1],[1012.0,669.9],[955.0,669.9]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (57, 'Donbass', 2, 2, 'PLAINS', 1, 1, 3, 5, 1, 0, 1115.9, 806.7, '[[1202.4,770.5],[1202.9,775.5],[1173.0,834.9],[1143.1,838.2],[1104.0,848.1],[1071.8,871.2],[1038.8,770.5]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (58, 'Aragon-Catalonia', 7, 7, 'HILLS', 1, 1, 3, 1, 0, 0, 284.8, 1013.3, '[[335.8,993.3],[340.4,1009.8],[315.1,1026.3],[292.1,1036.2],[255.3,1056.0],[249.9,1056.5],[249.9,976.8],[255.3,980.1],[299.0,990.0]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (59, 'Valencia', 7, 7, 'HILLS', 1, 1, 3, 2, 0, 0, 218.1, 1115.5, '[[180.6,1067.5],[218.5,1059.3],[255.3,1056.0],[257.6,1089.0],[266.8,1112.1],[248.4,1151.7],[216.2,1178.1],[180.6,1180.8]]');
@@ -164,6 +164,8 @@ INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (130, 'Al-Hasa', 26, 26, 'PLAINS', 1, 0, 2, 0, 4, 0, 1282.6, 1398.3, '[[1228.0,1326.0],[1244.0,1336.0],[1272.0,1354.0],[1296.0,1348.0],[1306.0,1372.0],[1338.0,1386.0],[1366.0,1398.0],[1344.0,1428.0],[1306.0,1448.0],[1248.0,1456.0],[1238.0,1408.0],[1222.0,1362.0]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (131, 'Kabul', 27, 27, 'MOUNTAIN', 1, 1, 2, 1, 0, 0, 1618.3, 1134.1, '[[1558.0,1002.0],[1628.0,1002.0],[1694.0,1018.0],[1704.0,1086.0],[1684.0,1148.0],[1654.0,1216.0],[1614.0,1268.0],[1582.0,1296.0],[1546.0,1308.0],[1552.0,1198.0],[1576.0,1098.0]]');
 INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (132, 'Albania', 28, 28, 'MOUNTAIN', 1, 1, 2, 1, 0, 0, 702.0, 1034.0, '[[695.6,966.6],[690.0,993.3],[710.7,1019.7],[715.3,1056.0],[734.9,1094.0],[712.0,1098.0],[692.0,1068.0],[681.0,1026.0],[679.0,986.0]]');
+INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (133, 'Vitebsk-Minsk', 2, 2, 'FOREST', 1, 1, 3, 1, 0, 0, 931.0, 560.0, '[[904.4,481.6],[910.8,432.3],[949.9,462.0],[955.0,466.3],[955.0,669.9],[908.5,669.9],[904.4,667.7]]');
+INSERT INTO provinces (id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, infrastructure, steel, oil, rubber, center_x, center_y, polygon_json) VALUES (134, 'Pskov-Novgorod', 2, 2, 'FOREST', 1, 1, 3, 1, 0, 0, 956.0, 415.0, '[[903.9,396.0],[949.9,372.9],[985.0,334.0],[985.0,491.7],[949.9,462.0],[910.8,432.3],[929.2,415.8],[949.9,412.5]]');
 
 UPDATE nations SET capital_province_id = 17 WHERE id = 1;
 UPDATE nations SET capital_province_id = 44 WHERE id = 2;
@@ -335,7 +337,6 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (32, 81, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (32, 106, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (33, 43, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (33, 56, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (33, 60, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (33, 105, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (34, 32, 0);
@@ -377,11 +378,9 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (42, 48, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (42, 50, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (42, 54, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (42, 56, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (42, 112, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (43, 33, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (43, 45, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (43, 56, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (43, 60, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (43, 105, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (44, 42, 0);
@@ -391,7 +390,6 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (45, 31, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (45, 43, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (45, 52, 1);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (45, 56, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (45, 62, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (45, 81, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (45, 95, 0);
@@ -440,13 +438,8 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (55, 75, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (55, 77, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (55, 78, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 33, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 42, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 43, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 44, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 45, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 52, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 60, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (57, 46, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (57, 47, 1);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (57, 52, 1);
@@ -462,7 +455,6 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (59, 91, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (60, 33, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (60, 43, 0);
-INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (60, 56, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (60, 105, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (61, 1, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (61, 2, 0);
@@ -760,6 +752,28 @@ INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES 
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (99, 132, 0);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (132, 64, 1);
 INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (64, 132, 1);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (133, 33, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (33, 133, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (133, 43, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (43, 133, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (133, 45, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (45, 133, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (133, 56, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 133, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (133, 60, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (60, 133, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (133, 134, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (134, 133, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (134, 28, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (28, 134, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (134, 42, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (42, 134, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (134, 54, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (54, 134, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (134, 56, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (56, 134, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (134, 60, 0);
+INSERT INTO province_neighbors (province_a_id, province_b_id, has_river) VALUES (60, 134, 0);
 
 INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (1, 'Infantry Division', 13.3, 18.6, 58.0, 1.04, 48.0, 18.4, 25.2, 3.8, 6.4, 108.0, 800, 0, 0);
 INSERT INTO unit_templates (id, name, attack, defense, max_org, supply_use, prod_cost, soft_attack, soft_defense, hard_attack, hard_defense, max_hp, req_inf_kit, req_truck, req_tank) VALUES (2, 'Motorized Infantry', 16.8, 21.7, 63.2, 1.8, 90.0, 22.6, 28.2, 5.9, 9.5, 120.0, 700, 60, 0);
@@ -985,5 +999,19 @@ INSERT INTO units (nation_id, template_id, province_id, target_province_id, move
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (1, 1, 67, NULL, 0.0, 60.0, 100.0, 0);
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (1, 3, 68, NULL, 0.0, 60.0, 100.0, 0);
 INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (28, 1, 132, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (2, 1, 133, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (2, 1, 133, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (2, 2, 133, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (2, 1, 134, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (2, 1, 134, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (2, 3, 134, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (2, 3, 52, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (2, 2, 52, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (4, 1, 2, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (4, 1, 2, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (4, 2, 2, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (4, 1, 83, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (4, 1, 61, NULL, 0.0, 60.0, 100.0, 0);
+INSERT INTO units (nation_id, template_id, province_id, target_province_id, move_progress, org, hp, is_encircled) VALUES (4, 1, 84, NULL, 0.0, 60.0, 100.0, 0);
 
 COMMIT;

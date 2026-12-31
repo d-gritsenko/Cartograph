@@ -392,6 +392,8 @@ static const RuEntry PROVINCE_RU[] = {
     {"Kiev", "Киев"},
     {"Western Belarus", "Зап. Беларусь"},
     {"Smolensk", "Смоленск"},
+    {"Vitebsk-Minsk", "Витебск-Минск"},
+    {"Pskov-Novgorod", "Псков-Новгород"},
     {"Kharkov", "Харьков"},
     {"Donbass", "Донбасс"},
     {"Wallachia", "Валахия"},

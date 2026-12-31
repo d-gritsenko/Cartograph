@@ -53,6 +53,22 @@ static int g_army_autoplan[HUD_MAX_FRONTLINES];
 static int g_army_frontline_count = 0;
 
 static void sync_army_frontline_after_assign(HoIDB *db, int nation_id, int army_id, HudState *hud) {
+    sqlite3 *raw = db ? db_raw_handle(db) : NULL;
+    if (raw && hud->selected_unit_count > 0) {
+        sqlite3_stmt *s_clr = NULL;
+        if (sqlite3_prepare_v2(raw,
+                "UPDATE units SET target_province_id = NULL, move_progress = 0.0 WHERE id = ?1 AND nation_id = ?2;",
+                -1, &s_clr, NULL) == SQLITE_OK) {
+            for (int i = 0; i < hud->selected_unit_count; i++) {
+                db_clear_unit_waypoints(raw, hud->selected_unit_ids[i]);
+                sqlite3_reset(s_clr);
+                sqlite3_bind_int(s_clr, 1, hud->selected_unit_ids[i]);
+                sqlite3_bind_int(s_clr, 2, nation_id);
+                sqlite3_step(s_clr);
+            }
+            sqlite3_finalize(s_clr);
+        }
+    }
     for (int fi = 0; fi < g_army_frontline_count; fi++) {
         if (g_army_frontlines[fi].army_id == army_id &&
             g_army_frontlines[fi].target_nation_id > 0) {
@@ -1528,6 +1544,64 @@ static bool draw_side_drawer(HudState *hud,
             }
         }
         y += ch + ui_s(10);
+
+        if (strcmp(world->player_nation.tag, "SOV") == 0) {
+            ui_draw_text(i18n_t("Agitprop (USSR)", "Агитпроп (СССР)"), x, y, 12, COL_ACCENT);
+            y += ui_s(20);
+            static const struct {
+                const char *code;
+                const char *name_en;
+                const char *name_ru;
+                const char *desc_en;
+                const char *desc_ru;
+                int cost;
+            } sov_decs[4] = {
+                {"AGIT_MOTHERLAND", "Motherland Calls!", "Родина-мать зовёт!",
+                 "+20% morale, +10% stability (120d)", "+20% дух, +10% стабильность (120 дн.)", 40},
+                {"AGIT_NOT_A_STEP", "Not One Step Back!", "Ни шагу назад!",
+                 "+35% division defense (90d)", "+35% защита дивизий (90 дн.)", 50},
+                {"AGIT_ALL_FOR_FRONT", "All for the Front!", "Всё для фронта!",
+                 "+15% factory & construction output (120d)", "+15% пром. и стройка (120 дн.)", 45},
+                {"AGIT_STAKHANOV", "Stakhanovite Movement", "Стахановское движение",
+                 "+10% stability, +5% morale (120d)", "+10% стабильность, +5% дух (120 дн.)", 35}
+            };
+            for (int di = 0; di < 4; di++) {
+                bool d_act = (raw && db_get_nation_decision_active(raw, world->player_nation.id, sov_decs[di].code) != 0);
+                bool d_aff = (world->player_nation.political_power >= (double)sov_decs[di].cost);
+                Rectangle dc = {(float)x, (float)y, (float)w, (float)ch};
+                DrawRectangleRec(dc, COL_BG_CARD);
+                DrawRectangleLinesEx(dc, 1.0f, d_act ? COL_GREEN : COL_BORDER);
+                DrawRectangle(x, y, ui_s(4), ch, d_act ? COL_GREEN : COL_RED);
+                ui_draw_text(i18n_t(sov_decs[di].name_en, sov_decs[di].name_ru),
+                             x + ui_s(12), y + ui_s(10), 12, COL_TEXT);
+                ui_draw_text(i18n_t(sov_decs[di].desc_en, sov_decs[di].desc_ru),
+                             x + ui_s(12), y + ui_s(30), 10, COL_TEXT_DIM);
+                char cbuf[48];
+                snprintf(cbuf, sizeof(cbuf), i18n_t("Cost: %d PP", "Цена: %d ПВ"), sov_decs[di].cost);
+                ui_draw_text(cbuf, x + ui_s(12), y + ui_s(50), 10,
+                             d_act ? COL_TEXT_DIM : (d_aff ? COL_ACCENT : COL_RED));
+                Rectangle db_r = {(float)(x + w - ui_s(122)), (float)(y + ui_s(25)),
+                                  (float)ui_s(112), (float)ui_s(26)};
+                if (d_act) {
+                    int dl = raw ? db_get_nation_decision_days_left(raw, world->player_nation.id, sov_decs[di].code) : 0;
+                    char dlbl[64];
+                    snprintf(dlbl, sizeof(dlbl), i18n_t("Active (%dd)", "Активно (%d дн.)"), dl);
+                    DrawRectangleRec(db_r, (Color){38, 62, 42, 255});
+                    DrawRectangleLinesEx(db_r, 1.0f, COL_GREEN);
+                    int dlw = ui_measure_text(dlbl, 11);
+                    ui_draw_text(dlbl, (int)(db_r.x + (db_r.width - (float)dlw) * 0.5f),
+                                 (int)(db_r.y + (db_r.height - (float)ui_s(11)) * 0.5f), 11, COL_GREEN);
+                } else {
+                    if (ui_button(db_r, i18n_t("Enact", "Принять"), false)) {
+                        engine_enact_decision(db, world->player_nation.id, sov_decs[di].code,
+                                              hud->status_msg, (int)sizeof(hud->status_msg));
+                        hud->status_timer = 2.5f;
+                        dirty = true;
+                    }
+                }
+                y += ch + ui_s(8);
+            }
+        }
     } else if (hud->active_drawer == HUD_DRAWER_MARKET) {
         sqlite3 *raw = db_raw_handle(db);
         DbTradeContract contracts[64];
@@ -3374,6 +3448,7 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
                     hud->frontline_pick_army_id = 0;
                 } else {
                     hud->frontline_pick_army_id = army->id;
+                    hud->active_build_type[0] = '\0';
                     snprintf(hud->status_msg, sizeof(hud->status_msg),
                              i18n_t("Click a foreign province for %s frontline",
                                     "Кликните по чужой провинции для фронта %s"),

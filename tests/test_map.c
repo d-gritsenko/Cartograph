@@ -18,11 +18,11 @@ int main(void) {
     DbProvince provinces[MAP_MAX_PROVINCES];
     int prov_count = 0;
     assert(db_load_provinces(db, provinces, MAP_MAX_PROVINCES, &prov_count) == 0);
-    assert(prov_count == 132);
+    assert(prov_count == 134);
 
     MapGeometry geo;
     assert(map_geometry_build(&geo, provinces, prov_count) == 0);
-    assert(geo.geo_count == 132);
+    assert(geo.geo_count == 134);
 
     int center_hits = 0;
     for (int i = 0; i < geo.geo_count; i++) {
@@ -38,7 +38,7 @@ int main(void) {
             center_hits++;
         }
     }
-    assert(center_hits == 132);
+    assert(center_hits == 134);
     assert(map_pick_province(&geo, (Vector2){10.0f, 10.0f}) == 0);
 
     WorldSnapshot snap;
@@ -52,7 +52,7 @@ int main(void) {
     assert(world_province_intel(&snap, 4)  == 0);
 
     db_close(db);
-    printf("Map geometry, hit-test & fog-of-war passed: %d/132 polygons OK.\n",
+    printf("Map geometry, hit-test & fog-of-war passed: %d/134 polygons OK.\n",
            center_hits);
     return 0;
 }

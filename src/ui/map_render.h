@@ -8,7 +8,7 @@
 #define MAP_MAX_NATIONS   64
 #define MAP_MAX_PROVINCES 256
 #define MAP_MAX_NEIGHBORS 1024
-#define MAP_MAX_UNITS     512
+#define MAP_MAX_UNITS     1024
 #define MAP_MAX_EVENTS    128
 #define MAP_MAX_VERTS     48
 #define MAP_MAX_TRIS      (MAP_MAX_VERTS - 2)

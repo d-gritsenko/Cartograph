@@ -82,7 +82,7 @@ static double morale_civ_mult(double morale) {
 }
 
 static double morale_combat_mult(double morale) {
-    return morale < 20.0 ? 0.75 : 1.00;
+    return morale < 20.0 ? 0.85 : 1.00;
 }
 
 static double morale_manpower_mult(double morale) {
@@ -128,7 +128,11 @@ static void apply_capture_morale_hit(HoIDB *db,
         return;
     }
     int is_cap = (prov->id == nations[ni].capital_province_id);
-    apply_morale_hit(db, old_ctrl, is_cap ? -15.0 : -4.0, NULL);
+    double hit = is_cap ? -15.0 : -4.0;
+    if (strcmp(nations[ni].tag, "SOV") == 0) {
+        hit = is_cap ? -10.0 : -1.5;
+    }
+    apply_morale_hit(db, old_ctrl, hit, NULL);
 }
 
 static void record_capture_war_score(HoIDB *db,
@@ -141,8 +145,13 @@ static void record_capture_war_score(HoIDB *db,
         return;
     }
     int ni = find_nation_idx(nations, nation_count, old_ctrl);
+    int ai = find_nation_idx(nations, nation_count, attacker_id);
     int is_cap = (ni >= 0 && prov->id == nations[ni].capital_province_id);
     db_add_war_score(db_raw_handle(db), attacker_id, old_ctrl, is_cap ? 12.0 : 4.0);
+    if (ai >= 0 && ni >= 0 &&
+        strcmp(nations[ai].tag, "GER") == 0 && strcmp(nations[ni].tag, "SOV") == 0) {
+        db_set_nation_decision_days(db_raw_handle(db), attacker_id, "BARB_STALL_DAYS", 1, 0);
+    }
 }
 
 static int find_retreat_province(HoIDB *db,
@@ -324,9 +333,9 @@ static int issue_move_order_core(HoIDB *db,
     bool passable[256];
     build_passable_mask(db, nation_id, provs, prov_count, passable);
 
-    DbUnit units[512];
+    DbUnit units[1024];
     int all_count = 0;
-    if (db_load_units(db, units, 512, &all_count) != 0) {
+    if (db_load_units(db, units, 1024, &all_count) != 0) {
         return -1;
     }
 
@@ -500,9 +509,9 @@ int engine_append_move_waypoint(HoIDB *db,
     bool passable[256];
     build_passable_mask(db, nation_id, provs, prov_count, passable);
 
-    DbUnit units[512];
+    DbUnit units[1024];
     int all_count = 0;
-    if (db_load_units(db, units, 512, &all_count) != 0) {
+    if (db_load_units(db, units, 1024, &all_count) != 0) {
         return -1;
     }
 
@@ -2544,6 +2553,9 @@ static int step_economy_and_production(HoIDB *db,
             int ind_eff_lvl = db_get_nation_tech_level(conn, nid, "INDUSTRY_EFF");
             if (ind_eff_lvl < 0) ind_eff_lvl = 0;
             double eff_mult = 1.0 + 0.10 * (double)ind_eff_lvl;
+            if (db_get_nation_decision_active(conn, nid, "AGIT_ALL_FOR_FRONT") == 1) {
+                eff_mult *= 1.15;
+            }
             prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1) * morale_civ_mult(nations[ni].morale) * eff_mult;
 
             if (prog >= cost) {
@@ -2929,11 +2941,11 @@ static int distribute_army_to_frontline_core(HoIDB *db,
     int prov_count = 0;
     DbNeighbor neighbors[1024];
     int neighbor_count = 0;
-    DbUnit units[512];
+    DbUnit units[1024];
     int unit_count = 0;
     if (db_load_provinces(db, provs, 256, &prov_count) != 0 ||
         db_load_neighbors(db, neighbors, 1024, &neighbor_count) != 0 ||
-        db_load_units(db, units, 512, &unit_count) != 0) {
+        db_load_units(db, units, 1024, &unit_count) != 0) {
         if (msg && msg_len > 0) {
             snprintf(msg, (size_t)msg_len, "%s", et("Failed to load map data", "Ошибка загрузки данных карты"));
         }
@@ -2974,12 +2986,12 @@ static int distribute_army_to_frontline_core(HoIDB *db,
         return -1;
     }
 
-    int army_unit_ids[512];
-    int army_unit_provs[512];
-    int army_unit_targets[512];
+    int army_unit_ids[1024];
+    int army_unit_provs[1024];
+    int army_unit_targets[1024];
     int army_unit_count = 0;
     for (int i = 0; i < unit_count; i++) {
-        if (units[i].nation_id == nation_id && units[i].army_id == army_id && army_unit_count < 512) {
+        if (units[i].nation_id == nation_id && units[i].army_id == army_id && army_unit_count < 1024) {
             army_unit_ids[army_unit_count] = units[i].id;
             army_unit_provs[army_unit_count] = units[i].province_id;
             army_unit_targets[army_unit_count] = units[i].target_province_id;
@@ -2999,7 +3011,7 @@ static int distribute_army_to_frontline_core(HoIDB *db,
 
     int prov_assigned[256];
     memset(prov_assigned, 0, sizeof(prov_assigned));
-    int unit_assigned_f[512];
+    int unit_assigned_f[1024];
     for (int i = 0; i < army_unit_count; i++) {
         unit_assigned_f[i] = -1;
     }
@@ -3130,11 +3142,11 @@ int engine_advance_army_frontline(HoIDB *db,
     int prov_count = 0;
     DbNeighbor neighbors[1024];
     int neighbor_count = 0;
-    DbUnit units[512];
+    DbUnit units[1024];
     int unit_count = 0;
     if (db_load_provinces(db, provs, 256, &prov_count) != 0 ||
         db_load_neighbors(db, neighbors, 1024, &neighbor_count) != 0 ||
-        db_load_units(db, units, 512, &unit_count) != 0) {
+        db_load_units(db, units, 1024, &unit_count) != 0) {
         if (msg && msg_len > 0) {
             snprintf(msg, (size_t)msg_len, "%s", et("Failed to load map data", "Ошибка загрузки данных карты"));
         }
@@ -3436,7 +3448,12 @@ int engine_enact_decision(HoIDB *db,
         return -1;
     }
 
-    if (strcmp(decision_code, "CIVILIAN_RATION") != 0) {
+    bool is_ration = (strcmp(decision_code, "CIVILIAN_RATION") == 0);
+    bool is_mother = (strcmp(decision_code, "AGIT_MOTHERLAND") == 0);
+    bool is_nstep  = (strcmp(decision_code, "AGIT_NOT_A_STEP") == 0);
+    bool is_front  = (strcmp(decision_code, "AGIT_ALL_FOR_FRONT") == 0);
+    bool is_stakh  = (strcmp(decision_code, "AGIT_STAKHANOV") == 0);
+    if (!is_ration && !is_mother && !is_nstep && !is_front && !is_stakh) {
         if (msg && msg_len > 0) {
             snprintf(msg, (size_t)msg_len, "%s", et("Unknown decision", "Неизвестное решение"));
         }
@@ -3460,14 +3477,57 @@ int engine_enact_decision(HoIDB *db,
     if (ni < 0) {
         return -1;
     }
+    if ((is_mother || is_nstep || is_front || is_stakh) &&
+        strcmp(nations[ni].tag, "SOV") != 0) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Available only for USSR", "Доступно только для СССР"));
+        }
+        return -1;
+    }
+
+    double pp_cost = is_ration ? 50.0
+                   : is_mother ? 40.0
+                   : is_nstep  ? 50.0
+                   : is_front  ? 45.0 : 35.0;
+    int dur_days = is_nstep ? 90 : 120;
 
     if (db_begin(db) != 0) {
         return -1;
     }
 
-    if (spend_political_power(db, nation_id, 50.0, msg, msg_len > 0 ? (size_t)msg_len : 0) != 0) {
+    if (spend_political_power(db, nation_id, pp_cost, msg, msg_len > 0 ? (size_t)msg_len : 0) != 0) {
         db_rollback(db);
         return -1;
+    }
+
+    if (!is_ration) {
+        double dm = is_mother ? 20.0 : (is_stakh ? 5.0 : 0.0);
+        double ds = is_mother ? 10.0 : (is_stakh ? 10.0 : 0.0);
+        if (dm != 0.0 || ds != 0.0) {
+            sqlite3_stmt *s_ms = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE nations SET morale = MAX(0.0, MIN(100.0, morale + ?1)), "
+                    "stability = MAX(0.0, MIN(100.0, stability + ?2)) WHERE id = ?3;",
+                    -1, &s_ms, NULL) == SQLITE_OK) {
+                sqlite3_bind_double(s_ms, 1, dm);
+                sqlite3_bind_double(s_ms, 2, ds);
+                sqlite3_bind_int(s_ms, 3, nation_id);
+                sqlite3_step(s_ms);
+                sqlite3_finalize(s_ms);
+            }
+        }
+        db_set_nation_decision_days(conn, nation_id, decision_code, 1, dur_days);
+        char desc[180];
+        snprintf(desc, sizeof(desc), "%s enacted %s (%dd).", nations[ni].name, decision_code, dur_days);
+        log_event(db, "DECISION", desc);
+        if (db_commit(db) != 0) {
+            db_rollback(db);
+            return -1;
+        }
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s", et("Agitprop decision enacted", "Решение агитпропа принято"));
+        }
+        return 0;
     }
 
     sqlite3_stmt *s_stab = NULL;
@@ -3856,10 +3916,11 @@ static void step_ai_diplomacy(HoIDB *db,
             int a = nations[i].id < nations[j].id ? nations[i].id : nations[j].id;
             int b = nations[i].id < nations[j].id ? nations[j].id : nations[i].id;
             char rel[16] = {0};
+            int wstart = 0;
 
             sqlite3_stmt *sd = NULL;
             if (sqlite3_prepare_v2(conn,
-                    "SELECT relation_type FROM diplomacy "
+                    "SELECT relation_type, COALESCE(war_start_day, 0) FROM diplomacy "
                     "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
                     -1, &sd, NULL) == SQLITE_OK) {
                 sqlite3_bind_int(sd, 1, a);
@@ -3867,15 +3928,18 @@ static void step_ai_diplomacy(HoIDB *db,
                 if (sqlite3_step(sd) == SQLITE_ROW) {
                     const unsigned char *rt = sqlite3_column_text(sd, 0);
                     if (rt) snprintf(rel, sizeof(rel), "%s", (const char *)rt);
+                    wstart = sqlite3_column_int(sd, 1);
                 }
                 sqlite3_finalize(sd);
             }
 
             if (strcmp(rel, "WAR") != 0) continue;
+            if (wstart <= 0 || (game_day - wstart) < 365) continue;
 
             sqlite3_stmt *su = NULL;
             if (sqlite3_prepare_v2(conn,
-                    "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = -10 "
+                    "UPDATE diplomacy SET relation_type = 'NEUTRAL', opinion = -10, "
+                    "war_start_day = 0, war_score_a = 0.0, war_score_b = 0.0 "
                     "WHERE nation_a_id = ?1 AND nation_b_id = ?2;",
                     -1, &su, NULL) == SQLITE_OK) {
                 sqlite3_bind_int(su, 1, a);
@@ -4070,14 +4134,9 @@ static void step_ai_training(HoIDB *db,
     int budget_cap = econ->budget_income / 3;
     if (budget_cap < 0) budget_cap = 0;
 
-    int prov_cap = prov_count * 2;
-    if (prov_cap < 2) prov_cap = 2;
-    if (prov_cap > 40) prov_cap = 40;
-
+    (void)prov_count;
     int target_cap = econ->factories_mil + econ->factories_civ / 2 + 2;
     if (target_cap < 2) target_cap = 2;
-    if (target_cap > 40) target_cap = 40;
-    if (target_cap > prov_cap) target_cap = prov_cap;
     if (target_cap > food_cap) target_cap = food_cap;
     if (target_cap > budget_cap) target_cap = budget_cap;
 
@@ -4976,6 +5035,7 @@ static void step_war_reparations_and_puppets(HoIDB *db, const DbNation *nations,
     }
 }
 
+static void adjust_morale_stab(sqlite3 *conn, int nation_id, double dm, double ds);
 static void step_historical_events(HoIDB *db,
                                    int new_day,
                                    const DbNation *nations,
@@ -5055,13 +5115,13 @@ int engine_step_day(HoIDB *db) {
     int prov_count = 0;
     DbNeighbor neighbors[1024];
     int neighbor_count = 0;
-    DbUnit units[512];
+    DbUnit units[1024];
     int unit_count = 0;
 
     if (db_load_nations(db, nations, 64, &nation_count) != 0 ||
         db_load_provinces(db, provs, 256, &prov_count) != 0 ||
         db_load_neighbors(db, neighbors, 1024, &neighbor_count) != 0 ||
-        db_load_units(db, units, 512, &unit_count) != 0) {
+        db_load_units(db, units, 1024, &unit_count) != 0) {
         db_rollback(db);
         return -1;
     }
@@ -5074,17 +5134,67 @@ int engine_step_day(HoIDB *db) {
     step_trade_contracts(db);
 
     sqlite3 *conn = db_raw_handle(db);
+    static const char *const timed_decs[6] = {
+        "CIVILIAN_RATION", "AGIT_MOTHERLAND", "AGIT_NOT_A_STEP", "AGIT_ALL_FOR_FRONT", "AGIT_STAKHANOV", "BARB_BLITZ"
+    };
     for (int ni = 0; ni < nation_count; ni++) {
-        if (db_get_nation_decision_active(conn, nations[ni].id, "CIVILIAN_RATION") == 1) {
-            int days_left = db_get_nation_decision_days_left(conn, nations[ni].id, "CIVILIAN_RATION");
-            int next_days = days_left - 1;
-            if (next_days <= 0) {
-                db_set_nation_decision_days(conn, nations[ni].id, "CIVILIAN_RATION", 0, 0);
-                char dmsg[180];
-                snprintf(dmsg, sizeof(dmsg), "%s ended Civilian Rationing.", nations[ni].name);
-                log_event(db, "DECISION", dmsg);
-            } else {
-                db_set_nation_decision_days(conn, nations[ni].id, "CIVILIAN_RATION", 1, next_days);
+        for (int di = 0; di < 6; di++) {
+            const char *dc = timed_decs[di];
+            if (db_get_nation_decision_active(conn, nations[ni].id, dc) == 1) {
+                int days_left = db_get_nation_decision_days_left(conn, nations[ni].id, dc);
+                int next_days = days_left - 1;
+                if (next_days <= 0) {
+                    db_set_nation_decision_days(conn, nations[ni].id, dc, 0, 0);
+                    char dmsg[180];
+                    snprintf(dmsg, sizeof(dmsg), "%s: %s ended.", nations[ni].tag, dc);
+                    log_event(db, "DECISION", dmsg);
+                } else {
+                    db_set_nation_decision_days(conn, nations[ni].id, dc, 1, next_days);
+                }
+            }
+        }
+    }
+
+    int barb_ger_i = find_nation_idx_by_tag(nations, nation_count, "GER");
+    int barb_sov_i = find_nation_idx_by_tag(nations, nation_count, "SOV");
+    if (barb_ger_i >= 0 && barb_sov_i >= 0) {
+        int bgid = nations[barb_ger_i].id;
+        int bsid = nations[barb_sov_i].id;
+        char brel[16] = {0};
+        if (db_get_diplomacy_relation(db, bgid, bsid, brel, sizeof(brel)) == 0 &&
+            strcmp(brel, "WAR") == 0) {
+            int stall = db_get_nation_decision_days_left(conn, bgid, "BARB_STALL_DAYS");
+            stall += 1;
+            db_set_nation_decision_days(conn, bgid, "BARB_STALL_DAYS", 1, stall);
+            if (stall >= 30 && db_get_nation_decision_active(conn, bgid, "BARB_BLITZ") == 1) {
+                db_set_nation_decision_days(conn, bgid, "BARB_BLITZ", 0, 0);
+                log_event(db, "MORALE", "Operation Barbarossa stalled — Germany lost its blitz bonus!");
+            }
+        }
+        if (!nations[barb_sov_i].is_player &&
+            ((strcmp(brel, "WAR") == 0) || nations[barb_sov_i].morale < 50.0)) {
+            static const char *const sov_auto[4] = {
+                "AGIT_MOTHERLAND", "AGIT_NOT_A_STEP", "AGIT_ALL_FOR_FRONT", "AGIT_STAKHANOV"
+            };
+            static const double sov_costs[4] = {40.0, 50.0, 45.0, 35.0};
+            for (int si = 0; si < 4; si++) {
+                if (db_get_nation_decision_active(conn, bsid, sov_auto[si]) != 1 &&
+                    nations[barb_sov_i].political_power >= sov_costs[si]) {
+                    db_set_nation_decision_days(conn, bsid, sov_auto[si], 1,
+                                                si == 1 ? 90 : 120);
+                    nations[barb_sov_i].political_power -= sov_costs[si];
+                    sqlite3_stmt *s_pp = NULL;
+                    if (sqlite3_prepare_v2(conn,
+                            "UPDATE nations SET political_power = MAX(0.0, political_power - ?1) WHERE id = ?2;",
+                            -1, &s_pp, NULL) == SQLITE_OK) {
+                        sqlite3_bind_double(s_pp, 1, sov_costs[si]);
+                        sqlite3_bind_int(s_pp, 2, bsid);
+                        sqlite3_step(s_pp);
+                        sqlite3_finalize(s_pp);
+                    }
+                    if (si == 0) adjust_morale_stab(conn, bsid, 20.0, 10.0);
+                    if (si == 3) adjust_morale_stab(conn, bsid, 5.0, 10.0);
+                }
             }
         }
     }
@@ -5198,7 +5308,7 @@ int engine_step_day(HoIDB *db) {
     bool ai_deployed = false;
     step_ai_deploy_ready(db, nations, nation_count, provs, prov_count, &ai_deployed);
     if (ai_deployed) {
-        db_load_units(db, units, 512, &unit_count);
+        db_load_units(db, units, 1024, &unit_count);
     }
 
     bool ai_needs_armies = (day == 1 || day % 15 == 1 || ai_deployed);
@@ -5212,7 +5322,7 @@ int engine_step_day(HoIDB *db) {
     }
     if (ai_needs_armies) {
         step_ai_armies(db, day, nations, nation_count, provs, prov_count, neighbors, neighbor_count, units, unit_count);
-        db_load_units(db, units, 512, &unit_count);
+        db_load_units(db, units, 1024, &unit_count);
     }
 
     if (step_ai_orders(db, nations, nation_count, provs, prov_count, neighbors, neighbor_count, units, unit_count) != 0) {
@@ -5222,7 +5332,7 @@ int engine_step_day(HoIDB *db) {
 
     step_ai_capital_defense(db, nations, nation_count, provs, prov_count, neighbors, neighbor_count, units, unit_count);
 
-    bool destroyed[512];
+    bool destroyed[1024];
     memset(destroyed, 0, sizeof(destroyed));
 
     DbArmy armies[256];
@@ -5288,10 +5398,18 @@ int engine_step_day(HoIDB *db) {
             double m_org = (uni >= 0) ? morale_org_mult(nations[uni].morale) : 1.0;
             double org_cap = units[i].max_org * (0.40 + 0.60 * units[i].equip_ratio)
                                               * (0.35 + 0.65 * sup_r);
+            if (uni >= 0 && strcmp(nations[uni].tag, "GER") == 0) {
+                int stall_d = db_get_nation_decision_days_left(conn, units[i].nation_id, "BARB_STALL_DAYS");
+                if (stall_d >= 30) {
+                    int tiers = stall_d / 30;
+                    if (tiers > 4) tiers = 4;
+                    org_cap *= (1.0 - 0.05 * (double)tiers);
+                }
+            }
             if (units[i].org < org_cap) {
                 units[i].org += 3.5 * (0.30 + 0.70 * sup_r) * m_org;
                 if (units[i].org > org_cap) units[i].org = org_cap;
-            } else if (sup_r < 0.70 && units[i].org > org_cap) {
+            } else if (units[i].org > org_cap) {
                 units[i].org -= 1.0;
             }
 
@@ -5390,9 +5508,9 @@ int engine_step_day(HoIDB *db) {
     }
 
     
-    bool is_attacking[512];
-    int atk_river[512];
-    double unit_move_speed[512];
+    bool is_attacking[1024];
+    int atk_river[1024];
+    double unit_move_speed[1024];
     bool battle_done_prov[256];
     memset(is_attacking, 0, sizeof(is_attacking));
     memset(atk_river, 0, sizeof(atk_river));
@@ -5775,6 +5893,7 @@ int engine_step_day(HoIDB *db) {
                 double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
                              * d_sup_mult * d_mor_mult * (1.0 + d_cmd_def)
                              * terr_bonus
+                             * (db_get_nation_decision_active(conn, units[di].nation_id, "AGIT_NOT_A_STEP") == 1 ? 1.35 : 1.0)
                              * ((dni >= 0 && nation_starving[dni]) ? 0.75 : 1.0);
                 total_def_str += d_str;
                 avg_def_hard += d_hard;
@@ -5805,6 +5924,7 @@ int engine_step_day(HoIDB *db) {
                 double a_mor_mult = (ani >= 0) ? morale_combat_mult(nations[ani].morale) : 1.0;
                 double atk_str = eff_atk * (units[ai].hp / atk_max_hp) * atk_eq_mult
                                * a_sup_mult * a_mor_mult * (1.0 + a_cmd_atk)
+                               * (db_get_nation_decision_active(conn, units[ai].nation_id, "BARB_BLITZ") == 1 ? 1.10 : 1.0)
                                * ((ani >= 0 && nation_starving[ani]) ? 0.75 : 1.0);
                 total_atk_str += atk_str;
             }
@@ -5981,11 +6101,15 @@ int engine_step_day(HoIDB *db) {
             }
         }
         if (owned <= 0) continue;
-        int morale_collapse = (n->morale <= 25.0) && (!cap_held || (held_own * 3 <= owned));
+        int morale_collapse = (strcmp(n->tag, "SOV") == 0)
+            ? ((n->morale <= 15.0) && !cap_held && (held_own * 4 <= owned))
+            : ((n->morale <= 25.0) && (!cap_held || (held_own * 3 <= owned)));
         int terr_collapse = (!cap_held) && (
             (owned >= 3 && held_own * 5 <= owned * 2) ||
             (owned == 2 && held_own <= 1 && n->morale < 58.0));
-        int near_total_loss = (owned >= 4 && held_own * 3 < owned);
+        int near_total_loss = (strcmp(n->tag, "SOV") == 0)
+            ? (!cap_held && owned >= 4 && held_own * 4 <= owned)
+            : (owned >= 4 && held_own * 3 < owned);
         if (held_own == 0 || morale_collapse || terr_collapse || near_total_loss) {
             int victor_id = 0;
             double best_ws = -1.0;
@@ -6158,9 +6282,9 @@ static bool alliance_has_active_major(HoIDB *db,
 }
 
 static double compute_nation_war_power(HoIDB *db, int nation_id) {
-    DbUnit units[512];
+    DbUnit units[1024];
     int ucount = 0;
-    if (db_load_units(db, units, 512, &ucount) != 0) return 0.0;
+    if (db_load_units(db, units, 1024, &ucount) != 0) return 0.0;
     double power = 0.0;
     for (int i = 0; i < ucount; i++) {
         if (units[i].nation_id != nation_id) continue;
@@ -7016,6 +7140,8 @@ static void apply_hist_event_choice(HoIDB *db,
             force_war_relation(conn, ger_id, sov_id);
             call_allies_to_war(db, ger_id, sov_id);
             adjust_morale_stab(conn, ger_id, 10.0, 0.0);
+            db_set_nation_decision_days(conn, ger_id, "BARB_BLITZ", 1, 90);
+            db_set_nation_decision_days(conn, ger_id, "BARB_STALL_DAYS", 1, 0);
             log_event(db, "WAR", "22.06.41: Operation Barbarossa begins!");
             queue_or_run_event(db, nations, ncount, sov_id, "SOV_BARB");
         } else if (ger_id > 0) {
@@ -7023,8 +7149,8 @@ static void apply_hist_event_choice(HoIDB *db,
             log_event(db, "INFO", "Germany postponed Operation Barbarossa.");
         }
     } else if (strcmp(code, "SOV_BARB") == 0) {
-        adjust_morale_stab(conn, nation_id, 10.0, 5.0);
-        log_event(db, "MORALE", "USSR rallies for the Great Patriotic War (+10 morale, +5 stability).");
+        adjust_morale_stab(conn, nation_id, 20.0, 10.0);
+        log_event(db, "MORALE", "USSR rallies for the Great Patriotic War (+20 morale, +10 stability).");
     }
 }
 
@@ -7053,6 +7179,7 @@ static void queue_or_run_event(HoIDB *db,
     }
 }
 
+static void adjust_morale_stab(sqlite3 *conn, int nation_id, double dm, double ds);
 static void step_historical_events(HoIDB *db,
                                    int new_day,
                                    const DbNation *nations,

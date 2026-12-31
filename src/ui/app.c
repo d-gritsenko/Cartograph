@@ -531,11 +531,13 @@ int app_run(const char *db_path) {
                     const DbProvince *hp = world_find_province(&world, hovered_province_id);
                     if (hp && hp->controller_id > 0 && hp->controller_id != world.player_nation.id) {
                         int army_id = hud.frontline_pick_army_id;
-                        hud_set_army_frontline(army_id, hp->controller_id);
                         hud.frontline_pick_army_id = 0;
-                        engine_distribute_army_to_frontline(db, world.player_nation.id,
-                                                            army_id, hp->controller_id,
-                                                            hud.status_msg, (int)sizeof(hud.status_msg));
+                        hud.active_build_type[0] = '\0';
+                        if (engine_distribute_army_to_frontline(db, world.player_nation.id,
+                                                                army_id, hp->controller_id,
+                                                                hud.status_msg, (int)sizeof(hud.status_msg)) == 0) {
+                            hud_set_army_frontline(army_id, hp->controller_id);
+                        }
                         hud.status_timer = 3.0f;
                         load_world_snapshot(db, &world, &hud);
                         hud_sync_events(&hud, &world, false);
