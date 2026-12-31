@@ -414,7 +414,10 @@ GROUP BY n.id, n.name, n.tag
 HAVING SUM(CASE WHEN p.controller_id = n.id THEN 1 ELSE 0 END) = 0
     OR (
         COUNT(*) >= 3
-        AND SUM(CASE WHEN p.controller_id = n.id THEN 1 ELSE 0 END) * 3 <= COUNT(*)
+        AND (
+            (n.tag <> 'SOV' AND SUM(CASE WHEN p.controller_id = n.id THEN 1 ELSE 0 END) * 3 <= COUNT(*))
+            OR (n.tag = 'SOV' AND SUM(CASE WHEN p.controller_id = n.id THEN 1 ELSE 0 END) * 5 <= COUNT(*))
+        )
     );
 
 DROP TRIGGER IF EXISTS trg_province_controller_change;
@@ -487,3 +490,18 @@ BEGIN
     WHERE controller_id = OLD.controller_id
       AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 END;
+
+CREATE TABLE IF NOT EXISTS nation_template_modifiers (
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    template_id INTEGER NOT NULL REFERENCES unit_templates(id) ON DELETE CASCADE,
+    attack_mult REAL NOT NULL DEFAULT 1.0,
+    defense_mult REAL NOT NULL DEFAULT 1.0,
+    max_org_mult REAL NOT NULL DEFAULT 1.0,
+    supply_mult REAL NOT NULL DEFAULT 1.0,
+    prod_cost_mult REAL NOT NULL DEFAULT 1.0,
+    hp_mult REAL NOT NULL DEFAULT 1.0,
+    equip_mult REAL NOT NULL DEFAULT 1.0,
+    manpower_mult REAL NOT NULL DEFAULT 1.0,
+    speed_mult REAL NOT NULL DEFAULT 1.0,
+    PRIMARY KEY (nation_id, template_id)
+);

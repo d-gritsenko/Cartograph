@@ -1043,4 +1043,23 @@ INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES 
 INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (22, 'MED', 2, 0);
 INSERT INTO nation_fleets (nation_id, sea_zone, destroyers, battleships) VALUES (23, 'MED', 2, 0);
 
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (1, 1, 1.05, 1.00, 1.10, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (1, 2, 1.10, 1.00, 1.00, 1.00, 1.10, 1.00, 1.00, 1.00, 1.10);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (1, 3, 1.10, 1.00, 1.00, 1.00, 1.10, 1.00, 1.00, 1.00, 1.10);
+
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (2, 1, 1.15, 1.25, 1.12, 1.10, 1.00, 1.20, 1.10, 1.10, 1.00);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (2, 3, 1.05, 1.10, 1.05, 1.00, 0.85, 1.10, 1.00, 1.00, 1.00);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (2, 4, 1.00, 1.15, 1.05, 1.00, 1.00, 1.15, 1.00, 1.00, 1.00);
+
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (3, 1, 1.00, 1.05, 0.90, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (3, 3, 1.00, 1.10, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 0.88);
+
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (4, 1, 1.00, 1.10, 1.12, 1.00, 1.00, 1.00, 1.10, 1.00, 1.00);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (4, 2, 1.00, 1.00, 1.08, 1.00, 1.00, 1.00, 1.00, 1.00, 1.10);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (4, 3, 1.00, 1.00, 1.08, 1.00, 1.00, 1.00, 1.00, 1.00, 1.10);
+
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (5, 1, 0.92, 0.92, 1.00, 1.00, 0.92, 1.00, 1.00, 1.00, 1.00);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (5, 3, 0.90, 0.90, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00);
+INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (5, 4, 1.10, 1.10, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00);
+
 COMMIT;

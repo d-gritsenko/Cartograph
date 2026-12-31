@@ -185,7 +185,7 @@ static void apply_capture_morale_hit(HoIDB *db,
     int is_cap = (prov->id == nations[ni].capital_province_id);
     double hit = is_cap ? -15.0 : -4.0;
     if (strcmp(nations[ni].tag, "SOV") == 0) {
-        hit = is_cap ? -10.0 : -1.5;
+        hit = is_cap ? -8.0 : -1.0;
     }
     apply_morale_hit(db, old_ctrl, hit, NULL);
 }
@@ -1533,26 +1533,29 @@ static int queue_training_core(HoIDB *db,
 
     if (db_load_nations(db, nations, 64, &ncount) != 0 ||
         db_load_provinces(db, provs, 256, &pcount) != 0 ||
-        db_load_unit_templates(db, tpls, 16, &tcount) != 0 ||
+        db_load_unit_templates_for_nation(db, nation_id, tpls, 16, &tcount) != 0 ||
         db_get_equipment_stock(db, nation_id, &stock) != 0) {
         return -1;
     }
 
     int ni = find_nation_idx(nations, ncount, nation_id);
     if (ni < 0) return -1;
-    if (nations[ni].manpower < 10000) {
-        if (out_msg && msg_sz > 0) {
-            snprintf(out_msg, msg_sz, "%s",
-                     et("Need 10K manpower to train division", "Нужно 10K резерва для обучения"));
-        }
-        return -1;
-    }
 
     const DbUnitTemplate *tpl = NULL;
     for (int i = 0; i < tcount; i++) {
         if (tpls[i].id == template_id) { tpl = &tpls[i]; break; }
     }
     if (!tpl) return -1;
+
+    int req_mp = tpl->req_manpower > 0 ? tpl->req_manpower : 10000;
+    if (nations[ni].manpower < req_mp) {
+        if (out_msg && msg_sz > 0) {
+            snprintf(out_msg, msg_sz,
+                     et("Need %d manpower to train division", "Нужно %d резерва для обучения"),
+                     req_mp);
+        }
+        return -1;
+    }
 
     int deploy_pid = resolve_deploy_province(&nations[ni], provs, pcount, deploy_province_id, 0);
     if (deploy_pid == 0) {
@@ -1592,7 +1595,7 @@ static int queue_training_core(HoIDB *db,
             "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0.0, ?10);",
             -1, &s_ins, NULL) != SQLITE_OK ||
         sqlite3_prepare_v2(conn,
-            "UPDATE nations SET manpower = manpower - 10000 WHERE id = ?1;",
+            "UPDATE nations SET manpower = manpower - ?2 WHERE id = ?1;",
             -1, &s_mp, NULL) != SQLITE_OK ||
         sqlite3_prepare_v2(conn,
             "UPDATE equipment_stockpile "
@@ -1620,6 +1623,7 @@ static int queue_training_core(HoIDB *db,
     sqlite3_bind_int(s_ins, 10, day);
 
     sqlite3_bind_int(s_mp, 1, nation_id);
+    sqlite3_bind_int(s_mp, 2, req_mp);
 
     sqlite3_bind_double(s_eq, 1, (double)take_inf);
     sqlite3_bind_double(s_eq, 2, (double)take_trk);
@@ -2899,11 +2903,31 @@ static int step_ai_orders(HoIDB *db,
                     }
                 }
             } else if (on_frontline) {
+                int min_hold = (u_pidx >= 0 && u_pidx < 256 && enemy_adj_prov[u_pidx] > 0 && friendly_in_prov[u_pidx] >= 4) ? 2 : 1;
                 bool must_hold_border = (u_pidx >= 0 && u_pidx < 256 &&
                                          enemy_adj_prov[u_pidx] > 0 &&
-                                         staying_here <= 1);
+                                         staying_here <= min_hold);
                 if (must_hold_border) {
                     continue;
+                }
+
+                if (staying_here >= 6) {
+                    int side_target = 0;
+                    int side_min_fp = 9999;
+                    for (int e = 0; e < edge_count; e++) {
+                        int epi = find_province_idx(provs, prov_count, edges[e].province_id);
+                        if (epi < 0 || epi >= 256 || provs[epi].controller_id != nations[ni].id) continue;
+                        if (edges[e].province_id == units[u].province_id) continue;
+                        if (!are_neighbors_mem(neighbors, neighbor_count, units[u].province_id, edges[e].province_id)) continue;
+                        int fp = friendly_in_prov[epi];
+                        if (fp + 3 <= staying_here && fp < side_min_fp) {
+                            side_min_fp = fp;
+                            side_target = edges[e].province_id;
+                        }
+                    }
+                    if (side_target > 0) {
+                        best_target = side_target;
+                    }
                 }
 
                 double atk_power = 0.0;
@@ -2956,24 +2980,23 @@ static int step_ai_orders(HoIDB *db,
             }
 
             if (best_target == 0 && !on_frontline) {
-                int best_gap_target = 0;
-                int best_gap_enemy = -1;
+                int best_fill_target = 0;
+                int best_fill_score = 999999;
                 for (int e = 0; e < edge_count; e++) {
                     if (are_neighbors_mem(neighbors, neighbor_count, units[u].province_id, edges[e].province_id)) {
                         int pi = find_province_idx(provs, prov_count, edges[e].province_id);
                         if (pi >= 0 && provs[pi].controller_id == nations[ni].id) {
                             int fp = (pi < 256) ? friendly_in_prov[pi] : edges[e].friendly_units;
-                            if (fp == 0 && edges[e].enemy_units > best_gap_enemy) {
-                                best_gap_enemy = edges[e].enemy_units;
-                                best_gap_target = edges[e].province_id;
-                            } else if (best_target == 0) {
-                                best_target = edges[e].province_id;
+                            int sc = fp * 10 - (edges[e].enemy_units > 0 ? 5 : 0);
+                            if (sc < best_fill_score) {
+                                best_fill_score = sc;
+                                best_fill_target = edges[e].province_id;
                             }
                         }
                     }
                 }
-                if (best_gap_target > 0) {
-                    best_target = best_gap_target;
+                if (best_fill_target > 0) {
+                    best_target = best_fill_target;
                 }
             }
 
@@ -4186,6 +4209,30 @@ static void step_ai_training(HoIDB *db,
     DbEquipmentStock stock = {0};
     if (db_get_equipment_stock(db, nation->id, &stock) != 0) {
         return;
+    }
+    if (stock.inf_kit < 3000.0 && stock.trucks > 2500.0 && stock.tanks > 600.0 && econ->factories_mil >= 6) {
+        int tot_m = econ->factories_mil;
+        int f_inf = (tot_m * 3) / 4;
+        int f_trk = tot_m / 8;
+        if (f_trk < 1) f_trk = 1;
+        int f_tnk = tot_m - f_inf - f_trk;
+        if (f_tnk < 1) { f_tnk = 1; f_inf = tot_m - f_trk - f_tnk; }
+        sqlite3_stmt *sr = NULL;
+        const char *r_types[3] = {"INF_KIT", "TRUCK", "TANK"};
+        int r_vals[3] = {f_inf, f_trk, f_tnk};
+        for (int k = 0; k < 3; k++) {
+            if (sqlite3_prepare_v2(conn,
+                    "INSERT INTO equipment_production (nation_id, equip_type, factories_assigned) "
+                    "VALUES (?1, ?2, ?3) "
+                    "ON CONFLICT(nation_id, equip_type) DO UPDATE SET factories_assigned = excluded.factories_assigned;",
+                    -1, &sr, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sr, 1, nation->id);
+                sqlite3_bind_text(sr, 2, r_types[k], -1, SQLITE_STATIC);
+                sqlite3_bind_int(sr, 3, r_vals[k]);
+                sqlite3_step(sr);
+                sqlite3_finalize(sr);
+            }
+        }
     }
     if (stock.inf_kit < 1200.0) {
         return;
@@ -6213,11 +6260,13 @@ int engine_step_day(HoIDB *db) {
         int morale_collapse = (strcmp(n->tag, "SOV") == 0)
             ? ((n->morale <= 15.0) && !cap_held && (held_own * 4 <= owned))
             : ((n->morale <= 25.0) && (!cap_held || (held_own * 3 <= owned)));
-        int terr_collapse = (!cap_held) && (
-            (owned >= 3 && held_own * 5 <= owned * 2) ||
-            (owned == 2 && held_own <= 1 && n->morale < 58.0));
+        int terr_collapse = (strcmp(n->tag, "SOV") == 0)
+            ? (!cap_held && owned >= 4 && held_own * 5 <= owned)
+            : ((!cap_held) && (
+                (owned >= 3 && held_own * 5 <= owned * 2) ||
+                (owned == 2 && held_own <= 1 && n->morale < 58.0)));
         int near_total_loss = (strcmp(n->tag, "SOV") == 0)
-            ? (!cap_held && owned >= 4 && held_own * 4 <= owned)
+            ? (!cap_held && owned >= 4 && held_own * 5 <= owned)
             : (owned >= 4 && held_own * 3 < owned);
         if (held_own == 0 || morale_collapse || terr_collapse || near_total_loss) {
             int victor_id = 0;
@@ -7249,7 +7298,7 @@ static void apply_hist_event_choice(HoIDB *db,
             force_war_relation(conn, ger_id, sov_id);
             call_allies_to_war(db, ger_id, sov_id);
             adjust_morale_stab(conn, ger_id, 10.0, 0.0);
-            db_set_nation_decision_days(conn, ger_id, "BARB_BLITZ", 1, 90);
+            db_set_nation_decision_days(conn, ger_id, "BARB_BLITZ", 1, 45);
             db_set_nation_decision_days(conn, ger_id, "BARB_STALL_DAYS", 1, 0);
             log_event(db, "WAR", "22.06.41: Operation Barbarossa begins!");
             queue_or_run_event(db, nations, ncount, sov_id, "SOV_BARB");
@@ -7259,6 +7308,8 @@ static void apply_hist_event_choice(HoIDB *db,
         }
     } else if (strcmp(code, "SOV_BARB") == 0) {
         adjust_morale_stab(conn, nation_id, 20.0, 10.0);
+        db_set_nation_decision_days(conn, nation_id, "AGIT_MOTHERLAND", 1, 365);
+        db_set_nation_decision_days(conn, nation_id, "AGIT_ALL_FOR_FRONT", 1, 180);
         log_event(db, "MORALE", "USSR rallies for the Great Patriotic War (+20 morale, +10 stability).");
     }
 }

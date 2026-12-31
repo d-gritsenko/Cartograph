@@ -90,11 +90,11 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         db_load_neighbors(db, world->neighbors, MAP_MAX_NEIGHBORS, &world->neighbor_count) != 0 ||
         db_load_units(db, world->units, MAP_MAX_UNITS, &world->unit_count) != 0 ||
         db_load_events(db, world->events, MAP_MAX_EVENTS, &world->event_count) != 0 ||
-        db_load_unit_templates(db, world->templates, 16, &world->template_count) != 0 ||
         db_load_escalation_regions(db, world->escalation_regions, 8, &world->escalation_region_count) != 0 ||
         db_load_nation_threats(db, world->nation_threats, MAP_MAX_NATIONS, &world->nation_threat_count) != 0 ||
         db_get_global_escalation(db, &world->global_escalation) != 0 ||
         db_get_player_nation(db, &world->player_nation) != 0 ||
+        db_load_unit_templates_for_nation(db, world->player_nation.id, world->templates, 16, &world->template_count) != 0 ||
         db_get_nation_economy(db, world->player_nation.id, &world->player_econ) != 0 ||
         db_get_equipment_stock(db, world->player_nation.id, &world->player_equip) != 0 ||
         db_load_equip_production(db, world->player_nation.id,

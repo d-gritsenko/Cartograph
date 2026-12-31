@@ -270,6 +270,7 @@ typedef struct {
     int req_inf_kit;
     int req_truck;
     int req_tank;
+    int req_manpower;
     double speed;
 } DbUnitTemplate;
 
@@ -320,6 +321,7 @@ int db_load_frontline(HoIDB *db, int nation_id, DbFrontlineEdge *out_arr, int ma
 int db_load_diplomacy(HoIDB *db, int nation_id, DbDiplomacy *out_arr, int max_count, int *out_count);
 int db_load_production_lines(HoIDB *db, int nation_id, DbProductionLine *out_arr, int max_count, int *out_count);
 int db_load_unit_templates(HoIDB *db, DbUnitTemplate *out_arr, int max_count, int *out_count);
+int db_load_unit_templates_for_nation(HoIDB *db, int nation_id, DbUnitTemplate *out_arr, int max_count, int *out_count);
 int db_load_events(HoIDB *db, DbEvent *out_arr, int max_count, int *out_count);
 
 int db_get_diplomacy_relation(HoIDB *db, int nation_a, int nation_b, char *out_rel, size_t rel_sz);

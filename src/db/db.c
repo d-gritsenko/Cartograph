@@ -646,7 +646,21 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
         "UPDATE unit_templates SET soft_attack=20.2, soft_defense=27.6, hard_attack=4.2, hard_defense=7.0, max_hp=114.0, req_inf_kit=900, req_truck=0, req_tank=0 "
         "WHERE name='Mountain Infantry' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;"
         "UPDATE unit_templates SET soft_attack=11.2, soft_defense=15.6, hard_attack=2.4, hard_defense=4.2, max_hp=84.0, req_inf_kit=400, req_truck=0, req_tank=0 "
-        "WHERE name='Garrison Brigade' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;";
+        "WHERE name='Garrison Brigade' AND hard_attack=4.0 AND req_tank=0 AND req_truck=0;"
+        "CREATE TABLE IF NOT EXISTS nation_template_modifiers ("
+        "nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,"
+        "template_id INTEGER NOT NULL REFERENCES unit_templates(id) ON DELETE CASCADE,"
+        "attack_mult REAL NOT NULL DEFAULT 1.0,"
+        "defense_mult REAL NOT NULL DEFAULT 1.0,"
+        "max_org_mult REAL NOT NULL DEFAULT 1.0,"
+        "supply_mult REAL NOT NULL DEFAULT 1.0,"
+        "prod_cost_mult REAL NOT NULL DEFAULT 1.0,"
+        "hp_mult REAL NOT NULL DEFAULT 1.0,"
+        "equip_mult REAL NOT NULL DEFAULT 1.0,"
+        "manpower_mult REAL NOT NULL DEFAULT 1.0,"
+        "speed_mult REAL NOT NULL DEFAULT 1.0,"
+        "PRIMARY KEY (nation_id, template_id)"
+        ");";
     if (exec_simple(db, sql_seed_extra) != 0) {
         return -1;
     }
@@ -1092,12 +1106,23 @@ int db_load_units(HoIDB *db, DbUnit *out_arr, int max_count, int *out_count) {
     }
     const char *sql =
         "SELECT u.id, u.nation_id, u.template_id, ut.name, u.province_id, "
-        "COALESCE(u.target_province_id, 0), u.move_progress, u.org, ut.max_org, "
-        "u.hp, ut.max_hp, u.equip_ratio, ut.attack, ut.defense, ut.soft_attack, ut.soft_defense, "
-        "ut.hard_attack, ut.hard_defense, ut.req_inf_kit, ut.req_truck, ut.req_tank, "
-        "ut.speed, u.is_encircled, COALESCE(u.army_id, 0) "
+        "COALESCE(u.target_province_id, 0), u.move_progress, u.org, "
+        "ut.max_org * COALESCE(m.max_org_mult, 1.0), "
+        "u.hp, ut.max_hp * COALESCE(m.hp_mult, 1.0), u.equip_ratio, "
+        "ut.attack * COALESCE(m.attack_mult, 1.0), "
+        "ut.defense * COALESCE(m.defense_mult, 1.0), "
+        "ut.soft_attack * COALESCE(m.attack_mult, 1.0), "
+        "ut.soft_defense * COALESCE(m.defense_mult, 1.0), "
+        "ut.hard_attack * COALESCE(m.attack_mult, 1.0), "
+        "ut.hard_defense * COALESCE(m.defense_mult, 1.0), "
+        "CAST(ut.req_inf_kit * COALESCE(m.equip_mult, 1.0) + 0.5 AS INTEGER), "
+        "CAST(ut.req_truck * COALESCE(m.equip_mult, 1.0) + 0.5 AS INTEGER), "
+        "CAST(ut.req_tank * COALESCE(m.equip_mult, 1.0) + 0.5 AS INTEGER), "
+        "ut.speed * COALESCE(m.speed_mult, 1.0), "
+        "u.is_encircled, COALESCE(u.army_id, 0) "
         "FROM units u "
         "JOIN unit_templates ut ON ut.id = u.template_id "
+        "LEFT JOIN nation_template_modifiers m ON m.nation_id = u.nation_id AND m.template_id = u.template_id "
         "ORDER BY u.id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -1353,7 +1378,77 @@ int db_load_unit_templates(HoIDB *db, DbUnitTemplate *out_arr, int max_count, in
             ut->req_inf_kit = sqlite3_column_int(stmt, 12);
             ut->req_truck = sqlite3_column_int(stmt, 13);
             ut->req_tank = sqlite3_column_int(stmt, 14);
+            ut->req_manpower = 10000;
             ut->speed = sqlite3_column_double(stmt, 15);
+            count++;
+        }
+    }
+    sqlite3_finalize(stmt);
+    if (rc != SQLITE_DONE) {
+        set_err(db, NULL);
+        return -1;
+    }
+    *out_count = count;
+    return 0;
+}
+
+int db_load_unit_templates_for_nation(HoIDB *db, int nation_id, DbUnitTemplate *out_arr, int max_count, int *out_count) {
+    if (!db || !out_arr || !out_count) {
+        return -1;
+    }
+    if (nation_id <= 0) {
+        return db_load_unit_templates(db, out_arr, max_count, out_count);
+    }
+    const char *sql =
+        "SELECT ut.id, ut.name, "
+        "ut.attack * COALESCE(m.attack_mult, 1.0), "
+        "ut.defense * COALESCE(m.defense_mult, 1.0), "
+        "ut.max_org * COALESCE(m.max_org_mult, 1.0), "
+        "ut.supply_use * COALESCE(m.supply_mult, 1.0), "
+        "ut.prod_cost * COALESCE(m.prod_cost_mult, 1.0), "
+        "ut.soft_attack * COALESCE(m.attack_mult, 1.0), "
+        "ut.soft_defense * COALESCE(m.defense_mult, 1.0), "
+        "ut.hard_attack * COALESCE(m.attack_mult, 1.0), "
+        "ut.hard_defense * COALESCE(m.defense_mult, 1.0), "
+        "ut.max_hp * COALESCE(m.hp_mult, 1.0), "
+        "CAST(ut.req_inf_kit * COALESCE(m.equip_mult, 1.0) + 0.5 AS INTEGER), "
+        "CAST(ut.req_truck * COALESCE(m.equip_mult, 1.0) + 0.5 AS INTEGER), "
+        "CAST(ut.req_tank * COALESCE(m.equip_mult, 1.0) + 0.5 AS INTEGER), "
+        "CAST(10000.0 * COALESCE(m.manpower_mult, 1.0) + 0.5 AS INTEGER), "
+        "ut.speed * COALESCE(m.speed_mult, 1.0) "
+        "FROM unit_templates ut "
+        "LEFT JOIN nation_template_modifiers m ON m.nation_id = ?1 AND m.template_id = ut.id "
+        "ORDER BY ut.id;";
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
+        set_err(db, NULL);
+        return -1;
+    }
+    sqlite3_bind_int(stmt, 1, nation_id);
+
+    int count = 0;
+    int rc;
+    while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+        if (count < max_count) {
+            DbUnitTemplate *ut = &out_arr[count];
+            memset(ut, 0, sizeof(*ut));
+            ut->id = sqlite3_column_int(stmt, 0);
+            copy_str(ut->name, sizeof(ut->name), sqlite3_column_text(stmt, 1));
+            ut->attack = sqlite3_column_double(stmt, 2);
+            ut->defense = sqlite3_column_double(stmt, 3);
+            ut->max_org = sqlite3_column_double(stmt, 4);
+            ut->supply_use = sqlite3_column_double(stmt, 5);
+            ut->prod_cost = sqlite3_column_double(stmt, 6);
+            ut->soft_attack = sqlite3_column_double(stmt, 7);
+            ut->soft_defense = sqlite3_column_double(stmt, 8);
+            ut->hard_attack = sqlite3_column_double(stmt, 9);
+            ut->hard_defense = sqlite3_column_double(stmt, 10);
+            ut->max_hp = sqlite3_column_double(stmt, 11);
+            ut->req_inf_kit = sqlite3_column_int(stmt, 12);
+            ut->req_truck = sqlite3_column_int(stmt, 13);
+            ut->req_tank = sqlite3_column_int(stmt, 14);
+            ut->req_manpower = sqlite3_column_int(stmt, 15);
+            ut->speed = sqlite3_column_double(stmt, 16);
             count++;
         }
     }
@@ -1873,8 +1968,10 @@ int db_compute_nation_supply(HoIDB *db, int nation_id, DbProvinceSupply *out_arr
     memset(demand, 0, sizeof(demand));
     sqlite3_stmt *sd = NULL;
     if (sqlite3_prepare_v2(db->conn,
-            "SELECT u.province_id, SUM(ut.supply_use) "
-            "FROM units u JOIN unit_templates ut ON ut.id = u.template_id "
+            "SELECT u.province_id, SUM(ut.supply_use * COALESCE(m.supply_mult, 1.0)) "
+            "FROM units u "
+            "JOIN unit_templates ut ON ut.id = u.template_id "
+            "LEFT JOIN nation_template_modifiers m ON m.nation_id = u.nation_id AND m.template_id = u.template_id "
             "WHERE u.nation_id = ?1 GROUP BY u.province_id;",
             -1, &sd, NULL) == SQLITE_OK) {
         sqlite3_bind_int(sd, 1, nation_id);

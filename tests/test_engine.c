@@ -1920,7 +1920,7 @@ int main(void) {
         assert(db_load_units(sp_db, sp_u, 8, &sp_ucnt) == 0);
         int fought = 0;
         for (int i = 0; i < sp_ucnt; i++) {
-            if (sp_u[i].province_id == 16 && sp_u[i].org < 59.0) fought++;
+            if (sp_u[i].province_id == 16 && sp_u[i].org < sp_u[i].max_org - 0.5) fought++;
         }
         assert(fought == 2);
         db_close(sp_db);
