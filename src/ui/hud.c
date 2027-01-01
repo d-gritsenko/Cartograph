@@ -1,3 +1,5 @@
+#include "ui/formation_strip.h"
+#include "ui/navy_panel.h"
 #include "ui/hud.h"
 
 #include "engine/engine.h"
@@ -355,29 +357,8 @@ static bool army_has_all_units_selected(const HudState *hud, const WorldSnapshot
 
 static Rectangle army_strip_rect(const HudState *hud, int screen_w, int screen_h,
                                  int selected_province_id) {
-    if (g_army_count <= 0 && (!hud || hud->selected_unit_count <= 0)) {
-        return (Rectangle){0.0f, 0.0f, 0.0f, 0.0f};
-    }
-    int chip_w = ui_s(182);
-    int plus_w = ui_s(54);
-    int gap = ui_s(6);
-    int pad = ui_s(6);
-    int h = ui_s(54);
-    int y = screen_h - ui_s(34) - h;
-    int min_x = selected_province_id > 0 ? (ui_s(12) + INSP_W + ui_s(12)) : ui_s(12);
-    int max_x = screen_w - ui_s(38) - ui_s(24);
-    int avail_w = max_x - min_x;
-    int total_w = pad * 2 + plus_w;
-    if (g_army_count > 0) {
-        total_w += g_army_count * chip_w + g_army_count * gap;
-    }
-    if (avail_w > 0 && total_w > avail_w) {
-        total_w = avail_w;
-    }
-    int x = (screen_w - total_w) / 2;
-    if (x < min_x) x = min_x;
-    if (x + total_w > max_x && max_x > min_x) x = max_x - total_w;
-    return (Rectangle){(float)x, (float)y, (float)total_w, (float)h};
+    int min_x=selected_province_id>0 ? ui_s(12)+INSP_W+ui_s(12) : ui_s(12);
+    return formation_strip_bounds(g_army_count,hud && hud->selected_unit_count>0,min_x,screen_w,screen_h);
 }
 
 static Rectangle commander_popup_rect(const HudState *hud, int screen_w, int screen_h,
@@ -500,6 +481,8 @@ void hud_init(HudState *hud) {
     hud->paused = true;
     hud->speed = 2;
     hud->map_mode = MAP_MODE_POLITICAL;
+    hud->selected_sea_zone = MAP_SEA_NONE;
+    hud->selected_fleet_zone = MAP_SEA_NONE;
     hud->active_drawer = HUD_DRAWER_NONE;
     hud->escalation_open = false;
     hud->escalation_tab = ESC_TAB_REGIONS;
@@ -548,6 +531,7 @@ static Rectangle map_modes_rect(int screen_w, int screen_h) {
 bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int screen_h,
                      int selected_province_id) {
     if (hud->modal_active) return true;
+    if (navy_panel_wants_mouse(hud,mouse_pos,screen_w,screen_h)) return true;
     if (CheckCollisionPointRec(mouse_pos, (Rectangle){0.0f, 0.0f, (float)screen_w, (float)HUD_BAR_TOTAL})) {
         return true;
     }
@@ -582,11 +566,12 @@ bool hud_wants_mouse(const HudState *hud, Vector2 mouse_pos, int screen_w, int s
         CheckCollisionPointRec(mouse_pos, inspector_rect(screen_h))) {
         return true;
     }
-    if ((g_army_count > 0 || hud->selected_unit_count > 0) &&
+    if (!navy_view_active(hud) &&
+        (g_army_count > 0 || hud->selected_unit_count > 0) &&
         CheckCollisionPointRec(mouse_pos, army_strip_rect(hud, screen_w, screen_h, selected_province_id))) {
         return true;
     }
-    if (g_cmdr_popup_army_id > 0 &&
+    if (!navy_view_active(hud) && g_cmdr_popup_army_id > 0 &&
         CheckCollisionPointRec(mouse_pos, commander_popup_rect(hud, screen_w, screen_h, selected_province_id))) {
         return true;
     }
@@ -844,8 +829,14 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
     for (int i = 0; i < 9; i++) {
         float bw = (float)ui_s(tabs[i].w);
         if (ui_button((Rectangle){tx, (float)(HUD_TOP_H + ui_s(4)), bw, (float)ui_s(22)},
-                      i18n_t(tabs[i].en, tabs[i].ru), hud->active_drawer == tabs[i].tab)) {
-            hud->active_drawer = (hud->active_drawer == tabs[i].tab) ? HUD_DRAWER_NONE : tabs[i].tab;
+                      i18n_t(tabs[i].en, tabs[i].ru), (tabs[i].tab==HUD_DRAWER_NAVY ? navy_view_active(hud) : hud->active_drawer == tabs[i].tab))) {
+            if (tabs[i].tab==HUD_DRAWER_NAVY) {
+                bool close=navy_view_active(hud); navy_clear_selection(hud);
+                hud->active_drawer=close ? HUD_DRAWER_NONE : HUD_DRAWER_NAVY;
+            } else {
+                hud->active_drawer=(hud->active_drawer==tabs[i].tab) ? HUD_DRAWER_NONE : tabs[i].tab;
+                navy_clear_selection(hud);
+            }
         }
         tx += bw + (float)ui_s(6);
     }
@@ -1492,6 +1483,45 @@ static void lookup_diplomacy_for(const HudState *hud, const WorldSnapshot *world
             return;
         }
     }
+}
+
+static void draw_naval_report(HudState *hud, const WorldSnapshot *world, int x, int *py, int w) {
+    if (hud->selected_naval_battle_id <= 0) return;
+    const DbNavalBattle *battle = NULL;
+    for (int i = 0; i < world->naval_battle_count; i++) {
+        if (world->naval_battles[i].id == hud->selected_naval_battle_id) {
+            battle = &world->naval_battles[i]; break;
+        }
+    }
+    if (!battle) { hud->selected_naval_battle_id = 0; return; }
+    int y = *py, height = ui_s(116);
+    Rectangle card = {(float)x, (float)y, (float)w, (float)height};
+    DrawRectangleRec(card, (Color){42, 34, 32, 255});
+    DrawRectangleLinesEx(card, 1.0f, COL_ACCENT);
+    char line[256];
+    snprintf(line, sizeof(line), i18n_t("Recent naval battle — day %d", "Недавний морской бой — день %d"), battle->game_day);
+    ui_draw_text(line, x + ui_s(8), y + ui_s(6), 11, COL_ACCENT);
+    if (ui_button((Rectangle){(float)(x + w - ui_s(25)), (float)(y + ui_s(3)),
+                              (float)ui_s(21), (float)ui_s(18)}, "X", false)) hud->selected_naval_battle_id = 0;
+    const int nations[] = {battle->nation_a, battle->nation_b};
+    const int dd[] = {battle->a_dd, battle->b_dd}, bb[] = {battle->a_bb, battle->b_bb};
+    const int dd_lost[] = {battle->a_dd_lost, battle->b_dd_lost};
+    const int bb_lost[] = {battle->a_bb_lost, battle->b_bb_lost};
+    for (int row = 0; row < 2; row++) {
+        int side = battle->nation_b == world->player_nation.id ? 1 - row : row;
+        const DbNation *nation = world_find_nation(world, nations[side]);
+        int row_y = y + ui_s(27 + row * 40);
+        snprintf(line, sizeof(line), "%s%s", nation ? i18n_nation_short(nation->tag) : "?",
+            nations[side] == world->player_nation.id ? i18n_t(" (you)", " (вы)") : "");
+        ui_draw_text(line, x + ui_s(8), row_y, 11, COL_TEXT);
+        snprintf(line, sizeof(line),
+            i18n_t("DD: %d → %d (-%d)  BB: %d → %d (-%d)",
+                   "Эсм.: %d → %d (-%d)  Линк.: %d → %d (-%d)"),
+            dd[side], dd[side] - dd_lost[side], dd_lost[side],
+            bb[side], bb[side] - bb_lost[side], bb_lost[side]);
+        ui_draw_text(line, x + ui_s(8), row_y + ui_s(16), 11, COL_TEXT_DIM);
+    }
+    *py += height + ui_s(8);
 }
 
 static bool draw_side_drawer(HudState *hud,
@@ -2184,17 +2214,13 @@ static bool draw_side_drawer(HudState *hud,
         static int g_nv_day = -1;
         static int g_nv_nid = -1;
         static int tot_d = 0, asg_d = 0;
-        static DbFleet my_fl[16];
-        static int my_fcnt = 0;
         static DbShipProduction sp[32];
         static int sp_cnt = 0;
         static double z_sup[4] = {0.5, 0.5, 0.5, 0.5};
         static const char *const z_codes[4] = {"CHANNEL", "NORTH_SEA", "BALTIC", "MED"};
-        if (raw && (g_nv_day != world->game_day || g_nv_nid != world->player_nation.id || dirty)) {
+        if (raw && (g_nv_day != world->game_day || g_nv_nid != world->player_nation.id || dirty || hud->sea_selection_changed)) {
             tot_d = 0; asg_d = 0;
             db_get_nation_dockyards(raw, world->player_nation.id, &tot_d, &asg_d);
-            my_fcnt = 0;
-            db_load_fleets(raw, world->player_nation.id, my_fl, 16, &my_fcnt);
             sp_cnt = 0;
             db_load_ship_production(raw, world->player_nation.id, sp, 32, &sp_cnt);
             for (int z = 0; z < 4; z++) {
@@ -2214,6 +2240,8 @@ static bool draw_side_drawer(HudState *hud,
         ui_draw_text(hdr, x, y, 12, COL_ACCENT);
         y += ui_s(22);
 
+        draw_naval_report(hud, world, x, &y, w);
+
         static const char *const z_en[4] = {"English Channel", "North Sea", "Baltic Sea", "Mediterranean"};
         static const char *const z_ru[4] = {"Ла-Манш", "Северное море", "Балтика", "Средиземное море"};
         static const char *const z_short_en[4] = {"Chan.", "N.Sea", "Balt.", "Med."};
@@ -2229,16 +2257,27 @@ static bool draw_side_drawer(HudState *hud,
         int total_dd = 0;
         int total_bb = 0;
         for (int z = 0; z < 4; z++) {
-            for (int f = 0; f < my_fcnt; f++) {
-                if (strcmp(my_fl[f].sea_zone, z_codes[z]) == 0) {
-                    z_dd[z] = my_fl[f].destroyers;
-                    z_bb[z] = my_fl[f].battleships;
-                    total_dd += my_fl[f].destroyers;
-                    total_bb += my_fl[f].battleships;
+            for (int f = 0; f < world->fleet_count; f++) {
+                if (strcmp(world->fleets[f].sea_zone, z_codes[z]) == 0) {
+                    z_dd[z] = world->fleets[f].destroyers;
+                    z_bb[z] = world->fleets[f].battleships;
+                    total_dd += world->fleets[f].destroyers;
+                    total_bb += world->fleets[f].battleships;
                 }
             }
         }
 
+        int docked_dd=0,docked_bb=0;
+        for (int f=0;f<world->naval_ship_count;f++) if (world->naval_ships[f].port_id>0) {
+            if (strcmp(world->naval_ships[f].ship_type,"BATTLESHIP")==0) docked_bb++; else docked_dd++;
+        }
+        total_dd+=docked_dd; total_bb+=docked_bb;
+        int transit_dd = 0, transit_bb = 0;
+        for (int f = 0; f < world->fleet_movement_count; f++) {
+            transit_dd += world->fleet_movements[f].destroyers;
+            transit_bb += world->fleet_movements[f].battleships;
+        }
+        total_dd += transit_dd; total_bb += transit_bb;
         char tot_hdr[128];
         snprintf(tot_hdr, sizeof(tot_hdr),
                  i18n_t("Fleet: %d total  (DD: %d | BB: %d)",
@@ -2246,6 +2285,15 @@ static bool draw_side_drawer(HudState *hud,
                  total_dd + total_bb, total_dd, total_bb);
         ui_draw_text(tot_hdr, x, y, 11, COL_BLUE);
         y += ui_s(18);
+
+        if (docked_dd+docked_bb>0) {
+            snprintf(tot_hdr,sizeof(tot_hdr),i18n_t("In port: BB %d | DD %d", "В портах: линкоры %d | эсминцы %d"),docked_bb,docked_dd);
+            ui_draw_text(tot_hdr,x,y,11,COL_TEXT_DIM); y+=ui_s(18);
+        }
+        if (transit_dd + transit_bb > 0) {
+            snprintf(tot_hdr,sizeof(tot_hdr),i18n_t("Underway: BB %d | DD %d", "В пути: линкоры %d | эсминцы %d"),transit_bb,transit_dd);
+            ui_draw_text(tot_hdr,x,y,11,COL_TEXT_DIM); y += ui_s(18);
+        }
 
         if (g_split_from_z >= 0 && g_split_from_z < 4) {
             if (g_split_dd > z_dd[g_split_from_z]) g_split_dd = z_dd[g_split_from_z];
@@ -2266,6 +2314,11 @@ static bool draw_side_drawer(HudState *hud,
         int view_h = max_y - y;
         if (view_h < ui_s(80)) view_h = ui_s(80);
         int max_scroll = total_h > view_h ? total_h - view_h : 0;
+        if (hud->sea_selection_changed && hud->selected_sea_zone >= 0 &&
+            hud->selected_sea_zone < MAP_SEA_COUNT) {
+            g_navy_scroll = (int)hud->selected_sea_zone * (ch + z_gap);
+            hud->sea_selection_changed = false;
+        }
         if (wheel != 0.0f) {
             g_navy_scroll -= (int)(wheel * (float)ui_s(36));
         }
@@ -2281,9 +2334,20 @@ static bool draw_side_drawer(HudState *hud,
             int bb = z_bb[z];
             double sup = z_sup[z];
             bool is_split_src = (g_split_from_z == z);
+            bool is_selected = (hud->selected_sea_zone == (MapSeaZone)z);
             Rectangle card = {(float)x, (float)draw_y, (float)w, (float)ch};
-            DrawRectangleRec(card, is_split_src ? COL_BG_BTN_ACT : COL_BG_CARD);
-            DrawRectangleLinesEx(card, 1.0f, is_split_src ? COL_ACCENT : COL_BORDER);
+            Rectangle title = {(float)x, (float)draw_y, (float)w, (float)ui_s(16)};
+            if (!g_modal_block && draw_y >= clip_top && draw_y + ui_s(16) <= clip_top + view_h &&
+                CheckCollisionPointRec(GetMousePosition(), title) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+                hud->selected_sea_zone = (MapSeaZone)z;
+                hud->selected_fleet_zone = MAP_SEA_NONE;
+                hud->selected_fleet_movement_id = 0;
+                hud->selected_naval_battle_id = 0;
+                is_selected = true;
+            }
+            DrawRectangleRec(card, (is_split_src || is_selected) ? COL_BG_BTN_ACT : COL_BG_CARD);
+            DrawRectangleLinesEx(card, is_selected ? 2.0f : 1.0f,
+                                 (is_split_src || is_selected) ? COL_ACCENT : COL_BORDER);
             DrawRectangle(x, draw_y, ui_s(4), ch, sup >= 0.60 ? COL_BLUE : (sup <= 0.40 ? COL_RED : COL_ACCENT));
 
             char zhdr[128];
@@ -3780,7 +3844,7 @@ static void draw_capitulation_modal(HudState *hud, int screen_w, int screen_h) {
 }
 
 static void draw_status_banner(const HudState *hud, int screen_w) {
-    char banner[160] = {0};
+    char banner[256] = {0};
     Color col = COL_TEXT;
 
     if (hud->status_timer > 0.0f && hud->status_msg[0] != '\0') {
@@ -4261,13 +4325,20 @@ static bool draw_army_strip(HudState *hud, HoIDB *db, const WorldSnapshot *world
     return dirty;
 }
 
-static void draw_bottom_right_hint(const WorldSnapshot *world,
+static void draw_bottom_right_hint(const WorldSnapshot *world, MapSeaZone selected_fleet, int selected_movement,
                                    int hovered_province_id,
                                    int screen_w,
                                    int screen_h) {
     const char *hint = i18n_t(
         "LMB: Select | RMB Click: Move/Attack | RMB/WASD: Pan | Wheel: Zoom | Space/1-5: Time | M: Map Mode",
         "ЛКМ: Выбор | ПКМ клик: Приказ | ПКМ/WASD: Камера | Колесо: Зум | Space/1-5: Время | M: Режим карты");
+    if (selected_movement > 0) {
+        hint = i18n_t("Fleet underway | New orders after arrival | Esc: Deselect",
+                      "Флот в пути | Новый приказ после прибытия | Esc: Снять выбор");
+    } else if (selected_fleet != MAP_SEA_NONE) {
+        hint = i18n_t("Fleet selected | RMB on sea: Transfer | Esc: Deselect | RMB drag: Pan",
+                      "Флот выбран | ПКМ по морю: Переброска | Esc: Снять выбор | ПКМ с перетаскиванием: Камера");
+    }
     int hw = ui_measure_text(hint, 11);
     int hx = screen_w - hw - ui_s(14);
     int hy = screen_h - ui_s(24);
@@ -4923,7 +4994,7 @@ bool hud_update_and_draw(HudState *hud,
     int sh = GetScreenHeight();
     bool dirty = false;
     g_last_db = db;
-    g_tooltip_text[0] = '\0';
+    snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s", hud->map_tooltip);
 
     float dt = GetFrameTime();
     if (hud->status_timer > 0.0f) {
@@ -5007,6 +5078,7 @@ bool hud_update_and_draw(HudState *hud,
     if (draw_side_drawer(hud, db, world, sh, selected_province_id, camera)) {
         dirty = true;
     }
+    if (navy_view_active(hud) && navy_panel_visible(hud)) *selected_province_id=0;
     if (*selected_province_id > 0) {
         if (draw_province_inspector(hud, db, world, *selected_province_id, sh)) {
             dirty = true;
@@ -5014,10 +5086,12 @@ bool hud_update_and_draw(HudState *hud,
     }
     draw_war_notification_and_popup(hud, db, world, sw, sh);
     draw_map_mode_rail(hud, sw, sh);
-    if (draw_army_strip(hud, db, world, sw, sh, *selected_province_id)) {
+    if (navy_view_active(hud)) {
+        if (navy_panel_draw(hud,db,world,sw,sh)) dirty=true;
+    } else if (draw_army_strip(hud, db, world, sw, sh, *selected_province_id)) {
         dirty = true;
     }
-    draw_bottom_right_hint(world, hovered_province_id, sw, sh);
+    draw_bottom_right_hint(world, hud->selected_fleet_zone, hud->selected_fleet_movement_id, hovered_province_id, sw, sh);
     if (!player_cap_modal && !has_peace_conf) {
         if (draw_hist_event_modal(hud, db, world, sw, sh)) {
             dirty = true;

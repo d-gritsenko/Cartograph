@@ -5,7 +5,130 @@
 #include <stdio.h>
 #include <string.h>
 
+static void test_naval_battle_reporting(void) {
+    HoIDB *db = NULL;
+    assert(db_open(&db, ":memory:") == 0);
+    assert(db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    sqlite3 *raw = db_raw_handle(db);
+    assert(sqlite3_exec(raw,
+        "DELETE FROM nation_fleets; DELETE FROM ship_production; DELETE FROM diplomacy;"
+        "INSERT INTO diplomacy(nation_a_id,nation_b_id,relation_type,opinion) VALUES(1,4,'WAR',-100);",
+        NULL, NULL, NULL) == SQLITE_OK);
+    assert(db_set_fleet_counts(raw, 1, "NORTH_SEA", 20, 2) == 0);
+    assert(db_set_fleet_counts(raw, 4, "NORTH_SEA", 20, 2) == 0);
+    assert(db_set_game_day(db, 1) == 0);
+    assert(engine_step_day(db) == 0); // Day 2: no naval combat tick.
+    DbNavalBattle battles[8]; int count = 0;
+    assert(db_load_naval_battles(raw, 1, 0, battles, 8, &count) == 0 && count == 0);
+    assert(sqlite3_exec(raw, "CREATE TRIGGER reject_naval_report BEFORE INSERT ON naval_battles "
+        "BEGIN SELECT RAISE(ABORT,'test report failure'); END;", NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_step_day(db) != 0);
+    int day = 0; assert(db_get_game_day(db, &day) == 0 && day == 2);
+    assert(sqlite3_exec(raw, "DROP TRIGGER reject_naval_report;", NULL, NULL, NULL) == SQLITE_OK);
+    assert(engine_step_day(db) == 0);
+    assert(db_load_naval_battles(raw, 1, 0, battles, 8, &count) == 0 && count == 1);
+    const DbNavalBattle *battle = &battles[0];
+    assert(battle->game_day == 3 && strcmp(battle->sea_zone, "NORTH_SEA") == 0);
+    assert(battle->nation_a == 1 && battle->nation_b == 4);
+    assert(battle->a_dd == 20 && battle->a_bb == 2 && battle->b_dd == 20 && battle->b_bb == 2);
+    assert(battle->a_dd_lost + battle->b_dd_lost > 0);
+    DbFleet fleets[4]; int fleet_count = 0;
+    assert(db_load_fleets(raw, 0, fleets, 4, &fleet_count) == 0 && fleet_count == 2);
+    assert(fleets[0].destroyers == battle->a_dd - battle->a_dd_lost);
+    assert(fleets[0].battleships == battle->a_bb - battle->a_bb_lost);
+    assert(fleets[1].destroyers == battle->b_dd - battle->b_dd_lost);
+    assert(fleets[1].battleships == battle->b_bb - battle->b_bb_lost);
+    db_close(db);
+    puts("Naval combat reports passed: actual losses, three-day ticks and atomic rollback.");
+}
+
+static void assert_fleet_counts(sqlite3 *raw, int nation, const char *zone, int dd, int bb) {
+    DbFleet fleets[16]; int count = 0;
+    assert(db_load_fleets(raw, nation, fleets, 16, &count) == 0);
+    for (int i = 0; i < count; i++) {
+        if (strcmp(fleets[i].sea_zone, zone) == 0) {
+            assert(fleets[i].destroyers == dd && fleets[i].battleships == bb);
+            return;
+        }
+    }
+    assert(0 && "Expected fleet entry missing");
+}
+
+static void step_fleet_orders(HoIDB *db) {
+    assert(db_begin(db) == 0);
+    assert(db_step_fleet_movements(db_raw_handle(db)) == 0);
+    assert(db_commit(db) == 0);
+}
+
+static void test_fleet_transfers(void) {
+    HoIDB *db = NULL;
+    assert(db_open(&db, ":memory:") == 0);
+    assert(db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    sqlite3 *raw = db_raw_handle(db);
+    assert(sqlite3_exec(raw, "DELETE FROM nation_fleets; DELETE FROM ship_production; DELETE FROM diplomacy;", NULL, NULL, NULL) == SQLITE_OK);
+    assert(db_set_fleet_counts(raw, 1, "NORTH_SEA", 8, 2) == 0);
+    assert(db_set_fleet_counts(raw, 1, "BALTIC", 3, 1) == 0);
+    assert(db_set_fleet_counts(raw, 4, "NORTH_SEA", 9, 4) == 0);
+    char msg[256]; int movement_id = 0;
+    assert(engine_order_fleet_move(db,1,"NORTH_SEA","BALTIC",3,1,&movement_id,msg,sizeof(msg)) == 0 && movement_id > 0);
+    assert_fleet_counts(raw,1,"NORTH_SEA",5,1);
+    assert_fleet_counts(raw,1,"BALTIC",3,1); // Not teleported to the destination.
+    DbFleetMovement moves[16]; int count = 0;
+    assert(db_load_fleet_movements(raw,1,moves,16,&count) == 0 && count == 1);
+    assert(moves[0].elapsed_days == 0 && moves[0].travel_days == 2);
+    assert(engine_step_day(db) == 0);
+    assert(db_load_fleet_movements(raw,1,moves,16,&count) == 0 && count == 1 && moves[0].elapsed_days == 1);
+    assert_fleet_counts(raw,1,"BALTIC",3,1);
+    assert(engine_step_day(db) == 0);
+    assert_fleet_counts(raw,1,"BALTIC",6,2);
+    assert(db_load_fleet_movements(raw,1,moves,16,&count) == 0 && count == 0);
+    assert_fleet_counts(raw,4,"NORTH_SEA",9,4);
+    assert(engine_transfer_fleet(db,1,"NORTH_SEA","NORTH_SEA",1,0,msg,sizeof(msg)) != 0);
+    assert(engine_transfer_fleet(db,1,"NORTH_SEA","BALTIC",-1,1,msg,sizeof(msg)) != 0);
+    assert(engine_transfer_fleet(db,1,"NORTH_SEA","INVALID",1,0,msg,sizeof(msg)) != 0);
+    assert(sqlite3_exec(raw,"CREATE TRIGGER reject_fleet_order BEFORE INSERT ON fleet_movements "
+        "BEGIN SELECT RAISE(ABORT,'test order failure'); END;",NULL,NULL,NULL) == SQLITE_OK);
+    assert(engine_transfer_fleet(db,1,"NORTH_SEA","BALTIC",5,1,msg,sizeof(msg)) != 0);
+    assert_fleet_counts(raw,1,"NORTH_SEA",5,1);
+    assert(sqlite3_exec(raw,"DROP TRIGGER reject_fleet_order;",NULL,NULL,NULL) == SQLITE_OK);
+    assert(engine_transfer_fleet(db,1,"NORTH_SEA","BALTIC",999,999,msg,sizeof(msg)) == 0);
+    assert_fleet_counts(raw,1,"NORTH_SEA",0,0);
+    assert_fleet_counts(raw,1,"BALTIC",6,2);
+    assert(engine_transfer_fleet(db,1,"NORTH_SEA","BALTIC",1,0,msg,sizeof(msg)) != 0);
+    step_fleet_orders(db);
+    assert(sqlite3_exec(raw,"CREATE TRIGGER reject_fleet_arrival BEFORE UPDATE ON nation_fleets "
+        "WHEN NEW.nation_id=1 AND NEW.sea_zone='BALTIC' "
+        "BEGIN SELECT RAISE(ABORT,'test arrival failure'); END;",NULL,NULL,NULL) == SQLITE_OK);
+    assert(db_begin(db) == 0);
+    assert(db_step_fleet_movements(raw) != 0);
+    assert(db_rollback(db) == 0);
+    assert_fleet_counts(raw,1,"BALTIC",6,2);
+    assert(db_load_fleet_movements(raw,1,moves,16,&count) == 0 && count == 1 && moves[0].elapsed_days == 1);
+    assert(sqlite3_exec(raw,"DROP TRIGGER reject_fleet_arrival;",NULL,NULL,NULL) == SQLITE_OK);
+    step_fleet_orders(db);
+    assert_fleet_counts(raw,1,"BALTIC",11,3);
+    assert(engine_transfer_fleet(db,1,"BALTIC","MED",11,3,msg,sizeof(msg)) == 0);
+    assert(db_load_fleet_movements(raw,1,moves,16,&count) == 0 && count == 1 && moves[0].travel_days == 8);
+    for (int day = 0; day < 3; day++) step_fleet_orders(db);
+    assert(db_save_to_file(db,"build/test_fleet_travel_save.db") == 0);
+    db_close(db);
+    assert(db_open(&db,"build/test_fleet_travel_save.db") == 0);
+    assert(db_init_world(db,"sql/schema.sql","sql/seed_europe.sql") == 0);
+    raw = db_raw_handle(db);
+    assert(db_load_fleet_movements(raw,1,moves,16,&count) == 0 && count == 1 && moves[0].elapsed_days == 3);
+    for (int day = 0; day < 4; day++) step_fleet_orders(db);
+    assert(db_load_fleet_movements(raw,1,moves,16,&count) == 0 && count == 1);
+    step_fleet_orders(db);
+    assert_fleet_counts(raw,1,"MED",11,3);
+    assert_fleet_counts(raw,4,"NORTH_SEA",9,4);
+    assert(db_load_fleet_movements(raw,1,moves,16,&count) == 0 && count == 0);
+    db_close(db);
+    puts("Fleet movement passed: daily progress, multi-region routes, arrival merging, save/load and atomic rollback.");
+}
+
 int main(void) {
+    test_naval_battle_reporting();
+    test_fleet_transfers();
     const char *db_path = "build/test_engine.db";
     remove(db_path);
     remove("build/test_engine.db-wal");

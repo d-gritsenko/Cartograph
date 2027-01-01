@@ -1,10 +1,12 @@
+#include "ui/navy_panel.h"
 #include "ui/app.h"
 
-#ifdef __linux__
+#include <string.h>
+
+#if defined(__linux__) && !defined(CARTOGRAPH_ARCH)
 #define Font X11Font
 #include <X11/Xlib.h>
 #undef Font
-#include <string.h>
 extern Display *glfwGetX11Display(void);
 static void x11_toggle_fullscreen(void *win_ptr) {
     if (!win_ptr) return;
@@ -84,6 +86,7 @@ static void reset_camera_to_world(Camera2D *cam, Rectangle world_bounds) {
 
 static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
     memset(world, 0, sizeof(*world));
+    if (db_sync_naval_ships(db_raw_handle(db))!=0) return -1;
     if (db_get_game_date(db, &world->game_day, world->game_date, sizeof(world->game_date)) != 0 ||
         db_load_nations(db, world->nations, MAP_MAX_NATIONS, &world->nation_count) != 0 ||
         db_load_provinces(db, world->provinces, MAP_MAX_PROVINCES, &world->province_count) != 0 ||
@@ -133,6 +136,28 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         world->waypoint_count = 0;
     }
 
+    if (db_load_active_fleets(db_raw_handle(db), world->player_nation.id,
+                       world->fleets, 16, &world->fleet_count) != 0 ||
+        db_load_naval_battles(db_raw_handle(db), world->player_nation.id,
+                              world->game_day - MAP_NAVAL_REPORT_DAYS + 1,
+                              world->naval_battles, MAP_MAX_NAVAL_BATTLES,
+                              &world->naval_battle_count) != 0) return -1;
+
+    if (db_load_fleet_movements(db_raw_handle(db), world->player_nation.id,
+        world->fleet_movements, MAP_MAX_FLEET_MOVEMENTS, &world->fleet_movement_count) != 0) return -1;
+    for (int z = 0; z < MAP_SEA_COUNT; z++) {
+        world->naval_superiority[z] = engine_naval_superiority(db, world->player_nation.id,
+                                                             map_sea_region((MapSeaZone)z)->code);
+    }
+
+    if (db_sync_naval_ships(db_raw_handle(db)) != 0 ||
+        db_load_naval_ships(db_raw_handle(db),world->player_nation.id,world->naval_ships,
+                           MAP_MAX_NAVAL_SHIPS,&world->naval_ship_count) != 0 ||
+        db_load_naval_task_forces(db_raw_handle(db),world->player_nation.id,world->task_forces,
+                                MAP_MAX_TASK_FORCES,&world->task_force_count) != 0 ||
+        db_load_naval_admirals(db_raw_handle(db),world->player_nation.id,world->admirals,8,&world->admiral_count) != 0 ||
+        db_load_naval_ports(db_raw_handle(db),world->player_nation.id,world->naval_ports,MAP_MAX_PROVINCES,&world->naval_port_count)!=0) return -1;
+
     world->ally_count = 0;
     world->enemy_count = 0;
     for (int i = 0; i < hud->diplomacy_count; i++) {
@@ -161,17 +186,60 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
         }
     }
     hud->selected_unit_count = kept;
+    const DbFleetMovement *selected_move=map_player_fleet_movement(world,hud->selected_fleet_movement_id);
+    if (selected_move) {
+        hud->selected_fleet_port_id=selected_move->destination_port_id;
+        for (int z=0;z<MAP_SEA_COUNT;z++) if (strcmp(map_sea_region((MapSeaZone)z)->code,selected_move->to_zone)==0)
+            hud->selected_fleet_zone=(MapSeaZone)z;
+    } else if (hud->selected_fleet_movement_id>0) {
+        hud->selected_fleet_movement_id=0;
+        for (int i=0;i<world->naval_ship_count;i++) if (hud->selected_ship_count>0 && world->naval_ships[i].id==hud->selected_ship_ids[0]) {
+            hud->selected_fleet_port_id=world->naval_ships[i].port_id; break;
+        }
+    }
+    if (hud->selected_fleet_port_id>0 && !map_player_port(world,hud->selected_fleet_port_id) && !selected_move)
+        hud->selected_fleet_port_id=0;
+    if (kept>0 || (!selected_move && !map_player_fleet(world,hud->selected_fleet_zone) &&
+                   hud->selected_fleet_port_id==0 && hud->selected_task_force_id==0)) navy_clear_selection(hud);
+    hud->naval_force_count=world->task_force_count;
+    navy_reconcile_selection(hud,world);
     return 0;
 }
 
-static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int province_id) {
+static void move_selected_fleet(HoIDB *db,WorldSnapshot *world,HudState *hud,MapSeaZone target,int target_port) {
+    const DbFleetMovement *moving=map_player_fleet_movement(world,hud->selected_fleet_movement_id);
+    if (moving) {
+        snprintf(hud->status_msg,sizeof(hud->status_msg),i18n_t("Fleet underway: %d day(s) remaining", "Флот в пути: осталось %d дн."),moving->travel_days-moving->elapsed_days);
+    } else if (hud->selected_ship_count==0) {
+        snprintf(hud->status_msg,sizeof(hud->status_msg),"%s",i18n_t("Select ships first", "Сначала выберите корабли"));
+    } else if (target==MAP_SEA_NONE) {
+        snprintf(hud->status_msg,sizeof(hud->status_msg),"%s",i18n_t("Choose a sea region or an owned port", "Выберите морскую область или свой порт"));
+    } else if (target==hud->selected_fleet_zone && target_port==hud->selected_fleet_port_id) {
+        snprintf(hud->status_msg,sizeof(hud->status_msg),"%s",i18n_t("The fleet is already here", "Флот уже находится здесь"));
+    } else {
+        int rc=target_port>0 ? engine_order_ships_to_port(db,world->player_nation.id,hud->selected_ship_ids,
+            hud->selected_ship_count,target_port,&hud->selected_fleet_movement_id,hud->status_msg,sizeof(hud->status_msg)) :
+            engine_order_ships_move(db,world->player_nation.id,hud->selected_ship_ids,hud->selected_ship_count,
+            map_sea_region(target)->code,&hud->selected_fleet_movement_id,hud->status_msg,sizeof(hud->status_msg));
+        if (rc==0) {
+            hud->selected_fleet_zone=target; hud->selected_sea_zone=target;
+            hud->selected_fleet_port_id=target_port; hud->selected_naval_battle_id=0;
+            hud->sea_selection_changed=true; load_world_snapshot(db,world,hud);
+        }
+    }
+    hud->status_timer=3;
+}
+
+static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int province_id,
+                                   MapUnitType type) {
     int cap = (int)(sizeof(hud->selected_unit_ids) / sizeof(hud->selected_unit_ids[0]));
     int prov_units = 0;
     int already_selected = 0;
 
     for (int i = 0; i < world->unit_count; i++) {
         const DbUnit *u = &world->units[i];
-        if (u->province_id != province_id || u->nation_id != world->player_nation.id) {
+        if (u->province_id != province_id || u->nation_id != world->player_nation.id ||
+            (type != MAP_UNIT_UNKNOWN && map_unit_type(u) != type)) {
             continue;
         }
         prov_units++;
@@ -195,7 +263,8 @@ static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int
             for (int i = 0; i < world->unit_count; i++) {
                 if (world->units[i].id == uid &&
                     world->units[i].province_id == province_id &&
-                    world->units[i].nation_id == world->player_nation.id) {
+                    world->units[i].nation_id == world->player_nation.id &&
+                    (type == MAP_UNIT_UNKNOWN || map_unit_type(&world->units[i]) == type)) {
                     in_prov = true;
                     break;
                 }
@@ -210,7 +279,8 @@ static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int
 
     for (int i = 0; i < world->unit_count && hud->selected_unit_count < cap; i++) {
         const DbUnit *u = &world->units[i];
-        if (u->province_id != province_id || u->nation_id != world->player_nation.id) {
+        if (u->province_id != province_id || u->nation_id != world->player_nation.id ||
+            (type != MAP_UNIT_UNKNOWN && map_unit_type(u) != type)) {
             continue;
         }
         bool exists = false;
@@ -434,7 +504,7 @@ int app_run(const char *db_path) {
 
         if (IsKeyPressed(KEY_F11) && f11_cooldown <= 0.0f) {
             f11_cooldown = 0.25f;
-#ifdef __linux__
+#if defined(__linux__) && !defined(CARTOGRAPH_ARCH)
             x11_toggle_fullscreen(GetWindowHandle());
 #else
             ToggleBorderlessWindowed();
@@ -485,6 +555,9 @@ int app_run(const char *db_path) {
         Vector2 mouse = GetMousePosition();
         bool ui_mouse = hud_wants_mouse(&hud, mouse, GetScreenWidth(), GetScreenHeight(),
                                         selected_province_id);
+        if (hud.selected_unit_count > 0) {
+            navy_clear_selection(&hud);
+        }
 
         if (!hud.modal_active && enter_cooldown <= 0.0f) {
             if (IsKeyPressed(KEY_SPACE)) {
@@ -504,10 +577,14 @@ int app_run(const char *db_path) {
                 reset_camera_to_world(&camera, geo.world_bounds);
             }
             if (IsKeyPressed(KEY_ESCAPE)) {
-                if (hud.frontline_pick_army_id > 0) {
+                if (hud.admiral_popup) {
+                    hud.admiral_popup = false;
+                } else if (hud.frontline_pick_army_id > 0) {
                     hud.frontline_pick_army_id = 0;
                 } else if (hud.active_build_type[0] != '\0') {
                     hud.active_build_type[0] = '\0';
+                } else if (hud.selected_fleet_zone != MAP_SEA_NONE || hud.selected_fleet_movement_id > 0) {
+                    navy_clear_selection(&hud);
                 } else if (hud.war_open) {
                     hud.war_open = false;
                 } else if (hud.escalation_open) {
@@ -517,17 +594,96 @@ int app_run(const char *db_path) {
                 } else {
                     selected_province_id = 0;
                     hud.selected_unit_count = 0;
+                    hud.selected_sea_zone = MAP_SEA_NONE;
+                    hud.selected_naval_battle_id = 0;
                 }
             }
         }
 
         bool rmb_order_click = update_camera_controls(&camera, geo.world_bounds, ui_mouse, &pan);
+        MapSeaZone hovered_sea = MAP_SEA_NONE;
+        int hovered_port=0;
+        hud.map_tooltip[0] = '\0';
 
         if (!ui_mouse) {
             Vector2 world_mouse = GetScreenToWorld2D(mouse, camera);
             hovered_province_id = map_pick_province(&geo, world_mouse);
+            MapUnitCounter clicked_counter;
+            bool counter_hit = map_pick_unit_counter(&world, &camera, mouse, &clicked_counter);
+            MapNavalMarker naval_marker;
+            bool naval_hit = navy_view_active(&hud) && hud.frontline_pick_army_id <= 0 &&
+                hud.active_build_type[0] == '\0' &&
+                map_pick_naval_marker(&world, &camera, mouse, &naval_marker);
+            if (naval_hit) counter_hit=false;
+            if (counter_hit && hud.frontline_pick_army_id <= 0 && hud.active_build_type[0] == '\0') {
+                hovered_province_id = clicked_counter.province_id;
+            }
+            if (navy_view_active(&hud) && hovered_province_id <= 0 && !counter_hit &&
+                hud.frontline_pick_army_id <= 0 && hud.active_build_type[0] == '\0') {
+                hovered_sea = map_pick_sea_region(&geo, world_mouse);
+            }
+            if (naval_hit) {
+                hovered_sea = naval_marker.zone;
+                hovered_province_id = 0;
+                hovered_port=naval_marker.port_id;
+                if (naval_marker.movement_id > 0) {
+                    const DbFleetMovement *m = map_player_fleet_movement(&world,naval_marker.movement_id);
+                    if (m) snprintf(hud.map_tooltip,sizeof(hud.map_tooltip),
+                        i18n_t("Underway: BB %d, DD %d | %s | %d day(s) left",
+                               "В пути: линк. %d, эсм. %d | %s | осталось %d дн."),
+                        m->battleships,m->destroyers,
+                        i18n_t(map_sea_region(naval_marker.zone)->name_en,map_sea_region(naval_marker.zone)->name_ru),
+                        m->travel_days-m->elapsed_days);
+                } else if (naval_marker.battle_id > 0) {
+                    snprintf(hud.map_tooltip, sizeof(hud.map_tooltip), "%s",
+                        i18n_t("Recent naval battle — click for the report", "Недавний морской бой — нажмите для просмотра отчёта"));
+                } else if (naval_marker.port_id>0) {
+                    const DbProvince *port=world_find_province(&world,naval_marker.port_id);
+                    snprintf(hud.map_tooltip,sizeof(hud.map_tooltip),i18n_t("Port: %s — repairs +10 HP/day", "Порт: %s — ремонт +10 HP/день"),
+                        port ? i18n_province_name(port->name) : "?");
+                } else {
+                    const char *code = map_sea_region(naval_marker.zone)->code;
+                    for (int f = 0; f < world.fleet_count; f++) {
+                        if (strcmp(world.fleets[f].sea_zone, code) == 0) {
+                            snprintf(hud.map_tooltip, sizeof(hud.map_tooltip),
+                                i18n_t("Your fleet: %d destroyers, %d battleships", "Ваш флот: эсминцы — %d, линкоры — %d"),
+                                world.fleets[f].destroyers, world.fleets[f].battleships);
+                            break;
+                        }
+                    }
+                }
+            }
+            if (navy_view_active(&hud) && !naval_hit && !counter_hit && hovered_province_id>0 &&
+                hud.frontline_pick_army_id<=0 && hud.active_build_type[0]=='\0') {
+                const DbNavalPort *port=map_player_port(&world,hovered_province_id);
+                if (port) {
+                    hovered_port=port->province_id;
+                    for (int z=0;z<MAP_SEA_COUNT;z++) if (strcmp(map_sea_region((MapSeaZone)z)->code,port->sea_zone)==0) hovered_sea=(MapSeaZone)z;
+                    hovered_province_id=0;
+                }
+            }
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-                if (hud.frontline_pick_army_id > 0 && hovered_province_id > 0) {
+                if (naval_hit && naval_marker.battle_id == 0)
+                    navy_select_fleet(&hud,&world,naval_marker.zone,naval_marker.movement_id,0,naval_marker.port_id);
+                else if (hovered_port>0) navy_select_fleet(&hud,&world,hovered_sea,0,0,hovered_port);
+                else navy_clear_selection(&hud);
+                hud.selected_naval_battle_id = naval_hit ? naval_marker.battle_id : 0;
+                if (hovered_sea == MAP_SEA_NONE) hud.selected_sea_zone = MAP_SEA_NONE;
+                if (hovered_sea != MAP_SEA_NONE) {
+                    hud.selected_sea_zone = hovered_sea;
+                    hud.sea_selection_changed = true;
+                    hud.active_drawer = ((naval_hit && naval_marker.battle_id==0) || hovered_port>0) ? HUD_DRAWER_NONE : HUD_DRAWER_NAVY;
+                    selected_province_id = 0;
+                    hud.selected_unit_count = 0;
+                    if (hud.selected_fleet_zone != MAP_SEA_NONE) {
+                        snprintf(hud.status_msg, sizeof(hud.status_msg), "%s",
+                            hud.selected_fleet_movement_id > 0
+                                ? i18n_t("Fleet underway — follow the route and progress bar", "Флот в пути — маршрут и прогресс показаны на карте")
+                                : i18n_t("Fleet selected — right-click another sea region to transfer",
+                                         "Флот выбран — ПКМ по другой морской области для переброски"));
+                        hud.status_timer = 3.0f;
+                    }
+                } else if (hud.frontline_pick_army_id > 0 && hovered_province_id > 0) {
                     const DbProvince *hp = world_find_province(&world, hovered_province_id);
                     if (hp && hp->controller_id > 0 && hp->controller_id != world.player_nation.id) {
                         int army_id = hud.frontline_pick_army_id;
@@ -550,14 +706,27 @@ int app_run(const char *db_path) {
                     hud.status_timer = 3.0f;
                     load_world_snapshot(db, &world, &hud);
                     hud_sync_events(&hud, &world, false);
+                } else if (counter_hit) {
+                    selected_province_id = clicked_counter.province_id;
+                    if (clicked_counter.nation_id == world.player_nation.id &&
+                        !clicked_counter.masked &&
+                        (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))) {
+                        toggle_province_units(&hud, &world, selected_province_id, clicked_counter.type);
+                    } else {
+                        hud.selected_unit_count = map_select_counter_units(&world, &clicked_counter,
+                            hud.selected_unit_ids,
+                            (int)(sizeof(hud.selected_unit_ids) / sizeof(hud.selected_unit_ids[0])));
+                    }
                 } else if ((IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) &&
                            hovered_province_id > 0) {
                     selected_province_id = hovered_province_id;
-                    toggle_province_units(&hud, &world, hovered_province_id);
+                    toggle_province_units(&hud, &world, hovered_province_id, MAP_UNIT_UNKNOWN);
                 } else {
                     selected_province_id = hovered_province_id;
                     hud_select_province_units(&hud, &world, selected_province_id);
                 }
+            } else if (navy_view_active(&hud) && rmb_order_click && (hud.selected_fleet_zone != MAP_SEA_NONE || hud.selected_fleet_movement_id > 0)) {
+                move_selected_fleet(db, &world, &hud, hovered_sea,hovered_port);
             } else if (rmb_order_click && hovered_province_id > 0 && hud.selected_unit_count > 0) {
                 if (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) {
                     engine_append_move_waypoint(db, world.player_nation.id,
@@ -610,11 +779,19 @@ int app_run(const char *db_path) {
 
         BeginMode2D(camera);
         map_render_world(&geo, &world, &camera, hud.map_mode,
-                         hovered_province_id, selected_province_id,
+                         hovered_province_id, selected_province_id, navy_view_active(&hud),
+                         hovered_sea, hud.selected_sea_zone,
                          hud.selected_unit_ids, hud.selected_unit_count);
         EndMode2D();
 
+        if (navy_view_active(&hud)) {
+            map_render_sea_labels(&geo,&camera,hovered_sea,hud.selected_sea_zone,true,world.naval_superiority);
+        }
         map_render_labels(&world, &camera, hud.selected_unit_ids, hud.selected_unit_count);
+        if (navy_view_active(&hud)) {
+            map_render_naval_markers(&world,&camera,hud.selected_fleet_zone,hud.selected_fleet_port_id,
+                                     hud.selected_fleet_movement_id,hud.selected_naval_battle_id);
+        }
 
         if (hud_update_and_draw(&hud, db, &world, hovered_province_id,
                                 &selected_province_id, &camera)) {

@@ -484,10 +484,73 @@ typedef struct {
 } DbFleet;
 
 typedef struct {
+    int id, nation_id;
+    char from_zone[16], to_zone[16];
+    int destroyers, battleships;
+    int elapsed_days, travel_days;
+    int from_port_id, destination_port_id;
+    double from_port_x, from_port_y, destination_port_x, destination_port_y;
+} DbFleetMovement;
+
+int db_add_fleet_movement(sqlite3 *db, const DbFleetMovement *movement, int *out_id);
+int db_load_fleet_movements(sqlite3 *db, int nation_id, DbFleetMovement *out, int max_count, int *out_count);
+// Runs within the simulation day's transaction, including arrivals and fleet merging.
+int db_step_fleet_movements(sqlite3 *db);
+
+typedef struct {
+    int id, nation_id, movement_id, task_force_id, pending_task_force_id, port_id;
+    double hp;
+    char ship_type[16], sea_zone[16];
+} DbNavalShip;
+
+typedef struct {
+    int id, nation_id, admiral_id, ship_count;
+} DbNavalTaskForce;
+
+typedef struct { int id, nation_id, slot, skill; } DbNavalAdmiral;
+typedef struct { int province_id, nation_id; char sea_zone[16]; double x,y; } DbNavalPort;
+
+int db_sync_naval_ships(sqlite3 *db);
+int db_load_naval_ships(sqlite3 *db, int nation_id, DbNavalShip *out, int capacity, int *out_count);
+int db_load_naval_task_forces(sqlite3 *db, int nation_id, DbNavalTaskForce *out, int capacity, int *out_count);
+int db_load_naval_admirals(sqlite3 *db, int nation_id, DbNavalAdmiral *out, int capacity, int *out_count);
+int db_validate_naval_selection(sqlite3 *db, int nation_id, const int *ids, int count,
+                                char zone[16], int *out_port_id, int *out_dd, int *out_bb);
+int db_attach_ships_to_movement(sqlite3 *db, int nation_id, const char *zone, int movement_id,
+                                int dd, int bb, const int *ids, int count);
+int db_create_naval_task_force(sqlite3 *db, int nation_id, const int *ship_ids, int count, int *out_id);
+int db_assign_naval_task_force(sqlite3 *db, int nation_id, int force_id, const int *ship_ids, int count);
+int db_disband_naval_task_force(sqlite3 *db, int nation_id, int force_id);
+int db_assign_naval_admiral(sqlite3 *db, int nation_id, int force_id, int admiral_id);
+double db_naval_command_bonus(sqlite3 *db, int nation_id, const char *zone);
+int db_load_active_fleets(sqlite3 *db, int nation_id, DbFleet *out, int capacity, int *out_count);
+int db_load_naval_ports(sqlite3 *db, int nation_id, DbNavalPort *out, int capacity, int *out_count);
+int db_get_naval_port(sqlite3 *db, int nation_id, int province_id, DbNavalPort *out);
+int db_find_naval_port(sqlite3 *db, int nation_id, const char *zone);
+int db_spawn_port_ship(sqlite3 *db, int nation_id, const char *zone, const char *type, int port_id);
+int db_service_naval_ports(sqlite3 *db);
+int db_apply_naval_damage(sqlite3 *db, int nation_id, const char *zone, double damage,
+                          double dd_armor, double bb_armor, int *out_dd_lost, int *out_bb_lost);
+
+typedef struct {
+    int id;
+    int game_day;
+    char sea_zone[16];
+    int nation_a, nation_b;
+    int a_dd, a_bb, b_dd, b_bb;
+    int a_dd_lost, a_bb_lost, b_dd_lost, b_bb_lost;
+} DbNavalBattle;
+
+int db_record_naval_battle(sqlite3 *db, const DbNavalBattle *battle);
+int db_load_naval_battles(sqlite3 *db, int nation_id, int min_day,
+                          DbNavalBattle *out, int max_count, int *out_count);
+
+typedef struct {
     int id;
     int nation_id;
     char ship_type[16];
     char sea_zone[16];
+    int port_id;
     int dockyards_assigned;
     double progress;
     double cost;

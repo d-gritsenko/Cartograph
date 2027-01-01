@@ -26,7 +26,51 @@ static int find_unit_in_province(const DbUnit *units, int n, int nation_id, int 
     return -1;
 }
 
+static void test_naval_battle_storage(void) {
+    HoIDB *db = NULL;
+    assert(db_open(&db, ":memory:") == 0);
+    assert(db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    sqlite3 *raw = db_raw_handle(db);
+    // Existing campaigns gain the new table through the normal schema update.
+    assert(sqlite3_exec(raw, "DROP TABLE naval_battles; DROP TABLE fleet_movements;", NULL, NULL, NULL) == SQLITE_OK);
+    assert(db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    DbNavalBattle battle = {.game_day = 3, .sea_zone = "NORTH_SEA", .nation_a = 1, .nation_b = 4,
+        .a_dd = 20, .a_bb = 2, .b_dd = 10, .b_bb = 1, .a_dd_lost = 1, .b_dd_lost = 2};
+    assert(db_record_naval_battle(raw, &battle) == 0);
+    assert(db_record_naval_battle(raw, &battle) != 0); // Same engagement cannot be recorded twice.
+    DbNavalBattle out[8]; int count = 0;
+    assert(db_load_naval_battles(raw, 1, 0, out, 8, &count) == 0 && count == 1);
+    assert(out[0].a_dd_lost == 1 && out[0].b_dd_lost == 2);
+    assert(db_load_naval_battles(raw, 4, 0, out, 8, &count) == 0 && count == 1);
+    assert(db_load_naval_battles(raw, 3, 0, out, 8, &count) == 0 && count == 0);
+    assert(db_load_naval_battles(raw, 1, 4, out, 8, &count) == 0 && count == 0);
+    battle.game_day = 6; battle.a_dd_lost = 21;
+    assert(db_record_naval_battle(raw, &battle) != 0);
+    battle.a_dd_lost = 0;
+    assert(db_begin(db) == 0);
+    assert(db_record_naval_battle(raw, &battle) == 0);
+    assert(db_rollback(db) == 0);
+    assert(db_load_naval_battles(raw, 0, 0, out, 8, &count) == 0 && count == 1);
+    DbFleetMovement movement = {.nation_id=1,.from_zone="BALTIC",.to_zone="MED",
+        .destroyers=4,.battleships=1,.elapsed_days=3,.travel_days=8};
+    int movement_id = 0;
+    assert(db_add_fleet_movement(raw,&movement,&movement_id) == 0 && movement_id > 0);
+    DbFleetMovement movements[8];
+    assert(db_load_fleet_movements(raw,4,movements,8,&count) == 0 && count == 0);
+    assert(db_save_to_file(db, "build/test_naval_save.db") == 0);
+    db_close(db);
+    assert(db_open(&db, "build/test_naval_save.db") == 0);
+    assert(db_init_world(db, "sql/schema.sql", "sql/seed_europe.sql") == 0);
+    assert(db_load_naval_battles(db_raw_handle(db), 1, 0, out, 8, &count) == 0 && count == 1);
+    assert(out[0].game_day == 3 && out[0].a_dd == 20 && out[0].b_dd_lost == 2);
+    assert(db_load_fleet_movements(db_raw_handle(db),1,movements,8,&count) == 0 && count == 1);
+    assert(movements[0].id == movement_id && movements[0].elapsed_days == 3 && movements[0].travel_days == 8);
+    db_close(db);
+    puts("Naval reports passed: existing saves, visibility filters, rollback and save/load.");
+}
+
 int main(void) {
+    test_naval_battle_storage();
     const char *db_path = "build/test_world.db";
     remove(db_path);
     remove("build/test_world.db-wal");

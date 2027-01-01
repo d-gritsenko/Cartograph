@@ -122,7 +122,8 @@ static void draw_backdrop_map(const MenuState *menu, int sw, int sh) {
     cam.offset = (Vector2){(float)sw * 0.5f, (float)sh * 0.5f};
 
     BeginMode2D(cam);
-    map_render_world(&menu->bg_geo, &menu->bg_world, &cam, MAP_MODE_POLITICAL, 0, 0, NULL, 0);
+    map_render_world(&menu->bg_geo, &menu->bg_world, &cam, MAP_MODE_POLITICAL, 0, 0, false,
+                      MAP_SEA_NONE, MAP_SEA_NONE, NULL, 0);
     EndMode2D();
 
     DrawRectangle(0, 0, sw, sh, (Color){10, 13, 18, 188});

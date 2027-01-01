@@ -239,6 +239,14 @@ int engine_queue_ship(HoIDB *db, int nation_id, const char *ship_type, const cha
 int engine_adjust_ship_dockyards(HoIDB *db, int nation_id, int prod_id, int delta, char *out_msg, size_t msg_sz);
 int engine_cancel_ship_production(HoIDB *db, int nation_id, int prod_id, char *out_msg, size_t msg_sz);
 int engine_transfer_fleet(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone, int dd, int bb, char *out_msg, size_t msg_sz);
+int engine_order_fleet_move(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone,
+                            int dd, int bb, int *out_movement_id, char *out_msg, size_t msg_sz);
+int engine_order_ships_move(HoIDB *db, int nation_id, const int *ship_ids, int count,
+                            const char *to_zone, int *out_movement_id, char *out_msg, size_t msg_sz);
+int engine_order_ships_to_port(HoIDB *db,int nation_id,const int *ship_ids,int count,int port_id,
+                               int *out_movement_id,char *out_msg,size_t msg_sz);
+int engine_join_naval_task_force(HoIDB *db,int nation_id,int force_id,const int *ship_ids,int count,
+                                 int *out_movement_id,char *out_msg,size_t msg_sz);
 
 double engine_air_superiority(HoIDB *db, int nation_id, int region_id);
 int engine_deploy_aircraft(HoIDB *db, int nation_id, int region_id, const char *air_type, int amount, char *out_msg, size_t msg_sz);
