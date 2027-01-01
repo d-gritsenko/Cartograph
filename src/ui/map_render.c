@@ -736,8 +736,222 @@ static bool unit_is_selected(int unit_id, const int *selected_unit_ids, int sele
     return false;
 }
 
-static const char *short_tpl_code(const char *name) {
-    return i18n_unit_code(name);
+static int counter_s(int px) {
+    return (int)((float)px * 1.2f * ui_scale() + 0.5f);
+}
+
+MapUnitType map_unit_type(const DbUnit *unit) {
+    if (!unit) return MAP_UNIT_UNKNOWN;
+    if (strstr(unit->template_name, "Mountain")) return MAP_UNIT_MOUNTAIN;
+    if (strstr(unit->template_name, "Garrison")) return MAP_UNIT_GARRISON;
+    if (unit->req_tank > 0 || strstr(unit->template_name, "Panzer") ||
+        strstr(unit->template_name, "Tank")) return MAP_UNIT_ARMOR;
+    if (unit->req_truck > 0 || strstr(unit->template_name, "Motorized")) return MAP_UNIT_MOTORIZED;
+    return MAP_UNIT_INFANTRY;
+}
+
+static int compare_counters(const void *a, const void *b) {
+    const MapUnitCounter *ca = a, *cb = b;
+    if (ca->nation_id != cb->nation_id) return ca->nation_id < cb->nation_id ? -1 : 1;
+    return (int)ca->type - (int)cb->type;
+}
+
+static double unit_stat_fraction(double value, double maximum) {
+    if (maximum <= 0.0) return 0.0;
+    return fmax(0.0, fmin(1.0, value / maximum));
+}
+
+int map_collect_unit_counters(const WorldSnapshot *world, const Camera2D *camera,
+                              MapUnitCounter *out, int capacity) {
+    if (!world || !camera || !out || capacity <= 0) return 0;
+    int count = 0;
+    for (int p = 0; p < world->province_count; p++) {
+        const DbProvince *province = &world->provinces[p];
+        int intel = world_province_intel(world, province->id);
+        int first = count;
+        for (int u = 0; u < world->unit_count; u++) {
+            const DbUnit *unit = &world->units[u];
+            if (unit->province_id != province->id) continue;
+            bool friendly = world_is_friendly_nation(world, unit->nation_id);
+            if (!friendly && intel < 2 &&
+                !(intel == 1 && world_is_enemy_nation(world, unit->nation_id))) continue;
+            bool masked = !friendly && intel < 2;
+            MapUnitType type = masked ? MAP_UNIT_UNKNOWN : map_unit_type(unit);
+            int g = first;
+            for (; g < count; g++) {
+                if (out[g].nation_id == unit->nation_id && out[g].type == type) break;
+            }
+            if (g == count) {
+                if (count >= capacity) continue;
+                out[count++] = (MapUnitCounter){
+                    .province_id = province->id, .nation_id = unit->nation_id,
+                    .type = type, .masked = masked
+                };
+            }
+            out[g].count++;
+            out[g].encircled_count += unit->is_encircled != 0;
+            out[g].moving_count += unit->target_province_id > 0;
+            out[g].has_army |= unit->army_id > 0;
+            if (!masked) {
+                out[g].org_fraction += unit_stat_fraction(unit->org, unit->max_org);
+                out[g].hp_fraction += unit_stat_fraction(unit->hp, unit->max_hp);
+            }
+        }
+        int groups = count - first;
+        if (groups == 0) continue;
+        qsort(out + first, (size_t)groups, sizeof(*out), compare_counters);
+        Vector2 center = GetWorldToScreen2D((Vector2){(float)province->center_x,
+                                                     (float)province->center_y}, *camera);
+        int width_px = 36;
+        for (int g = first; g < count; g++) {
+            out[g].org_fraction /= out[g].count;
+            out[g].hp_fraction /= out[g].count;
+            // Keep rare three/four-digit counts readable, with aligned stack edges.
+            int needed = out[g].count >= 1000 ? 48 : out[g].count >= 100 ? 42 : 36;
+            if (needed > width_px) width_px = needed;
+        }
+        float width = (float)counter_s(width_px), height = (float)counter_s(20), gap = (float)counter_s(2);
+        float top = center.y - (height * groups + gap * (groups - 1)) * 0.5f;
+        for (int g = 0; g < groups; g++) {
+            out[first + g].bounds = (Rectangle){center.x - width * 0.5f,
+                                                top + g * (height + gap), width, height};
+        }
+    }
+    return count;
+}
+
+bool map_pick_unit_counter(const WorldSnapshot *world, const Camera2D *camera,
+                           Vector2 screen_pos, MapUnitCounter *out) {
+    if (!out) return false;
+    MapUnitCounter counters[MAP_MAX_UNITS];
+    int count = map_collect_unit_counters(world, camera, counters, MAP_MAX_UNITS);
+    // Later counters are painted over earlier ones.
+    for (int i = count - 1; i >= 0; i--) {
+        if (CheckCollisionPointRec(screen_pos, counters[i].bounds)) {
+            *out = counters[i];
+            return true;
+        }
+    }
+    return false;
+}
+
+int map_select_counter_units(const WorldSnapshot *world, const MapUnitCounter *counter,
+                             int *out_ids, int capacity) {
+    if (!world || !counter || !out_ids || capacity <= 0 || counter->masked ||
+        counter->nation_id != world->player_nation.id) return 0;
+    int count = 0;
+    for (int i = 0; i < world->unit_count && count < capacity; i++) {
+        const DbUnit *unit = &world->units[i];
+        if (unit->province_id == counter->province_id && unit->nation_id == counter->nation_id &&
+            map_unit_type(unit) == counter->type) out_ids[count++] = unit->id;
+    }
+    return count;
+}
+
+static void draw_unit_symbol(MapUnitType type, Rectangle r, Color color) {
+    float x = r.x, y = r.y, w = r.width, h = r.height;
+    float line = fmaxf(1.0f, (float)counter_s(1));
+    switch (type) {
+        case MAP_UNIT_ARMOR:
+            DrawRectangleRoundedLinesEx((Rectangle){x, y + h * 0.42f, w, h * 0.46f},
+                                         0.7f, 6, line, color);
+            DrawRectangleRec((Rectangle){x + w * 0.28f, y + h * 0.20f, w * 0.4f, h * 0.3f}, color);
+            DrawLineEx((Vector2){x + w * 0.55f, y + h * 0.27f},
+                       (Vector2){x + w, y + h * 0.27f}, line * 1.5f, color);
+            break;
+        case MAP_UNIT_MOTORIZED:
+            DrawRectangleRec((Rectangle){x, y + h * 0.18f, w * 0.57f, h * 0.45f}, color);
+            DrawRectangleLinesEx((Rectangle){x + w * 0.59f, y + h * 0.32f, w * 0.4f, h * 0.31f}, line, color);
+            DrawCircleV((Vector2){x + w * 0.22f, y + h * 0.8f}, h * 0.14f, color);
+            DrawCircleV((Vector2){x + w * 0.8f, y + h * 0.8f}, h * 0.14f, color);
+            break;
+        case MAP_UNIT_MOUNTAIN:
+            DrawLineEx((Vector2){x, y + h}, (Vector2){x + w * 0.38f, y}, line, color);
+            DrawLineEx((Vector2){x + w * 0.38f, y}, (Vector2){x + w * 0.72f, y + h}, line, color);
+            DrawLineEx((Vector2){x + w * 0.56f, y + h * 0.55f}, (Vector2){x + w * 0.75f, y + h * 0.2f}, line, color);
+            DrawLineEx((Vector2){x + w * 0.75f, y + h * 0.2f}, (Vector2){x + w, y + h}, line, color);
+            break;
+        case MAP_UNIT_GARRISON: {
+            Vector2 a = {x + w * 0.12f, y}, b = {x + w * 0.88f, y};
+            Vector2 c = {b.x, y + h * 0.6f}, d = {x + w * 0.5f, y + h};
+            Vector2 e = {a.x, c.y};
+            DrawLineEx(a, b, line, color); DrawLineEx(b, c, line, color);
+            DrawLineEx(c, d, line, color); DrawLineEx(d, e, line, color);
+            DrawLineEx(e, a, line, color);
+            break;
+        }
+        case MAP_UNIT_INFANTRY:
+            DrawLineEx((Vector2){x, y}, (Vector2){x + w, y + h}, line * 1.5f, color);
+            DrawLineEx((Vector2){x + w, y}, (Vector2){x, y + h}, line * 1.5f, color);
+            break;
+        default:
+            ui_draw_text("?", (int)x + counter_s(4), (int)y, 13, color);
+            break;
+    }
+}
+
+static void draw_unit_counter(const MapUnitCounter *counter, const WorldSnapshot *world,
+                               const int *selected_ids, int selected_count) {
+    bool selected = false;
+    if (!counter->masked) {
+        for (int u = 0; u < world->unit_count; u++) {
+            const DbUnit *unit = &world->units[u];
+            if (unit->province_id == counter->province_id && unit->nation_id == counter->nation_id &&
+                map_unit_type(unit) == counter->type && unit_is_selected(unit->id, selected_ids, selected_count)) {
+                selected = true;
+                break;
+            }
+        }
+    }
+    Rectangle box = counter->bounds;
+    const DbNation *nation = world_find_nation(world, counter->nation_id);
+    Color nation_color = nation ? map_parse_hex_color(nation->color_hex) : (Color){80, 86, 94, 255};
+    Color outline = counter->masked ? (Color){215, 118, 86, 235}
+                  : counter->encircled_count ? (Color){215, 78, 78, 255}
+                  : counter->moving_count ? (Color){132, 196, 138, 255}
+                  : (Color){135, 146, 160, 220};
+    if (selected) {
+        DrawRectangleLinesEx((Rectangle){box.x - 2, box.y - 2, box.width + 4, box.height + 4},
+                             1.5f, (Color){132, 210, 140, 255});
+    }
+    DrawRectangleRec(box, selected ? (Color){32, 52, 40, 248} : (Color){20, 24, 30, 242});
+    DrawRectangleRec((Rectangle){box.x, box.y, (float)counter_s(3), box.height}, nation_color);
+    DrawRectangleLinesEx(box, 1.0f, outline);
+    Color foreground = counter->masked ? (Color){236, 186, 146, 255} : (Color){229, 233, 240, 255};
+    draw_unit_symbol(counter->type, (Rectangle){box.x + counter_s(5), box.y + counter_s(2),
+                                               (float)counter_s(11), (float)counter_s(10)}, foreground);
+    // Keep the count readable without a bright panel competing with the map.
+    Rectangle count_box = {box.x + counter_s(19), box.y + counter_s(1),
+                           box.width - counter_s(21), (float)counter_s(12)};
+    DrawRectangleRec(count_box, (Color){174, 170, 155, 255});
+    char number[16];
+    snprintf(number, sizeof(number), "%d", counter->count);
+    int number_size = 14;
+    while (number_size > 13 && ui_measure_text(number, number_size) + counter_s(2) > count_box.width) {
+        number_size--;
+    }
+    int text_width = ui_measure_text(number, number_size);
+    int tx = (int)(count_box.x + (count_box.width - text_width) * 0.5f);
+    int ty = (int)(count_box.y + (count_box.height - ui_s(number_size)) * 0.5f);
+    Color number_color = {16, 20, 26, 255};
+    ui_draw_text(number, tx, ty, number_size, number_color);
+    ui_draw_text(number, tx + 1, ty, number_size, number_color);
+    if (counter->has_army && !counter->masked) {
+        DrawRectangleRec((Rectangle){box.x + counter_s(15), box.y + 1,
+                                      (float)counter_s(2), (float)counter_s(2)}, (Color){229, 192, 123, 255});
+    }
+    if (!counter->masked) {
+        Rectangle org_bar = {box.x + counter_s(4), box.y + box.height - counter_s(6),
+                              box.width - counter_s(6), (float)counter_s(2)};
+        Rectangle hp_bar = org_bar;
+        hp_bar.y = box.y + box.height - counter_s(3);
+        DrawRectangleRec(org_bar, (Color){42, 48, 48, 255});
+        DrawRectangleRec(hp_bar, (Color){48, 44, 38, 255});
+        org_bar.width *= (float)counter->org_fraction;
+        hp_bar.width *= (float)counter->hp_fraction;
+        if (org_bar.width > 0) DrawRectangleRec(org_bar, (Color){91, 157, 112, 255});
+        if (hp_bar.width > 0) DrawRectangleRec(hp_bar, (Color){190, 158, 92, 255});
+    }
 }
 
 static void draw_movement_arrow(Vector2 from, Vector2 to, double progress,
@@ -1254,43 +1468,16 @@ void map_render_labels(const WorldSnapshot *world,
 
     int prov_fs = 11;
     int cap_fs = 11;
-    int badge_fs = 11;
     if (camera->zoom >= 2.25f) {
         prov_fs = 13;
         cap_fs = 13;
-        badge_fs = 12;
     } else if (camera->zoom >= 1.35f) {
         prov_fs = 12;
         cap_fs = 12;
-        badge_fs = 11;
     }
 
-    struct {
-        int unit_total;
-        int encircled_total;
-        int moving_total;
-        int has_selected_unit;
-        int has_army_unit;
-        int unit_nation_id;
-        const char *lead_code;
-    } psum[MAP_MAX_PROVINCES + 16];
-    memset(psum, 0, sizeof(psum));
-    for (int u = 0; u < world->unit_count; u++) {
-        int pid = world->units[u].province_id;
-        if (pid < 0 || pid >= MAP_MAX_PROVINCES + 16) continue;
-        if (psum[pid].unit_total == 0) {
-            psum[pid].lead_code = short_tpl_code(world->units[u].template_name);
-        }
-        psum[pid].unit_total++;
-        psum[pid].unit_nation_id = world->units[u].nation_id;
-        if (world->units[u].is_encircled) psum[pid].encircled_total++;
-        if (world->units[u].target_province_id > 0) psum[pid].moving_total++;
-        if (world->units[u].army_id > 0) psum[pid].has_army_unit = 1;
-        if (!psum[pid].has_selected_unit &&
-            unit_is_selected(world->units[u].id, selected_unit_ids, selected_unit_count)) {
-            psum[pid].has_selected_unit = 1;
-        }
-    }
+    MapUnitCounter counters[MAP_MAX_UNITS];
+    int counter_count = map_collect_unit_counters(world, camera, counters, MAP_MAX_UNITS);
 
     for (int i = 0; i < world->province_count; i++) {
         const DbProvince *p = &world->provinces[i];
@@ -1311,63 +1498,15 @@ void map_render_labels(const WorldSnapshot *world,
             }
         }
 
-        int pid = (p->id >= 0 && p->id < MAP_MAX_PROVINCES + 16) ? p->id : 0;
-        int unit_total = psum[pid].unit_total;
-        int encircled_total = psum[pid].encircled_total;
-        int moving_total = psum[pid].moving_total;
-        int has_selected_unit = psum[pid].has_selected_unit;
-        int has_army_unit = psum[pid].has_army_unit;
-        int unit_nation_id = unit_total > 0 ? psum[pid].unit_nation_id : p->controller_id;
-        const char *lead_code = psum[pid].lead_code ? psum[pid].lead_code : "INF";
-
-        int intel = world_province_intel(world, p->id);
-        bool show_badge = (unit_total > 0) &&
-                          (intel >= 2 || (intel == 1 && world_is_enemy_nation(world, unit_nation_id)));
-        bool masked_badge = (intel == 1 && !world_is_friendly_nation(world, unit_nation_id));
-
-        float bh = (float)ui_s(badge_fs + 6);
-        float badge_top = sc.y - bh * 0.5f;
-        float badge_bot = sc.y + bh * 0.5f;
-
-        if (show_badge) {
-            const DbNation *un = world_find_nation(world, unit_nation_id);
-            Color badge_col = un ? map_parse_hex_color(un->color_hex) : (Color){80, 86, 94, 255};
-            char buf[24];
-            if (masked_badge) {
-                snprintf(buf, sizeof(buf), "? %d", unit_total);
-            } else {
-                snprintf(buf, sizeof(buf), "%s %d", lead_code, unit_total);
-            }
-            int nw = ui_measure_text(buf, badge_fs);
-            float bw = (float)nw + (float)ui_s(14);
-            float min_bw = (float)ui_s(40);
-            if (bw < min_bw) bw = min_bw;
-            Rectangle box = {sc.x - bw * 0.5f, badge_top, bw, bh};
-
-            if (has_selected_unit && !masked_badge) {
-                Rectangle glow = {box.x - 2.0f, box.y - 2.0f, box.width + 4.0f, box.height + 4.0f};
-                DrawRectangleLinesEx(glow, 1.5f, (Color){132, 210, 140, 255});
-            }
-
-            DrawRectangleRec(box, (Color){20, 24, 30, 242});
-            DrawRectangle((int)box.x, (int)box.y, ui_s(4), (int)bh, badge_col);
-
-            Color outline = masked_badge ? (Color){215, 118, 86, 235}
-                          : (encircled_total > 0 ? (Color){215, 78, 78, 255}
-                          : (moving_total > 0 ? (Color){132, 196, 138, 255}
-                                              : (Color){135, 146, 160, 220}));
-            DrawRectangleLinesEx(box, 1.0f, outline);
-
-            if (has_army_unit && !masked_badge) {
-                float dot = (float)ui_s(4);
-                DrawRectangle((int)(box.x + box.width - dot - 1.0f), (int)(box.y + 1.0f),
-                              (int)dot, (int)dot, (Color){229, 192, 123, 255});
-            }
-
-            int pad_l = ui_s(4);
-            int tx = (int)(box.x + (float)pad_l + (bw - (float)pad_l - (float)nw) * 0.5f);
-            int ty = (int)(box.y + (bh - (float)ui_s(badge_fs)) * 0.5f);
-            ui_draw_text(buf, tx, ty, badge_fs, masked_badge ? (Color){236, 186, 146, 255} : (Color){229, 233, 240, 255});
+        bool show_badge = false;
+        float badge_top = sc.y, badge_bot = sc.y;
+        for (int c = 0; c < counter_count; c++) {
+            if (counters[c].province_id != p->id) continue;
+            Rectangle box = counters[c].bounds;
+            if (!show_badge || box.y < badge_top) badge_top = box.y;
+            if (!show_badge || box.y + box.height > badge_bot) badge_bot = box.y + box.height;
+            show_badge = true;
+            draw_unit_counter(&counters[c], world, selected_unit_ids, selected_unit_count);
         }
 
         if (is_capital) {

@@ -165,14 +165,16 @@ static int load_world_snapshot(HoIDB *db, WorldSnapshot *world, HudState *hud) {
     return 0;
 }
 
-static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int province_id) {
+static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int province_id,
+                                   MapUnitType type) {
     int cap = (int)(sizeof(hud->selected_unit_ids) / sizeof(hud->selected_unit_ids[0]));
     int prov_units = 0;
     int already_selected = 0;
 
     for (int i = 0; i < world->unit_count; i++) {
         const DbUnit *u = &world->units[i];
-        if (u->province_id != province_id || u->nation_id != world->player_nation.id) {
+        if (u->province_id != province_id || u->nation_id != world->player_nation.id ||
+            (type != MAP_UNIT_UNKNOWN && map_unit_type(u) != type)) {
             continue;
         }
         prov_units++;
@@ -196,7 +198,8 @@ static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int
             for (int i = 0; i < world->unit_count; i++) {
                 if (world->units[i].id == uid &&
                     world->units[i].province_id == province_id &&
-                    world->units[i].nation_id == world->player_nation.id) {
+                    world->units[i].nation_id == world->player_nation.id &&
+                    (type == MAP_UNIT_UNKNOWN || map_unit_type(&world->units[i]) == type)) {
                     in_prov = true;
                     break;
                 }
@@ -211,7 +214,8 @@ static void toggle_province_units(HudState *hud, const WorldSnapshot *world, int
 
     for (int i = 0; i < world->unit_count && hud->selected_unit_count < cap; i++) {
         const DbUnit *u = &world->units[i];
-        if (u->province_id != province_id || u->nation_id != world->player_nation.id) {
+        if (u->province_id != province_id || u->nation_id != world->player_nation.id ||
+            (type != MAP_UNIT_UNKNOWN && map_unit_type(u) != type)) {
             continue;
         }
         bool exists = false;
@@ -527,6 +531,11 @@ int app_run(const char *db_path) {
         if (!ui_mouse) {
             Vector2 world_mouse = GetScreenToWorld2D(mouse, camera);
             hovered_province_id = map_pick_province(&geo, world_mouse);
+            MapUnitCounter clicked_counter;
+            bool counter_hit = map_pick_unit_counter(&world, &camera, mouse, &clicked_counter);
+            if (counter_hit && hud.frontline_pick_army_id <= 0 && hud.active_build_type[0] == '\0') {
+                hovered_province_id = clicked_counter.province_id;
+            }
             if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
                 if (hud.frontline_pick_army_id > 0 && hovered_province_id > 0) {
                     const DbProvince *hp = world_find_province(&world, hovered_province_id);
@@ -551,10 +560,21 @@ int app_run(const char *db_path) {
                     hud.status_timer = 3.0f;
                     load_world_snapshot(db, &world, &hud);
                     hud_sync_events(&hud, &world, false);
+                } else if (counter_hit) {
+                    selected_province_id = clicked_counter.province_id;
+                    if (clicked_counter.nation_id == world.player_nation.id &&
+                        !clicked_counter.masked &&
+                        (IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT))) {
+                        toggle_province_units(&hud, &world, selected_province_id, clicked_counter.type);
+                    } else {
+                        hud.selected_unit_count = map_select_counter_units(&world, &clicked_counter,
+                            hud.selected_unit_ids,
+                            (int)(sizeof(hud.selected_unit_ids) / sizeof(hud.selected_unit_ids[0])));
+                    }
                 } else if ((IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT)) &&
                            hovered_province_id > 0) {
                     selected_province_id = hovered_province_id;
-                    toggle_province_units(&hud, &world, hovered_province_id);
+                    toggle_province_units(&hud, &world, hovered_province_id, MAP_UNIT_UNKNOWN);
                 } else {
                     selected_province_id = hovered_province_id;
                     hud_select_province_units(&hud, &world, selected_province_id);

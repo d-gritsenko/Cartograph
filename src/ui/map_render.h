@@ -91,6 +91,37 @@ typedef struct {
     Rectangle world_bounds;
 } MapGeometry;
 
+typedef enum {
+    MAP_UNIT_INFANTRY,
+    MAP_UNIT_MOTORIZED,
+    MAP_UNIT_ARMOR,
+    MAP_UNIT_MOUNTAIN,
+    MAP_UNIT_GARRISON,
+    MAP_UNIT_UNKNOWN
+} MapUnitType;
+
+typedef struct {
+    int province_id;
+    int nation_id;
+    MapUnitType type;
+    int count;
+    int encircled_count;
+    int moving_count;
+    bool has_army;
+    bool masked;
+    double org_fraction; // Mean per-division fraction, 0..1; hidden groups stay at zero.
+    double hp_fraction;
+    Rectangle bounds;  // Screen coordinates, shared by drawing and picking.
+} MapUnitCounter;
+
+MapUnitType map_unit_type(const DbUnit *unit);
+int map_collect_unit_counters(const WorldSnapshot *world, const Camera2D *camera,
+                              MapUnitCounter *out, int capacity);
+bool map_pick_unit_counter(const WorldSnapshot *world, const Camera2D *camera,
+                           Vector2 screen_pos, MapUnitCounter *out);
+int map_select_counter_units(const WorldSnapshot *world, const MapUnitCounter *counter,
+                             int *out_ids, int capacity);
+
 int map_geometry_build(MapGeometry *geo, const DbProvince *provinces, int province_count);
 int map_pick_province(const MapGeometry *geo, Vector2 world_pos);
 
