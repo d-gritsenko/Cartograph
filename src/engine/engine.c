@@ -183,7 +183,7 @@ static void apply_capture_morale_hit(HoIDB *db,
         return;
     }
     int is_cap = (prov->id == nations[ni].capital_province_id);
-    double hit = is_cap ? -15.0 : -4.0;
+    double hit = is_cap ? -10.0 : -2.0;
     if (strcmp(nations[ni].tag, "SOV") == 0) {
         hit = is_cap ? -8.0 : -1.0;
     }
@@ -1419,7 +1419,10 @@ int engine_adjust_equip_production(HoIDB *db,
     if (!db || nation_id <= 0 || !equip_type || delta == 0) return -1;
     if (strcmp(equip_type, "INF_KIT") != 0 &&
         strcmp(equip_type, "TRUCK") != 0 &&
-        strcmp(equip_type, "TANK") != 0) {
+        strcmp(equip_type, "TANK") != 0 &&
+        strcmp(equip_type, "FIGHTER") != 0 &&
+        strcmp(equip_type, "CAS") != 0 &&
+        strcmp(equip_type, "STRAT") != 0) {
         return -1;
     }
 
@@ -2705,7 +2708,7 @@ static int step_economy_and_production(HoIDB *db,
 
         bool full = (a_inf >= r_inf && a_trk >= r_trk && a_tnk >= r_tnk);
         if (full && prog < 100.0) {
-            double train_rate = 1.0;
+            double train_rate = 0.5;
             int t_ni = find_nation_idx(nations, nation_count, nid);
             if (t_ni >= 0) {
                 if (strcmp(nations[t_ni].conscription_law, "EXTENDED") == 0) train_rate *= 1.10;
@@ -5373,6 +5376,22 @@ static int find_nation_idx_by_tag(const DbNation *nations, int n, const char *ta
 static void force_war_relation(sqlite3 *conn, int nation_a, int nation_b) {
     int a = nation_a < nation_b ? nation_a : nation_b;
     int b = nation_a < nation_b ? nation_b : nation_a;
+    if (!is_nation_at_war(conn, nation_a)) {
+        sqlite3_stmt *s_rc = NULL;
+        if (sqlite3_prepare_v2(conn, "DELETE FROM war_casualties WHERE nation_id = ?1;", -1, &s_rc, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_rc, 1, nation_a);
+            sqlite3_step(s_rc);
+            sqlite3_finalize(s_rc);
+        }
+    }
+    if (!is_nation_at_war(conn, nation_b)) {
+        sqlite3_stmt *s_rc = NULL;
+        if (sqlite3_prepare_v2(conn, "DELETE FROM war_casualties WHERE nation_id = ?1;", -1, &s_rc, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_rc, 1, nation_b);
+            sqlite3_step(s_rc);
+            sqlite3_finalize(s_rc);
+        }
+    }
     int cur_day = 1;
     sqlite3_stmt *s_day = NULL;
     if (sqlite3_prepare_v2(conn, "SELECT current_day FROM game_state WHERE id = 1;", -1, &s_day, NULL) == SQLITE_OK) {
@@ -5986,7 +6005,7 @@ int engine_step_day(HoIDB *db) {
                 units[i].equip_ratio -= 0.008;
                 if (units[i].equip_ratio < 0.15) units[i].equip_ratio = 0.15;
                 if (units[i].hp < 10.0) units[i].hp = 10.0;
-                if (prev_hp - units[i].hp > 0.0) {
+                if (prev_hp - units[i].hp > 0.0 && is_nation_at_war(conn, units[i].nation_id)) {
                     record_unit_losses(db, &units[i], prev_hp - units[i].hp, 0);
                 }
             }

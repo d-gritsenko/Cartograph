@@ -1265,6 +1265,33 @@ void map_render_labels(const WorldSnapshot *world,
         badge_fs = 11;
     }
 
+    struct {
+        int unit_total;
+        int encircled_total;
+        int moving_total;
+        int has_selected_unit;
+        int has_army_unit;
+        int unit_nation_id;
+        const char *lead_code;
+    } psum[MAP_MAX_PROVINCES + 16];
+    memset(psum, 0, sizeof(psum));
+    for (int u = 0; u < world->unit_count; u++) {
+        int pid = world->units[u].province_id;
+        if (pid < 0 || pid >= MAP_MAX_PROVINCES + 16) continue;
+        if (psum[pid].unit_total == 0) {
+            psum[pid].lead_code = short_tpl_code(world->units[u].template_name);
+        }
+        psum[pid].unit_total++;
+        psum[pid].unit_nation_id = world->units[u].nation_id;
+        if (world->units[u].is_encircled) psum[pid].encircled_total++;
+        if (world->units[u].target_province_id > 0) psum[pid].moving_total++;
+        if (world->units[u].army_id > 0) psum[pid].has_army_unit = 1;
+        if (!psum[pid].has_selected_unit &&
+            unit_is_selected(world->units[u].id, selected_unit_ids, selected_unit_count)) {
+            psum[pid].has_selected_unit = 1;
+        }
+    }
+
     for (int i = 0; i < world->province_count; i++) {
         const DbProvince *p = &world->provinces[i];
         Vector2 sc = GetWorldToScreen2D((Vector2){(float)p->center_x, (float)p->center_y}, *camera);
@@ -1284,29 +1311,14 @@ void map_render_labels(const WorldSnapshot *world,
             }
         }
 
-        int unit_total = 0;
-        int encircled_total = 0;
-        int moving_total = 0;
-        int has_selected_unit = 0;
-        int has_army_unit = 0;
-        int unit_nation_id = p->controller_id;
-        const char *lead_code = "INF";
-
-        for (int u = 0; u < world->unit_count; u++) {
-            if (world->units[u].province_id == p->id) {
-                if (unit_total == 0) {
-                    lead_code = short_tpl_code(world->units[u].template_name);
-                }
-                unit_total++;
-                unit_nation_id = world->units[u].nation_id;
-                if (world->units[u].is_encircled) encircled_total++;
-                if (world->units[u].target_province_id > 0) moving_total++;
-                if (world->units[u].army_id > 0) has_army_unit = 1;
-                if (unit_is_selected(world->units[u].id, selected_unit_ids, selected_unit_count)) {
-                    has_selected_unit = 1;
-                }
-            }
-        }
+        int pid = (p->id >= 0 && p->id < MAP_MAX_PROVINCES + 16) ? p->id : 0;
+        int unit_total = psum[pid].unit_total;
+        int encircled_total = psum[pid].encircled_total;
+        int moving_total = psum[pid].moving_total;
+        int has_selected_unit = psum[pid].has_selected_unit;
+        int has_army_unit = psum[pid].has_army_unit;
+        int unit_nation_id = unit_total > 0 ? psum[pid].unit_nation_id : p->controller_id;
+        const char *lead_code = psum[pid].lead_code ? psum[pid].lead_code : "INF";
 
         int intel = world_province_intel(world, p->id);
         bool show_badge = (unit_total > 0) &&

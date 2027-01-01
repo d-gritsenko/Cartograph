@@ -5030,7 +5030,12 @@ bool hud_update_and_draw(HudState *hud,
     } else if (has_peace_conf) {
         hud->modal_active = false;
         if (draw_peace_conference_modal(hud, db, world, sw, sh)) {
+            g_pc_day = -1;
+            g_pc_cached = false;
             dirty = true;
+        } else if (!hud->modal_active) {
+            g_pc_day = -1;
+            g_pc_cached = false;
         }
     } else {
         draw_capitulation_modal(hud, sw, sh);

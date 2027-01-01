@@ -1839,12 +1839,12 @@ int db_add_equipment_casualties(HoIDB *db, int nation_id, int inf_kit_lost, int 
 
 double db_equip_output_per_factory(const char *equip_type) {
     if (!equip_type) return 0.0;
-    if (strcmp(equip_type, "INF_KIT") == 0) return 7.0;
-    if (strcmp(equip_type, "TRUCK") == 0)   return 2.5;
-    if (strcmp(equip_type, "TANK") == 0)    return 0.8;
-    if (strcmp(equip_type, "FIGHTER") == 0) return 0.6;
-    if (strcmp(equip_type, "CAS") == 0)     return 0.4;
-    if (strcmp(equip_type, "STRAT") == 0)   return 0.2;
+    if (strcmp(equip_type, "INF_KIT") == 0) return 3.5;
+    if (strcmp(equip_type, "TRUCK") == 0)   return 1.25;
+    if (strcmp(equip_type, "TANK") == 0)    return 0.4;
+    if (strcmp(equip_type, "FIGHTER") == 0) return 0.3;
+    if (strcmp(equip_type, "CAS") == 0)     return 0.2;
+    if (strcmp(equip_type, "STRAT") == 0)   return 0.1;
     return 0.0;
 }
 

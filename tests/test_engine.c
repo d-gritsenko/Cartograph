@@ -144,7 +144,7 @@ int main(void) {
     }
     
     assert(db_load_training_queue(db, ger.id, tq, 64, &tq_cnt) == 0);
-    assert(tq[0].training_progress > 9.99 && tq[0].training_progress < 10.01);
+    assert(tq[0].training_progress > 4.99 && tq[0].training_progress < 5.01);
     assert(engine_deploy_training(db, ger.id, tq[0].id, 17, &dep_pid, &dep_uid, msg, sizeof(msg)) != 0);
 
     
@@ -183,7 +183,10 @@ int main(void) {
         assert(engine_step_day(db) == 0);
     }
     assert(db_load_training_queue(db, ger.id, tq, 64, &tq_cnt) == 0);
-    assert(tq[0].training_progress > 19.99 && tq[0].training_progress < 20.01);
+    assert(tq[0].training_progress > 9.99 && tq[0].training_progress < 10.01);
+    assert(sqlite3_exec(db_raw_handle(db),
+        "UPDATE training_queue SET training_progress = 20.0;",
+        NULL, NULL, NULL) == SQLITE_OK);
     assert(engine_deploy_training(db, ger.id, tq[0].id, 17, &dep_pid, &dep_uid, msg, sizeof(msg)) == 0);
     assert(dep_pid == 17);
     assert(dep_uid > 0);
