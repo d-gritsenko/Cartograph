@@ -325,7 +325,7 @@ int main(void) {
         "VALUES (1, 1, 21, NULL, 0.0, 40.0, 10.0, 0.8, 1);",
         NULL, NULL, NULL) == SQLITE_OK);
     int enc_uid = (int)sqlite3_last_insert_rowid(db_raw_handle(enc_db));
-    for (int d = 0; d < 5; d++) {
+    for (int d = 0; d < 8; d++) {
         assert(engine_step_day(enc_db) == 0);
     }
     DbUnit eunits[512];
