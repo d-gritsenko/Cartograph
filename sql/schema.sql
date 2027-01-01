@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS nations (
     capital_province_id INTEGER REFERENCES provinces(id) DEFERRABLE INITIALLY DEFERRED,
     puppet_master_id INTEGER REFERENCES nations(id) ON DELETE SET NULL,
     is_capitulated INTEGER NOT NULL DEFAULT 0 CHECK (is_capitulated IN (0, 1)),
+    conscription_law TEXT NOT NULL DEFAULT 'LIMITED',
+    economy_law TEXT NOT NULL DEFAULT 'CIVILIAN',
     is_player INTEGER NOT NULL DEFAULT 0 CHECK (is_player IN (0, 1))
 );
 

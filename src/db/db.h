@@ -28,6 +28,8 @@ typedef struct {
     char leader_title[48];
     int puppet_master_id;
     int is_capitulated;
+    char conscription_law[24];
+    char economy_law[24];
 } DbNation;
 
 typedef struct {
@@ -313,6 +315,8 @@ int db_save_to_file(HoIDB *db, const char *file_path);
 int db_load_from_file(HoIDB *db, const char *file_path);
 int db_get_nation_economy(HoIDB *db, int nation_id, DbNationEconomy *out_econ);
 
+int db_set_nation_conscription_law(sqlite3 *db, int nation_id, const char *law_code);
+int db_set_nation_economy_law(sqlite3 *db, int nation_id, const char *law_code);
 int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count);
 int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_count);
 int db_load_neighbors(HoIDB *db, DbNeighbor *out_arr, int max_count, int *out_count);

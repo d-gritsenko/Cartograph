@@ -160,6 +160,18 @@ int engine_enact_decision(HoIDB *db,
                           char *msg,
                           int msg_len);
 
+int engine_set_conscription_law(HoIDB *db,
+                                int nation_id,
+                                const char *law_code,
+                                char *msg,
+                                int msg_len);
+
+int engine_set_economy_law(HoIDB *db,
+                           int nation_id,
+                           const char *law_code,
+                           char *msg,
+                           int msg_len);
+
 int engine_step_day(HoIDB *db);
 
 bool engine_is_major_nation(HoIDB *db, int nation_id);

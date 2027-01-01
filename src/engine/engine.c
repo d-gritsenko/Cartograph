@@ -2480,7 +2480,12 @@ static int step_economy_and_production(HoIDB *db,
         if (n->stability > 100.0) n->stability = 100.0;
 
         
-        int mp_gain = (int)(250.0 * morale_manpower_mult(n->morale) + 0.5);
+        double law_mp_base = 250.0;
+        if (strcmp(n->conscription_law, "VOLUNTEER") == 0) law_mp_base = 150.0;
+        else if (strcmp(n->conscription_law, "EXTENDED") == 0) law_mp_base = 450.0;
+        else if (strcmp(n->conscription_law, "ALL_ADULTS") == 0) law_mp_base = 800.0;
+        if (strcmp(n->economy_law, "TOTAL_MOB") == 0) law_mp_base *= 0.75;
+        int mp_gain = (int)(law_mp_base * morale_manpower_mult(n->morale) + 0.5);
         n->political_power += 1.0;
         n->manpower += mp_gain;
 
@@ -2549,15 +2554,15 @@ static int step_economy_and_production(HoIDB *db,
         "SET inf_kit = inf_kit + COALESCE(("
         "      SELECT ep.factories_assigned * 7.0 FROM equipment_production ep "
         "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'INF_KIT'"
-        "    ), 0.0) * (SELECT CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
+        "    ), 0.0) * (SELECT (CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END) * (CASE n.economy_law WHEN 'CIVILIAN' THEN 0.90 WHEN 'WAR_ECON' THEN 1.15 WHEN 'TOTAL_MOB' THEN 1.25 ELSE 1.00 END) FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
         "    trucks = trucks + COALESCE(("
         "      SELECT ep.factories_assigned * 2.5 FROM equipment_production ep "
         "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'TRUCK'"
-        "    ), 0.0) * (SELECT CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
+        "    ), 0.0) * (SELECT (CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END) * (CASE n.economy_law WHEN 'CIVILIAN' THEN 0.90 WHEN 'WAR_ECON' THEN 1.15 WHEN 'TOTAL_MOB' THEN 1.25 ELSE 1.00 END) FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
         "    tanks = tanks + COALESCE(("
         "      SELECT ep.factories_assigned * 0.8 FROM equipment_production ep "
         "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'TANK'"
-        "    ), 0.0) * (SELECT CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END FROM nations n WHERE n.id = equipment_stockpile.nation_id) "
+        "    ), 0.0) * (SELECT (CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END) * (CASE n.economy_law WHEN 'CIVILIAN' THEN 0.90 WHEN 'WAR_ECON' THEN 1.15 WHEN 'TOTAL_MOB' THEN 1.25 ELSE 1.00 END) FROM nations n WHERE n.id = equipment_stockpile.nation_id) "
         "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = equipment_stockpile.nation_id);";
     if (sqlite3_exec(conn, sql_equip, NULL, NULL, &err) != SQLITE_OK) {
         sqlite3_free(err);
@@ -2623,8 +2628,13 @@ static int step_economy_and_production(HoIDB *db,
         bool full = (a_inf >= r_inf && a_trk >= r_trk && a_tnk >= r_tnk);
         if (full && prog < 100.0) {
             double train_rate = 1.0;
+            int t_ni = find_nation_idx(nations, nation_count, nid);
+            if (t_ni >= 0) {
+                if (strcmp(nations[t_ni].conscription_law, "EXTENDED") == 0) train_rate *= 1.10;
+                else if (strcmp(nations[t_ni].conscription_law, "ALL_ADULTS") == 0) train_rate *= 1.20;
+            }
             if (db_get_nation_decision_active(conn, nid, "AGIT_ALL_FOR_FRONT") == 1) {
-                train_rate = 1.65;
+                train_rate *= 1.65;
             }
             prog += train_rate;
             if (prog > 100.0) prog = 100.0;
@@ -2703,6 +2713,13 @@ static int step_economy_and_production(HoIDB *db,
             if (db_get_nation_decision_active(conn, nid, "AGIT_ALL_FOR_FRONT") == 1) {
                 eff_mult *= 1.15;
             }
+            if (strcmp(nations[ni].conscription_law, "VOLUNTEER") == 0) eff_mult *= 1.05;
+            else if (strcmp(nations[ni].conscription_law, "EXTENDED") == 0) eff_mult *= 0.95;
+            else if (strcmp(nations[ni].conscription_law, "ALL_ADULTS") == 0) eff_mult *= 0.85;
+            if (strcmp(nations[ni].economy_law, "CIVILIAN") == 0 && !is_mil && !is_rail && !is_hub && !is_infra && !is_dock && !is_port) eff_mult *= 1.10;
+            else if (strcmp(nations[ni].economy_law, "EARLY_MOB") == 0 && !is_mil && !is_rail && !is_hub && !is_infra && !is_dock && !is_port) eff_mult *= 1.05;
+            else if (strcmp(nations[ni].economy_law, "WAR_ECON") == 0 && is_mil) eff_mult *= 1.15;
+            else if (strcmp(nations[ni].economy_law, "TOTAL_MOB") == 0 && is_mil) eff_mult *= 1.25;
             prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1) * morale_civ_mult(nations[ni].morale) * eff_mult;
 
             if (prog >= cost) {
@@ -3646,6 +3663,132 @@ int engine_set_trade_contract(HoIDB *db,
                  et("Trade contract: %s x%d", "Контракт: %s x%d"),
                  resource_type, amount);
     }
+    return 0;
+}
+
+static bool is_nation_at_war(sqlite3 *conn, int nation_id);
+
+int engine_set_conscription_law(HoIDB *db,
+                                int nation_id,
+                                const char *law_code,
+                                char *msg,
+                                int msg_len) {
+    if (!db || nation_id <= 0 || !law_code) return -1;
+    bool is_vol = (strcmp(law_code, "VOLUNTEER") == 0);
+    bool is_lim = (strcmp(law_code, "LIMITED") == 0);
+    bool is_ext = (strcmp(law_code, "EXTENDED") == 0);
+    bool is_all = (strcmp(law_code, "ALL_ADULTS") == 0);
+    if (!is_vol && !is_lim && !is_ext && !is_all) return -1;
+
+    DbNation nations[64];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0) return -1;
+    int ni = find_nation_idx(nations, ncount, nation_id);
+    if (ni < 0) return -1;
+    DbNation *n = &nations[ni];
+    if (strcmp(n->conscription_law, law_code) == 0) return 0;
+
+    sqlite3 *conn = db_raw_handle(db);
+    bool at_war = is_nation_at_war(conn, nation_id);
+    bool auth = (strcmp(n->ideology, "FASCISM") == 0 || strcmp(n->ideology, "COMMUNISM") == 0);
+    if (is_ext && !at_war && !auth) {
+        if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Requires war or Fascism/Communism", "Нужна война или фашизм/коммунизм"));
+        return -1;
+    }
+    if (is_all && (!at_war || n->morale < 35.0)) {
+        if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Requires war and morale >= 35%", "Нужна война и дух >= 35%"));
+        return -1;
+    }
+    const double cost = 75.0;
+    if (n->political_power < cost) {
+        if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Need 75 PP to change law", "Нужно 75 ПВ для смены закона"));
+        return -1;
+    }
+    if (db_begin(db) != 0) return -1;
+    double new_stab = is_all ? (n->stability - 5.0) : n->stability;
+    if (new_stab < 0.0) new_stab = 0.0;
+    sqlite3_stmt *s = NULL;
+    int ok = -1;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE nations SET political_power = MAX(0.0, political_power - ?1), stability = ?2, conscription_law = ?3 WHERE id = ?4;",
+            -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(s, 1, cost);
+        sqlite3_bind_double(s, 2, new_stab);
+        sqlite3_bind_text(s, 3, law_code, -1, SQLITE_STATIC);
+        sqlite3_bind_int(s, 4, nation_id);
+        if (sqlite3_step(s) == SQLITE_DONE) ok = 0;
+        sqlite3_finalize(s);
+    }
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Conscription law updated (-75 PP)", "Закон о призыве изменён (-75 ПВ)"));
+    return 0;
+}
+
+int engine_set_economy_law(HoIDB *db,
+                           int nation_id,
+                           const char *law_code,
+                           char *msg,
+                           int msg_len) {
+    if (!db || nation_id <= 0 || !law_code) return -1;
+    bool is_civ = (strcmp(law_code, "CIVILIAN") == 0);
+    bool is_emob = (strcmp(law_code, "EARLY_MOB") == 0);
+    bool is_war = (strcmp(law_code, "WAR_ECON") == 0);
+    bool is_tot = (strcmp(law_code, "TOTAL_MOB") == 0);
+    if (!is_civ && !is_emob && !is_war && !is_tot) return -1;
+
+    DbNation nations[64];
+    int ncount = 0;
+    if (db_load_nations(db, nations, 64, &ncount) != 0) return -1;
+    int ni = find_nation_idx(nations, ncount, nation_id);
+    if (ni < 0) return -1;
+    DbNation *n = &nations[ni];
+    if (strcmp(n->economy_law, law_code) == 0) return 0;
+
+    sqlite3 *conn = db_raw_handle(db);
+    bool at_war = is_nation_at_war(conn, nation_id);
+    bool auth = (strcmp(n->ideology, "FASCISM") == 0 || strcmp(n->ideology, "COMMUNISM") == 0);
+    double esc = 0.0;
+    db_get_global_escalation(db, &esc);
+    if (is_emob && !at_war && esc < 15.0) {
+        if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Requires war or Escalation >= 15%", "Нужна война или эскалация >= 15%"));
+        return -1;
+    }
+    if (is_war && !at_war && !auth) {
+        if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Requires war or Fascism/Communism", "Нужна война или фашизм/коммунизм"));
+        return -1;
+    }
+    if (is_tot && !at_war) {
+        if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Requires active war", "Нужна активная война"));
+        return -1;
+    }
+    const double cost = 75.0;
+    if (n->political_power < cost) {
+        if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Need 75 PP to change law", "Нужно 75 ПВ для смены закона"));
+        return -1;
+    }
+    if (db_begin(db) != 0) return -1;
+    double new_stab = is_tot ? (n->stability - 10.0) : n->stability;
+    if (new_stab < 0.0) new_stab = 0.0;
+    sqlite3_stmt *s = NULL;
+    int ok = -1;
+    if (sqlite3_prepare_v2(conn,
+            "UPDATE nations SET political_power = MAX(0.0, political_power - ?1), stability = ?2, economy_law = ?3 WHERE id = ?4;",
+            -1, &s, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(s, 1, cost);
+        sqlite3_bind_double(s, 2, new_stab);
+        sqlite3_bind_text(s, 3, law_code, -1, SQLITE_STATIC);
+        sqlite3_bind_int(s, 4, nation_id);
+        if (sqlite3_step(s) == SQLITE_DONE) ok = 0;
+        sqlite3_finalize(s);
+    }
+    if (ok != 0 || db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (msg && msg_len > 0) snprintf(msg, (size_t)msg_len, "%s", et("Economy law updated (-75 PP)", "Закон экономики изменён (-75 ПВ)"));
     return 0;
 }
 
@@ -5485,6 +5628,42 @@ int engine_step_day(HoIDB *db) {
         DbNationEconomy econ = {0};
         if (db_get_nation_economy(db, nations[ni].id, &econ) != 0) continue;
         if (econ.provinces_controlled <= 0) continue;
+        if (day % 15 == 0 && nations[ni].political_power >= 75.0) {
+            bool ai_war = is_nation_at_war(conn, nations[ni].id);
+            bool ai_auth = (strcmp(nations[ni].ideology, "FASCISM") == 0 || strcmp(nations[ni].ideology, "COMMUNISM") == 0);
+            if ((ai_war || ai_auth) && strcmp(nations[ni].economy_law, "WAR_ECON") != 0 && strcmp(nations[ni].economy_law, "TOTAL_MOB") != 0) {
+                sqlite3_stmt *sl = NULL;
+                if (sqlite3_prepare_v2(conn, "UPDATE nations SET economy_law = 'WAR_ECON', political_power = MAX(0.0, political_power - 75.0) WHERE id = ?1;", -1, &sl, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(sl, 1, nations[ni].id);
+                    sqlite3_step(sl);
+                    sqlite3_finalize(sl);
+                    nations[ni].political_power -= 75.0;
+                    snprintf(nations[ni].economy_law, sizeof(nations[ni].economy_law), "%s", "WAR_ECON");
+                }
+            } else if (ai_war && nations[ni].political_power >= 75.0 &&
+                       (strcmp(nations[ni].conscription_law, "VOLUNTEER") == 0 || strcmp(nations[ni].conscription_law, "LIMITED") == 0)) {
+                sqlite3_stmt *sl = NULL;
+                if (sqlite3_prepare_v2(conn, "UPDATE nations SET conscription_law = 'EXTENDED', political_power = MAX(0.0, political_power - 75.0) WHERE id = ?1;", -1, &sl, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(sl, 1, nations[ni].id);
+                    sqlite3_step(sl);
+                    sqlite3_finalize(sl);
+                    nations[ni].political_power -= 75.0;
+                    snprintf(nations[ni].conscription_law, sizeof(nations[ni].conscription_law), "%s", "EXTENDED");
+                }
+            } else if (ai_war && nations[ni].morale >= 35.0 &&
+                       nations[ni].initial_manpower > 0 &&
+                       (double)nations[ni].manpower < (double)nations[ni].initial_manpower * 0.35 &&
+                       strcmp(nations[ni].conscription_law, "ALL_ADULTS") != 0) {
+                sqlite3_stmt *sl = NULL;
+                if (sqlite3_prepare_v2(conn, "UPDATE nations SET conscription_law = 'ALL_ADULTS', stability = MAX(0.0, stability - 5.0), political_power = MAX(0.0, political_power - 75.0) WHERE id = ?1;", -1, &sl, NULL) == SQLITE_OK) {
+                    sqlite3_bind_int(sl, 1, nations[ni].id);
+                    sqlite3_step(sl);
+                    sqlite3_finalize(sl);
+                    nations[ni].political_power -= 75.0;
+                    snprintf(nations[ni].conscription_law, sizeof(nations[ni].conscription_law), "%s", "ALL_ADULTS");
+                }
+            }
+        }
         if (econ.factories_mil > econ.assigned_mil_factories) {
             int spare = econ.factories_mil - econ.assigned_mil_factories;
             int add_tnk = (spare >= 3) ? (spare >= 5 ? spare / 5 : 1) : 0;

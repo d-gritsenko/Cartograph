@@ -432,6 +432,8 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     ensure_column_exists(db, "nations", "rally_bonus_applied", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "nations", "leader_name", "TEXT NOT NULL DEFAULT ''");
     ensure_column_exists(db, "nations", "leader_title", "TEXT NOT NULL DEFAULT ''");
+    ensure_column_exists(db, "nations", "conscription_law", "TEXT NOT NULL DEFAULT 'LIMITED'");
+    ensure_column_exists(db, "nations", "economy_law", "TEXT NOT NULL DEFAULT 'CIVILIAN'");
     ensure_construction_infra_check(db);
     ensure_column_exists(db, "units", "equip_ratio", "REAL NOT NULL DEFAULT 1.0");
     ensure_column_exists(db, "war_casualties", "inf_kit_lost", "INTEGER NOT NULL DEFAULT 0");
@@ -844,6 +846,36 @@ static void read_nation_row(sqlite3_stmt *stmt, DbNation *n) {
     copy_str(n->leader_title, sizeof(n->leader_title), sqlite3_column_text(stmt, 17));
     n->puppet_master_id = sqlite3_column_int(stmt, 18);
     n->is_capitulated = sqlite3_column_int(stmt, 19);
+    copy_str(n->conscription_law, sizeof(n->conscription_law), sqlite3_column_text(stmt, 20));
+    copy_str(n->economy_law, sizeof(n->economy_law), sqlite3_column_text(stmt, 21));
+    if (n->conscription_law[0] == '\0') copy_str(n->conscription_law, sizeof(n->conscription_law), (const unsigned char *)"LIMITED");
+    if (n->economy_law[0] == '\0') copy_str(n->economy_law, sizeof(n->economy_law), (const unsigned char *)"CIVILIAN");
+}
+
+int db_set_nation_conscription_law(sqlite3 *db, int nation_id, const char *law_code) {
+    if (!db || nation_id <= 0 || !law_code) return -1;
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(db, "UPDATE nations SET conscription_law = ?1 WHERE id = ?2;", -1, &s, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_text(s, 1, law_code, -1, SQLITE_STATIC);
+    sqlite3_bind_int(s, 2, nation_id);
+    int rc = sqlite3_step(s);
+    sqlite3_finalize(s);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_nation_economy_law(sqlite3 *db, int nation_id, const char *law_code) {
+    if (!db || nation_id <= 0 || !law_code) return -1;
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(db, "UPDATE nations SET economy_law = ?1 WHERE id = ?2;", -1, &s, NULL) != SQLITE_OK) {
+        return -1;
+    }
+    sqlite3_bind_text(s, 1, law_code, -1, SQLITE_STATIC);
+    sqlite3_bind_int(s, 2, nation_id);
+    int rc = sqlite3_step(s);
+    sqlite3_finalize(s);
+    return rc == SQLITE_DONE ? 0 : -1;
 }
 
 int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
@@ -854,7 +886,8 @@ int db_get_nation_by_tag(HoIDB *db, const char *tag, DbNation *out_nation) {
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
         "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
-        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0) "
+        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0), "
+        "COALESCE(conscription_law, 'LIMITED'), COALESCE(economy_law, 'CIVILIAN') "
         "FROM nations WHERE tag = ?1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -882,7 +915,8 @@ int db_get_player_nation(HoIDB *db, DbNation *out_nation) {
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
         "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
-        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0) "
+        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0), "
+        "COALESCE(conscription_law, 'LIMITED'), COALESCE(economy_law, 'CIVILIAN') "
         "FROM nations WHERE is_player = 1 ORDER BY id LIMIT 1;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -1049,7 +1083,8 @@ int db_load_nations(HoIDB *db, DbNation *out_arr, int max_count, int *out_count)
         "SELECT id, tag, name, color_hex, ideology, political_power, manpower, "
         "COALESCE(capital_province_id, 0), is_player, "
         "initial_manpower, stability, morale, resolve_base, recent_casualties, food_deficit_days, rally_bonus_applied, "
-        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0) "
+        "leader_name, leader_title, COALESCE(puppet_master_id, 0), COALESCE(is_capitulated, 0), "
+        "COALESCE(conscription_law, 'LIMITED'), COALESCE(economy_law, 'CIVILIAN') "
         "FROM nations ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {

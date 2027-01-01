@@ -1545,6 +1545,21 @@ static bool draw_side_drawer(HudState *hud,
 
     if (hud->active_drawer == HUD_DRAWER_DECISIONS) {
         sqlite3 *raw = db_raw_handle(db);
+        static int g_dec_scroll = 0;
+        static int g_dec_content_h = 0;
+        int dec_clip_top = y;
+        int dec_view_h = max_y - y;
+        if (dec_view_h < ui_s(80)) dec_view_h = ui_s(80);
+        int dec_max_sc = g_dec_content_h > dec_view_h ? g_dec_content_h - dec_view_h : 0;
+        if (wheel != 0.0f) g_dec_scroll -= (int)(wheel * (float)ui_s(36));
+        if (g_dec_scroll < 0) g_dec_scroll = 0;
+        if (g_dec_scroll > dec_max_sc) g_dec_scroll = dec_max_sc;
+        int dec_start_y = y - g_dec_scroll;
+        y = dec_start_y;
+        bool dec_old_modal = g_modal_block;
+        Rectangle dec_clip_rec = {(float)x, (float)dec_clip_top, (float)w, (float)dec_view_h};
+        if (!CheckCollisionPointRec(GetMousePosition(), dec_clip_rec)) g_modal_block = true;
+        BeginScissorMode(x - ui_s(2), dec_clip_top, w + ui_s(4), dec_view_h);
         bool active = (raw && db_get_nation_decision_active(raw, world->player_nation.id, "CIVILIAN_RATION") != 0);
         bool can_afford = (world->player_nation.political_power >= 50.0);
 
@@ -1555,7 +1570,75 @@ static bool draw_side_drawer(HudState *hud,
                  world->player_nation.political_power,
                  world->player_nation.stability);
         ui_draw_text(hdr, x, y, 11, COL_TEXT_DIM);
-        y += ui_s(22);
+        y += ui_s(20);
+
+        ui_draw_text(i18n_t("Conscription Law (75 PP)", "Закон о призыве (75 ПВ)"), x, y, 11, COL_ACCENT);
+        y += ui_s(17);
+        static const char *const c_codes[4] = {"VOLUNTEER", "LIMITED", "EXTENDED", "ALL_ADULTS"};
+        static const char *const c_en[4] = {"Volunteer", "Limited", "Extended", "All Adults"};
+        static const char *const c_ru[4] = {"Добров.", "Огранич.", "Расшир.", "Всеобщий"};
+        static const char *const c_tip_en[4] = {
+            "+150 mp/d | +5% build",
+            "+250 mp/d | No penalties",
+            "+450 mp/d | +10% train | -5% build (War or Auth.)",
+            "+800 mp/d | +20% train | -15% build | -5% stab (War, morale >= 35%)"
+        };
+        static const char *const c_tip_ru[4] = {
+            "+150 рез./д | +5% стройка",
+            "+250 рез./д | Без штрафов",
+            "+450 рез./д | +10% обуч. | -5% стройка (Война/Авт.)",
+            "+800 рез./д | +20% обуч. | -15% стройка | -5% стаб. (Война, дух >= 35%)"
+        };
+        float lw4 = ((float)w - (float)ui_s(12)) / 4.0f;
+        Vector2 dm = GetMousePosition();
+        for (int li = 0; li < 4; li++) {
+            Rectangle lb = {(float)x + (lw4 + (float)ui_s(4)) * (float)li, (float)y, lw4, (float)ui_s(22)};
+            bool is_cur = (strcmp(world->player_nation.conscription_law, c_codes[li]) == 0);
+            if (ui_button(lb, i18n_t(c_en[li], c_ru[li]), is_cur) && !is_cur) {
+                engine_set_conscription_law(db, world->player_nation.id, c_codes[li],
+                                            hud->status_msg, (int)sizeof(hud->status_msg));
+                hud->status_timer = 3.0f;
+                dirty = true;
+            }
+            if (!g_modal_block && CheckCollisionPointRec(dm, lb)) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s", i18n_t(c_tip_en[li], c_tip_ru[li]));
+            }
+        }
+        y += ui_s(28);
+
+        ui_draw_text(i18n_t("Economy Law (75 PP)", "Закон экономики (75 ПВ)"), x, y, 11, COL_ACCENT);
+        y += ui_s(17);
+        static const char *const e_codes[4] = {"CIVILIAN", "EARLY_MOB", "WAR_ECON", "TOTAL_MOB"};
+        static const char *const e_en[4] = {"Civilian", "Early Mob.", "War Econ.", "Total Mob."};
+        static const char *const e_ru[4] = {"Гражд.", "Ранняя м.", "Военная", "Тотальная"};
+        static const char *const e_tip_en[4] = {
+            "+10% CIV build | -10% MIL output",
+            "+5% CIV build | 0% MIL (War or ESC >= 15%)",
+            "+15% MIL build & output (War or Auth.)",
+            "+25% MIL build & output | -25% mp | -10% stab (War)"
+        };
+        static const char *const e_tip_ru[4] = {
+            "+10% стройка ГЗ | -10% выпуск ВЗ",
+            "+5% стройка ГЗ | 0% ВЗ (Война/ЭСК >= 15%)",
+            "+15% стройка и выпуск ВЗ (Война/Авт.)",
+            "+25% стройка и выпуск ВЗ | -25% рез. | -10% стаб. (Война)"
+        };
+        for (int li = 0; li < 4; li++) {
+            Rectangle lb = {(float)x + (lw4 + (float)ui_s(4)) * (float)li, (float)y, lw4, (float)ui_s(22)};
+            bool is_cur = (strcmp(world->player_nation.economy_law, e_codes[li]) == 0);
+            if (ui_button(lb, i18n_t(e_en[li], e_ru[li]), is_cur) && !is_cur) {
+                engine_set_economy_law(db, world->player_nation.id, e_codes[li],
+                                       hud->status_msg, (int)sizeof(hud->status_msg));
+                hud->status_timer = 3.0f;
+                dirty = true;
+            }
+            if (!g_modal_block && CheckCollisionPointRec(dm, lb)) {
+                snprintf(g_tooltip_text, sizeof(g_tooltip_text), "%s", i18n_t(e_tip_en[li], e_tip_ru[li]));
+            }
+        }
+        y += ui_s(28);
+        DrawLine(x, y, x + w, y, COL_BORDER);
+        y += ui_s(8);
 
         int ch = ui_s(76);
         Rectangle card = {(float)x, (float)y, (float)w, (float)ch};
@@ -1655,6 +1738,9 @@ static bool draw_side_drawer(HudState *hud,
                 y += ch + ui_s(8);
             }
         }
+        g_dec_content_h = y - dec_start_y;
+        EndScissorMode();
+        g_modal_block = dec_old_modal;
     } else if (hud->active_drawer == HUD_DRAWER_MARKET) {
         sqlite3 *raw = db_raw_handle(db);
         static int g_mkt_day = -1;
@@ -2326,6 +2412,21 @@ static bool draw_side_drawer(HudState *hud,
         }
         EndScissorMode();
     } else if (hud->active_drawer == HUD_DRAWER_PRODUCTION) {
+        static int g_prod_scroll = 0;
+        static int g_prod_content_h = 0;
+        int prod_clip_top = y;
+        int prod_view_h = max_y - y;
+        if (prod_view_h < ui_s(80)) prod_view_h = ui_s(80);
+        int prod_max_sc = g_prod_content_h > prod_view_h ? g_prod_content_h - prod_view_h : 0;
+        if (wheel != 0.0f) g_prod_scroll -= (int)(wheel * (float)ui_s(36));
+        if (g_prod_scroll < 0) g_prod_scroll = 0;
+        if (g_prod_scroll > prod_max_sc) g_prod_scroll = prod_max_sc;
+        int prod_start_y = y - g_prod_scroll;
+        y = prod_start_y;
+        bool prod_old_modal = g_modal_block;
+        Rectangle prod_clip_rec = {(float)x, (float)prod_clip_top, (float)w, (float)prod_view_h};
+        if (!CheckCollisionPointRec(GetMousePosition(), prod_clip_rec)) g_modal_block = true;
+        BeginScissorMode(x - ui_s(2), prod_clip_top, w + ui_s(4), prod_view_h);
         int free_mil = world->player_econ.factories_mil - world->player_econ.assigned_mil_factories;
         if (free_mil < 0) free_mil = 0;
 
@@ -2432,6 +2533,10 @@ static bool draw_side_drawer(HudState *hud,
         ui_draw_text(i18n_t("Tip: Stockpile supplies divisions & template editor.",
                             "Склад питает дивизии и редактор шаблонов."),
                      x, y + ui_s(6), 11, COL_TEXT_DIM);
+        y += ui_s(24);
+        g_prod_content_h = y - prod_start_y;
+        EndScissorMode();
+        g_modal_block = prod_old_modal;
     } else if (hud->active_drawer == HUD_DRAWER_ARMY) {
         float sub_gap = (float)ui_s(6);
         float sub_w = ((float)w - sub_gap * 2.0f) / 3.0f;
