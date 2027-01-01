@@ -3,6 +3,7 @@
 #include "ui/map_render.h"
 #include "ui/saves.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define LANG_CFG_PATH "saves/.lang"
@@ -17,7 +18,7 @@ typedef struct {
 
 static UiLang g_lang = LANG_RU;
 static float g_ui_scale = 1.0f;
-static char g_font_path[256] = {0};
+static char g_font_path[4096] = {0};
 static int g_codepoints[768];
 static int g_cp_count = 0;
 static FontCacheSlot g_font_cache[FONT_CACHE_MAX];
@@ -63,7 +64,14 @@ void i18n_init(void) {
         NULL
     };
 
-    for (int i = 0; candidates[i] != NULL; i++) {
+#ifdef CARTOGRAPH_ARCH
+    const char *font_path = getenv("CARTOGRAPH_FONT");
+    if (font_path && strlen(font_path) < sizeof(g_font_path) && FileExists(font_path)) {
+        snprintf(g_font_path, sizeof(g_font_path), "%s", font_path);
+    }
+#endif
+
+    for (int i = 0; g_font_path[0] == '\0' && candidates[i] != NULL; i++) {
         if (FileExists(candidates[i])) {
             snprintf(g_font_path, sizeof(g_font_path), "%s", candidates[i]);
             break;

@@ -1,10 +1,11 @@
 #include "ui/app.h"
 
-#ifdef __linux__
+#include <string.h>
+
+#if defined(__linux__) && !defined(CARTOGRAPH_ARCH)
 #define Font X11Font
 #include <X11/Xlib.h>
 #undef Font
-#include <string.h>
 extern Display *glfwGetX11Display(void);
 static void x11_toggle_fullscreen(void *win_ptr) {
     if (!win_ptr) return;
@@ -434,7 +435,7 @@ int app_run(const char *db_path) {
 
         if (IsKeyPressed(KEY_F11) && f11_cooldown <= 0.0f) {
             f11_cooldown = 0.25f;
-#ifdef __linux__
+#if defined(__linux__) && !defined(CARTOGRAPH_ARCH)
             x11_toggle_fullscreen(GetWindowHandle());
 #else
             ToggleBorderlessWindowed();
