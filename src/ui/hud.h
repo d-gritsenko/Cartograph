@@ -37,6 +37,21 @@ typedef struct {
     bool paused;
     int speed;
     MapMode map_mode;
+    MapSeaZone selected_sea_zone;
+    MapSeaZone selected_fleet_zone;
+    int selected_fleet_movement_id;
+    int selected_fleet_port_id;
+    int selected_ship_ids[MAP_MAX_NAVAL_SHIPS];
+    int selected_ship_count;
+    int selected_task_force_id;
+    int naval_ship_scroll;
+    int naval_force_scroll;
+    int naval_force_count;
+    bool admiral_popup;
+    bool naval_panel_opening;
+    bool sea_selection_changed;
+    int selected_naval_battle_id;
+    char map_tooltip[256];
     HudDrawerTab active_drawer;
 
     bool escalation_open;
@@ -61,7 +76,7 @@ typedef struct {
     char active_build_type[16];
     int selected_template_id;
 
-    char status_msg[96];
+    char status_msg[256];
     float status_timer;
 
     int last_seen_event_id;

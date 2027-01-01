@@ -243,11 +243,83 @@ CREATE TABLE IF NOT EXISTS nation_fleets (
     PRIMARY KEY (nation_id, sea_zone)
 );
 
+CREATE TABLE IF NOT EXISTS fleet_movements (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    from_zone TEXT NOT NULL CHECK (from_zone IN ('CHANNEL', 'NORTH_SEA', 'BALTIC', 'MED')),
+    to_zone TEXT NOT NULL CHECK (to_zone IN ('CHANNEL', 'NORTH_SEA', 'BALTIC', 'MED')),
+    destroyers INTEGER NOT NULL CHECK (destroyers >= 0),
+    battleships INTEGER NOT NULL CHECK (battleships >= 0),
+    from_port_id INTEGER REFERENCES provinces(id),
+    destination_port_id INTEGER REFERENCES provinces(id),
+    elapsed_days INTEGER NOT NULL DEFAULT 0 CHECK (elapsed_days BETWEEN 0 AND travel_days),
+    travel_days INTEGER NOT NULL CHECK (travel_days > 0),
+    CHECK ((from_zone <> to_zone OR COALESCE(from_port_id,0) <> COALESCE(destination_port_id,0))
+           AND destroyers + battleships > 0)
+);
+
+CREATE TABLE IF NOT EXISTS naval_port_regions (
+    province_id INTEGER PRIMARY KEY REFERENCES provinces(id) ON DELETE CASCADE,
+    sea_zone TEXT NOT NULL CHECK (sea_zone IN ('CHANNEL','NORTH_SEA','BALTIC','MED'))
+);
+
+CREATE TABLE IF NOT EXISTS naval_admirals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 3),
+    skill INTEGER NOT NULL CHECK (skill BETWEEN 1 AND 5),
+    UNIQUE(nation_id, slot)
+);
+
+CREATE TABLE IF NOT EXISTS naval_task_forces (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    admiral_id INTEGER UNIQUE REFERENCES naval_admirals(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS naval_ships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    ship_type TEXT NOT NULL CHECK (ship_type IN ('DESTROYER','BATTLESHIP')),
+    sea_zone TEXT CHECK (sea_zone IN ('CHANNEL','NORTH_SEA','BALTIC','MED')),
+    movement_id INTEGER REFERENCES fleet_movements(id) ON DELETE CASCADE,
+    task_force_id INTEGER REFERENCES naval_task_forces(id) ON DELETE SET NULL,
+    pending_task_force_id INTEGER REFERENCES naval_task_forces(id) ON DELETE SET NULL,
+    port_id INTEGER REFERENCES provinces(id),
+    hp REAL NOT NULL DEFAULT 100 CHECK (hp BETWEEN 0 AND 100),
+    FOREIGN KEY(nation_id,sea_zone) REFERENCES nation_fleets(nation_id,sea_zone) ON DELETE CASCADE,
+    CHECK ((sea_zone IS NOT NULL AND movement_id IS NULL) OR
+           (sea_zone IS NULL AND movement_id IS NOT NULL)),
+    CHECK (port_id IS NULL OR movement_id IS NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_naval_ships_location ON naval_ships(nation_id,sea_zone,movement_id,ship_type);
+CREATE INDEX IF NOT EXISTS idx_naval_ships_force ON naval_ships(task_force_id);
+
+CREATE TABLE IF NOT EXISTS naval_battles (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    game_day INTEGER NOT NULL CHECK (game_day >= 0),
+    sea_zone TEXT NOT NULL CHECK (sea_zone IN ('CHANNEL', 'NORTH_SEA', 'BALTIC', 'MED')),
+    nation_a INTEGER NOT NULL REFERENCES nations(id),
+    nation_b INTEGER NOT NULL REFERENCES nations(id),
+    a_dd INTEGER NOT NULL CHECK (a_dd >= 0),
+    a_bb INTEGER NOT NULL CHECK (a_bb >= 0),
+    b_dd INTEGER NOT NULL CHECK (b_dd >= 0),
+    b_bb INTEGER NOT NULL CHECK (b_bb >= 0),
+    a_dd_lost INTEGER NOT NULL CHECK (a_dd_lost BETWEEN 0 AND a_dd),
+    a_bb_lost INTEGER NOT NULL CHECK (a_bb_lost BETWEEN 0 AND a_bb),
+    b_dd_lost INTEGER NOT NULL CHECK (b_dd_lost BETWEEN 0 AND b_dd),
+    b_bb_lost INTEGER NOT NULL CHECK (b_bb_lost BETWEEN 0 AND b_bb),
+    CHECK (nation_a <> nation_b),
+    UNIQUE (game_day, sea_zone, nation_a, nation_b)
+);
+CREATE INDEX IF NOT EXISTS idx_naval_battles_recent ON naval_battles(game_day DESC, id DESC);
+
 CREATE TABLE IF NOT EXISTS ship_production (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
     ship_type TEXT NOT NULL CHECK (ship_type IN ('DESTROYER', 'BATTLESHIP')),
     sea_zone TEXT NOT NULL CHECK (sea_zone IN ('CHANNEL', 'NORTH_SEA', 'BALTIC', 'MED')),
+    port_id INTEGER REFERENCES provinces(id),
     dockyards_assigned INTEGER NOT NULL DEFAULT 1,
     progress REAL NOT NULL DEFAULT 0.0,
     cost REAL NOT NULL DEFAULT 2000.0

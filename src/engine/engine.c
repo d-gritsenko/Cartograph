@@ -1,3 +1,4 @@
+#include "engine/naval_routes.h"
 #include "engine/engine.h"
 
 #include <math.h>
@@ -5523,7 +5524,7 @@ static void step_war_reparations_and_puppets(HoIDB *db, const DbNation *nations,
     }
 }
 
-static void step_navy_daily(HoIDB *db,
+static int step_navy_daily(HoIDB *db,
                             const DbNation *nations,
                             int nation_count,
                             int new_day);
@@ -5703,7 +5704,10 @@ int engine_step_day(HoIDB *db) {
     step_historical_war_start(db, day + 1, nations, nation_count, provs, prov_count);
     step_historical_events(db, day + 1, nations, nation_count, provs, prov_count);
     step_war_reparations_and_puppets(db, nations, nation_count);
-    step_navy_daily(db, nations, nation_count, day + 1);
+    if (step_navy_daily(db, nations, nation_count, day + 1) != 0) {
+        db_rollback(db);
+        return -1;
+    }
     step_air_daily(db, nations, nation_count, day + 1);
 
     for (int ni = 0; ni < nation_count; ni++) {
@@ -7829,7 +7833,7 @@ static void queue_or_run_event(HoIDB *db,
     }
 }
 
-static void step_navy_daily(HoIDB *db,
+static int step_navy_daily(HoIDB *db,
                             const DbNation *nations,
                             int nation_count,
                             int new_day);
@@ -8077,7 +8081,7 @@ double engine_naval_superiority(HoIDB *db, int nation_id, const char *sea_zone) 
     sqlite3 *conn = db_raw_handle(db);
     DbFleet fleets[128];
     int fcnt = 0;
-    if (db_load_fleets(conn, 0, fleets, 128, &fcnt) != 0) return 1.0;
+    if (db_load_active_fleets(conn, 0, fleets, 128, &fcnt) != 0) return 1.0;
 
     double my_ctrl = 0.0;
     double enemy_ctrl = 0.0;
@@ -8120,6 +8124,11 @@ int engine_queue_ship(HoIDB *db, int nation_id, const char *ship_type, const cha
     bool is_dd = (strcmp(ship_type, "DESTROYER") == 0);
     bool is_bb = (strcmp(ship_type, "BATTLESHIP") == 0);
     if (!is_dd && !is_bb) return -1;
+    int delivery_port=db_find_naval_port(db_raw_handle(db),nation_id,sea_zone);
+    if (delivery_port<=0) {
+        if (out_msg && msg_sz) snprintf(out_msg,msg_sz,"%s",et("Build an owned port in this sea region first", "Сначала постройте свой порт в этом морском регионе"));
+        return -1;
+    }
     int max_d = is_dd ? 20 : 8;
     double cost = is_dd ? 2000.0 : 1800.0;
     double budget_cost = is_dd ? 50.0 : 120.0;
@@ -8200,32 +8209,121 @@ int engine_cancel_ship_production(HoIDB *db, int nation_id, int prod_id, char *o
     return 0;
 }
 
-int engine_transfer_fleet(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone, int dd, int bb, char *out_msg, size_t msg_sz) {
+static int order_fleet_move_impl(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone,
+                            int dd, int bb, const int *ship_ids, int ship_count, int destination_port, int pending_force, int *out_movement_id, char *out_msg, size_t msg_sz) {
+    if (out_movement_id) *out_movement_id = 0;
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Fleet transfer unavailable", "Не удалось перебросить флот"));
     if (!db || nation_id <= 0 || !is_valid_sea_zone(from_zone) || !is_valid_sea_zone(to_zone)) return -1;
-    if (strcmp(from_zone, to_zone) == 0 || (dd <= 0 && bb <= 0)) return -1;
+    if (dd < 0 || bb < 0 || (dd == 0 && bb == 0)) return -1;
     sqlite3 *conn = db_raw_handle(db);
+    if (db_sync_naval_ships(conn) != 0) return -1;
+    int source_port=0;
+    if (ship_ids) {
+        char verified[16]; int selected_dd=0,selected_bb=0;
+        if (db_validate_naval_selection(conn,nation_id,ship_ids,ship_count,verified,&source_port,&selected_dd,&selected_bb)!=0 ||
+            strcmp(verified,from_zone)!=0 || selected_dd!=dd || selected_bb!=bb) return -1;
+    }
+    DbNavalPort destination;
+    if (destination_port>0 && (db_get_naval_port(conn,nation_id,destination_port,&destination)!=0 || strcmp(destination.sea_zone,to_zone)!=0)) return -1;
+    if (strcmp(from_zone,to_zone)==0 && source_port==destination_port) return -1;
     DbFleet fl[16];
     int cnt = 0;
-    if (db_load_fleets(conn, nation_id, fl, 16, &cnt) != 0) return -1;
+    if ((ship_ids ? db_load_fleets(conn,nation_id,fl,16,&cnt) : db_load_active_fleets(conn,nation_id,fl,16,&cnt)) != 0) return -1;
     for (int i = 0; i < cnt; i++) {
         if (strcmp(fl[i].sea_zone, from_zone) != 0) continue;
         int m_dd = dd > fl[i].destroyers ? fl[i].destroyers : dd;
         int m_bb = bb > fl[i].battleships ? fl[i].battleships : bb;
         if (m_dd <= 0 && m_bb <= 0) return -1;
+        DbFleetMovement movement = {.nation_id = nation_id, .destroyers = m_dd, .battleships = m_bb,
+                                     .travel_days = naval_route_days(from_zone, to_zone)+(source_port>0)+(destination_port>0),
+                                     .from_port_id=source_port,.destination_port_id=destination_port};
+        snprintf(movement.from_zone, sizeof(movement.from_zone), "%s", from_zone);
+        snprintf(movement.to_zone, sizeof(movement.to_zone), "%s", to_zone);
+        int movement_id = 0;
         if (db_begin(db) != 0) return -1;
-        db_upsert_fleet(conn, nation_id, from_zone, -m_dd, -m_bb);
-        db_upsert_fleet(conn, nation_id, to_zone, m_dd, m_bb);
-        if (db_commit(db) != 0) {
+        if (db_add_fleet_movement(conn, &movement, &movement_id) != 0 ||
+            db_attach_ships_to_movement(conn,nation_id,from_zone,movement_id,m_dd,m_bb,ship_ids,ship_count) != 0 ||
+            db_upsert_fleet(conn, nation_id, from_zone, -m_dd, -m_bb) != 0) {
             db_rollback(db);
             return -1;
         }
-        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Fleet transferred", "Флот переброшен"));
+        if (pending_force>0) {
+            sqlite3_stmt *join=NULL;
+            if (sqlite3_prepare_v2(conn,"UPDATE naval_ships SET pending_task_force_id=?1 WHERE nation_id=?2 AND movement_id=?3;",-1,&join,NULL)!=SQLITE_OK) {
+                db_rollback(db); return -1;
+            }
+            sqlite3_bind_int(join,1,pending_force); sqlite3_bind_int(join,2,nation_id); sqlite3_bind_int(join,3,movement_id);
+            int rc=sqlite3_step(join); sqlite3_finalize(join);
+            if (rc!=SQLITE_DONE) { db_rollback(db); return -1; }
+        }
+        if (db_commit(db)!=0) { db_rollback(db); return -1; }
+        if (out_movement_id) *out_movement_id = movement_id;
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz,
+            et("Fleet underway: %d day(s)", "Флот в пути: %d дн."), movement.travel_days);
         return 0;
     }
     return -1;
 }
 
-static void step_navy_daily(HoIDB *db,
+int engine_order_fleet_move(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone,
+                            int dd, int bb, int *out_movement_id, char *out_msg, size_t msg_sz) {
+    return order_fleet_move_impl(db,nation_id,from_zone,to_zone,dd,bb,NULL,0,0,0,out_movement_id,out_msg,msg_sz);
+}
+
+int engine_order_ships_move(HoIDB *db, int nation_id, const int *ship_ids, int count,
+                            const char *to_zone, int *out_movement_id, char *out_msg, size_t msg_sz) {
+    if (out_movement_id) *out_movement_id=0;
+    if (out_msg && msg_sz>0) snprintf(out_msg,msg_sz,"%s",et("Select ships in one region", "Выберите корабли в одной области"));
+    if (!db || db_sync_naval_ships(db_raw_handle(db)) != 0) return -1;
+    char from[16]; int dd=0,bb=0;
+    if (db_validate_naval_selection(db_raw_handle(db),nation_id,ship_ids,count,from,NULL,&dd,&bb) != 0) return -1;
+    return order_fleet_move_impl(db,nation_id,from,to_zone,dd,bb,ship_ids,count,0,0,out_movement_id,out_msg,msg_sz);
+}
+
+int engine_order_ships_to_port(HoIDB *db,int nation,const int *ids,int count,int port_id,
+                               int *out_id,char *msg,size_t size) {
+    if (out_id) *out_id=0;
+    if (msg && size) snprintf(msg,size,"%s",et("Choose an owned port in a simulated sea region", "Выберите свой порт в доступном морском регионе"));
+    if (!db || db_sync_naval_ships(db_raw_handle(db))!=0) return -1;
+    DbNavalPort port; char from[16]; int dd=0,bb=0;
+    if (db_get_naval_port(db_raw_handle(db),nation,port_id,&port)!=0 ||
+        db_validate_naval_selection(db_raw_handle(db),nation,ids,count,from,NULL,&dd,&bb)!=0) return -1;
+    return order_fleet_move_impl(db,nation,from,port.sea_zone,dd,bb,ids,count,port_id,0,out_id,msg,size);
+}
+
+int engine_join_naval_task_force(HoIDB *db,int nation,int force,const int *ids,int count,
+                                 int *out_id,char *msg,size_t size) {
+    if (out_id) *out_id=0;
+    if (msg && size) snprintf(msg,size,"%s",et("Formation unavailable or underway", "Соединение недоступно или находится в пути"));
+    if (!db || db_sync_naval_ships(db_raw_handle(db))!=0) return -1;
+    sqlite3 *raw=db_raw_handle(db); sqlite3_stmt *stmt=NULL;
+    if (sqlite3_prepare_v2(raw,"SELECT s.sea_zone,COALESCE(s.port_id,0),COALESCE(s.movement_id,0) FROM naval_task_forces f "
+        "LEFT JOIN naval_ships s ON s.task_force_id=f.id WHERE f.id=?1 AND f.nation_id=?2 ORDER BY s.id LIMIT 1;",-1,&stmt,NULL)!=SQLITE_OK) return -1;
+    sqlite3_bind_int(stmt,1,force); sqlite3_bind_int(stmt,2,nation);
+    int rc=sqlite3_step(stmt); char target[16]={0}; int port=0,moving=0;
+    if (rc==SQLITE_ROW) {
+        const unsigned char *zone=sqlite3_column_text(stmt,0);
+        if (zone) snprintf(target,sizeof(target),"%s",zone);
+        port=sqlite3_column_int(stmt,1); moving=sqlite3_column_int(stmt,2);
+    }
+    sqlite3_finalize(stmt);
+    if (rc!=SQLITE_ROW || moving) return -1;
+    char from[16]; int source_port=0,dd=0,bb=0;
+    if (db_validate_naval_selection(raw,nation,ids,count,from,&source_port,&dd,&bb)!=0) return -1;
+    if (!target[0] || (strcmp(from,target)==0 && source_port==port)) {
+        rc=db_assign_naval_task_force(raw,nation,force,ids,count);
+        if (rc==0 && msg && size) snprintf(msg,size,"%s",et("Ships joined the formation", "Корабли добавлены в соединение"));
+        return rc;
+    }
+    return order_fleet_move_impl(db,nation,from,target,dd,bb,ids,count,port,force,out_id,msg,size);
+}
+
+int engine_transfer_fleet(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone,
+                          int dd, int bb, char *out_msg, size_t msg_sz) {
+    return engine_order_fleet_move(db, nation_id, from_zone, to_zone, dd, bb, NULL, out_msg, msg_sz);
+}
+
+static int step_navy_daily(HoIDB *db,
                             const DbNation *nations,
                             int nation_count,
                             int new_day) {
@@ -8240,23 +8338,30 @@ static void step_navy_daily(HoIDB *db,
             double spm = is_dd ? dd_spd_mult(tlvl) : bb_spd_mult(tlvl);
             double nprog = prods[i].progress + (double)prods[i].dockyards_assigned * spm;
             if (nprog >= prods[i].cost) {
-                db_upsert_fleet(conn, prods[i].nation_id, prods[i].sea_zone, is_dd ? 1 : 0, is_dd ? 0 : 1);
-                db_delete_ship_production(conn, prods[i].id);
+                DbNavalPort chosen;
+                int port=prods[i].port_id;
+                if (port<=0 || db_get_naval_port(conn,prods[i].nation_id,port,&chosen)!=0 || strcmp(chosen.sea_zone,prods[i].sea_zone)!=0)
+                    port=db_find_naval_port(conn,prods[i].nation_id,prods[i].sea_zone);
+                if (port>0) {
+                    if (db_spawn_port_ship(conn,prods[i].nation_id,prods[i].sea_zone,prods[i].ship_type,port)!=0 ||
+                        db_delete_ship_production(conn,prods[i].id)!=0) return -1;
+                } else if (db_update_ship_production(conn,prods[i].id,prods[i].dockyards_assigned,prods[i].cost)!=0) return -1;
             } else {
                 db_update_ship_production(conn, prods[i].id, prods[i].dockyards_assigned, nprog);
             }
         }
     }
 
+    if (db_step_fleet_movements(conn) != 0 || db_service_naval_ports(conn)!=0) return -1;
+
     if (new_day % 3 != 0) {
-        return;
+        return 0;
     }
 
     DbFleet fleets[128];
     int fcnt = 0;
-    if (db_load_fleets(conn, 0, fleets, 128, &fcnt) != 0 || fcnt == 0) {
-        return;
-    }
+    if (db_load_active_fleets(conn, 0, fleets, 128, &fcnt) != 0) return -1;
+    if (fcnt == 0) return 0;
 
     for (int z = 0; z < 4; z++) {
         const char *zone = g_sea_zones[z];
@@ -8272,6 +8377,8 @@ static void step_navy_daily(HoIDB *db,
             for (int b = a + 1; b < zcnt; b++) {
                 DbFleet *fa = &fleets[idxs[a]];
                 DbFleet *fb = &fleets[idxs[b]];
+                if (fa->destroyers + fa->battleships <= 0 ||
+                    fb->destroyers + fb->battleships <= 0) continue;
                 char rel[16] = {0};
                 if (db_get_diplomacy_relation(db, fa->nation_id, fb->nation_id, rel, sizeof(rel)) != 0 ||
                     strcmp(rel, "WAR") != 0) {
@@ -8297,38 +8404,45 @@ static void step_navy_daily(HoIDB *db,
                 double dmg_b = ((double)fb->destroyers * 10.0 * dd_dmg_mult(b_dd_l) +
                                 (double)fb->battleships * 70.0 * bb_dmg_mult(b_bb_l)) * 0.08 * fb_fuel;
 
+                dmg_a *= 1.0 + db_naval_command_bonus(conn,fa->nation_id,zone);
+                dmg_b *= 1.0 + db_naval_command_bonus(conn,fb->nation_id,zone);
+
                 double b_dd_arm = 10.0 * 1.0;
                 double b_bb_arm = 100.0 * bb_arm_mult(b_bb_l);
                 double a_dd_arm = 10.0 * 1.0;
                 double a_bb_arm = 100.0 * bb_arm_mult(a_bb_l);
 
-                int b_dd_lost = (int)(dmg_a / b_dd_arm);
-                if (b_dd_lost > fb->destroyers) b_dd_lost = fb->destroyers;
-                double rem_a = dmg_a - (double)b_dd_lost * b_dd_arm;
-                int b_bb_lost = rem_a > 0.0 ? (int)(rem_a / b_bb_arm) : 0;
-                if (b_bb_lost > fb->battleships) b_bb_lost = fb->battleships;
+                int b_dd_lost=0,b_bb_lost=0,a_dd_lost=0,a_bb_lost=0;
+                if (db_apply_naval_damage(conn,fb->nation_id,zone,dmg_a,b_dd_arm,b_bb_arm,&b_dd_lost,&b_bb_lost)!=0 ||
+                    db_apply_naval_damage(conn,fa->nation_id,zone,dmg_b,a_dd_arm,a_bb_arm,&a_dd_lost,&a_bb_lost)!=0) return -1;
 
-                int a_dd_lost = (int)(dmg_b / a_dd_arm);
-                if (a_dd_lost > fa->destroyers) a_dd_lost = fa->destroyers;
-                double rem_b = dmg_b - (double)a_dd_lost * a_dd_arm;
-                int a_bb_lost = rem_b > 0.0 ? (int)(rem_b / a_bb_arm) : 0;
-                if (a_bb_lost > fa->battleships) a_bb_lost = fa->battleships;
+                DbNavalBattle battle = {
+                    .game_day = new_day, .nation_a = fa->nation_id, .nation_b = fb->nation_id,
+                    .a_dd = fa->destroyers, .a_bb = fa->battleships,
+                    .b_dd = fb->destroyers, .b_bb = fb->battleships,
+                    .a_dd_lost = a_dd_lost, .a_bb_lost = a_bb_lost,
+                    .b_dd_lost = b_dd_lost, .b_bb_lost = b_bb_lost
+                };
+                snprintf(battle.sea_zone, sizeof(battle.sea_zone), "%s", zone);
+                if (db_record_naval_battle(conn, &battle) != 0) return -1;
 
                 if (a_dd_lost > 0 || a_bb_lost > 0) {
                     fa->destroyers -= a_dd_lost;
                     fa->battleships -= a_bb_lost;
-                    db_set_fleet_counts(conn, fa->nation_id, zone, fa->destroyers, fa->battleships);
+
                 }
                 if (b_bb_lost > 0 || b_dd_lost > 0) {
                     fb->destroyers -= b_dd_lost;
                     fb->battleships -= b_bb_lost;
-                    db_set_fleet_counts(conn, fb->nation_id, zone, fb->destroyers, fb->battleships);
+
                 }
+                if ((a_dd_lost+a_bb_lost+b_dd_lost+b_bb_lost)>0 && db_sync_naval_ships(conn)!=0) return -1;
             }
         }
     }
     (void)nations;
     (void)nation_count;
+    return db_sync_naval_ships(conn);
 }
 
 static double air_fighter_mult(int lvl) {

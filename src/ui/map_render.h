@@ -12,6 +12,12 @@
 #define MAP_MAX_EVENTS    128
 #define MAP_MAX_VERTS     48
 #define MAP_MAX_TRIS      (MAP_MAX_VERTS - 2)
+#define MAP_MAX_NAVAL_BATTLES 128
+#define MAP_NAVAL_REPORT_DAYS 7
+#define MAP_MAX_FLEET_MOVEMENTS 128
+#define MAP_MAX_NAVAL_MARKERS (MAP_MAX_FLEET_MOVEMENTS + MAP_MAX_PROVINCES + 8)
+#define MAP_MAX_NAVAL_SHIPS 1024
+#define MAP_MAX_TASK_FORCES 64
 
 typedef enum {
     MAP_MODE_POLITICAL  = 0,
@@ -81,6 +87,21 @@ typedef struct {
     int construction_count;
     DbUnitWaypoint waypoints[512];
     int waypoint_count;
+    DbFleet fleets[16];
+    int fleet_count;
+    DbFleetMovement fleet_movements[MAP_MAX_FLEET_MOVEMENTS];
+    int fleet_movement_count;
+    double naval_superiority[4];
+    DbNavalShip naval_ships[MAP_MAX_NAVAL_SHIPS];
+    int naval_ship_count;
+    DbNavalTaskForce task_forces[MAP_MAX_TASK_FORCES];
+    int task_force_count;
+    DbNavalAdmiral admirals[8];
+    int admiral_count;
+    DbNavalPort naval_ports[MAP_MAX_PROVINCES];
+    int naval_port_count;
+    DbNavalBattle naval_battles[MAP_MAX_NAVAL_BATTLES];
+    int naval_battle_count;
     int game_day;
     char game_date[32];
 } WorldSnapshot;
@@ -90,6 +111,49 @@ typedef struct {
     int geo_count;
     Rectangle world_bounds;
 } MapGeometry;
+
+typedef enum {
+    MAP_SEA_NONE = -1,
+    MAP_SEA_CHANNEL = 0,
+    MAP_SEA_NORTH,
+    MAP_SEA_BALTIC,
+    MAP_SEA_MED,
+    MAP_SEA_COUNT
+} MapSeaZone;
+
+typedef struct {
+    const char *code;
+    const char *name_en;
+    const char *name_ru;
+    Vector2 label_position;
+    MapProvinceGeo geometry;
+} MapSeaRegion;
+
+const MapSeaRegion *map_sea_region(MapSeaZone zone);
+MapSeaZone map_pick_sea_region(const MapGeometry *geo, Vector2 world_pos);
+void map_render_sea_labels(const MapGeometry *geo, const Camera2D *camera,
+                           MapSeaZone hovered, MapSeaZone selected,
+                           bool show_superiority, const double superiority[MAP_SEA_COUNT]);
+
+typedef struct {
+    MapSeaZone zone;
+    int battle_id; // Zero means the player's fleet; positive means a recent battle report.
+    int movement_id; // Positive for ships currently traveling.
+    int port_id;
+    Rectangle bounds;
+} MapNavalMarker;
+
+const DbFleet *map_player_fleet(const WorldSnapshot *world, MapSeaZone zone);
+const DbFleetMovement *map_player_fleet_movement(const WorldSnapshot *world, int movement_id);
+const DbNavalPort *map_player_port(const WorldSnapshot *world,int port_id);
+Vector2 map_fleet_movement_position(const DbFleetMovement *movement);
+
+int map_collect_naval_markers(const WorldSnapshot *world, const Camera2D *camera,
+                              MapNavalMarker *out, int capacity);
+bool map_pick_naval_marker(const WorldSnapshot *world, const Camera2D *camera,
+                           Vector2 screen_pos, MapNavalMarker *out);
+void map_render_naval_markers(const WorldSnapshot *world, const Camera2D *camera,
+                              MapSeaZone selected_fleet, int selected_port_id, int selected_movement_id, int selected_battle_id);
 
 typedef enum {
     MAP_UNIT_INFANTRY,
@@ -136,6 +200,9 @@ void map_render_world(const MapGeometry *geo,
                       MapMode mode,
                       int hovered_province_id,
                       int selected_province_id,
+                      bool show_seas,
+                      MapSeaZone hovered_sea,
+                      MapSeaZone selected_sea,
                       const int *selected_unit_ids,
                       int selected_unit_count);
 
