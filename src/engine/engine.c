@@ -2827,6 +2827,26 @@ static int step_ai_orders(HoIDB *db,
         memset(friendly_in_prov, 0, sizeof(friendly_in_prov));
         int enemy_adj_prov[256];
         memset(enemy_adj_prov, 0, sizeof(enemy_adj_prov));
+        double sup_ratio[256];
+        double sup_cap[256];
+        double sup_used[256];
+        for (int pi = 0; pi < 256; pi++) {
+            sup_ratio[pi] = 1.0;
+            sup_cap[pi] = 10.0;
+            sup_used[pi] = 0.0;
+        }
+        DbProvinceSupply ai_ps[256];
+        int ai_psc = 0;
+        if (db_compute_nation_supply(db, nations[ni].id, ai_ps, 256, &ai_psc) == 0) {
+            for (int k = 0; k < ai_psc; k++) {
+                int pi = find_province_idx(provs, prov_count, ai_ps[k].province_id);
+                if (pi >= 0 && pi < 256) {
+                    sup_ratio[pi] = ai_ps[k].ratio;
+                    sup_cap[pi] = ai_ps[k].capacity;
+                    sup_used[pi] = ai_ps[k].demand;
+                }
+            }
+        }
 
         for (int u = 0; u < unit_count; u++) {
             if (units[u].nation_id != nations[ni].id || units[u].is_encircled) continue;
@@ -2911,18 +2931,28 @@ static int step_ai_orders(HoIDB *db,
                     continue;
                 }
 
-                if (staying_here >= 6) {
+                double cur_sup = (u_pidx >= 0 && u_pidx < 256) ? sup_ratio[u_pidx] : 1.0;
+                bool over_supply = (u_pidx >= 0 && u_pidx < 256) &&
+                                   (cur_sup < 0.80 || sup_used[u_pidx] > sup_cap[u_pidx] * 0.95);
+                if (over_supply || staying_here >= 5) {
                     int side_target = 0;
-                    int side_min_fp = 9999;
+                    int side_score = 999999;
                     for (int e = 0; e < edge_count; e++) {
                         int epi = find_province_idx(provs, prov_count, edges[e].province_id);
                         if (epi < 0 || epi >= 256 || provs[epi].controller_id != nations[ni].id) continue;
                         if (edges[e].province_id == units[u].province_id) continue;
                         if (!are_neighbors_mem(neighbors, neighbor_count, units[u].province_id, edges[e].province_id)) continue;
                         int fp = friendly_in_prov[epi];
-                        if (fp + 3 <= staying_here && fp < side_min_fp) {
-                            side_min_fp = fp;
-                            side_target = edges[e].province_id;
+                        if (fp >= 10) continue;
+                        if (sup_used[epi] + 1.1 > sup_cap[epi] && sup_ratio[epi] < 0.85) continue;
+                        bool helps_supply = (over_supply && sup_ratio[epi] > cur_sup + 0.08);
+                        bool helps_balance = (fp + 2 <= staying_here && sup_ratio[epi] >= 0.70);
+                        if (helps_supply || helps_balance) {
+                            int sc = fp * 10 - (int)(sup_ratio[epi] * 25.0);
+                            if (sc < side_score) {
+                                side_score = sc;
+                                side_target = edges[e].province_id;
+                            }
                         }
                     }
                     if (side_target > 0) {
@@ -2987,7 +3017,13 @@ static int step_ai_orders(HoIDB *db,
                         int pi = find_province_idx(provs, prov_count, edges[e].province_id);
                         if (pi >= 0 && provs[pi].controller_id == nations[ni].id) {
                             int fp = (pi < 256) ? friendly_in_prov[pi] : edges[e].friendly_units;
-                            int sc = fp * 10 - (edges[e].enemy_units > 0 ? 5 : 0);
+                            int sup_pen = 0;
+                            if (pi < 256) {
+                                if (sup_ratio[pi] < 0.65) sup_pen += 80;
+                                else if (sup_ratio[pi] < 0.85) sup_pen += 30;
+                                if (sup_used[pi] + 1.1 > sup_cap[pi]) sup_pen += 50;
+                            }
+                            int sc = fp * 10 + sup_pen - (edges[e].enemy_units > 0 ? 5 : 0);
                             if (sc < best_fill_score) {
                                 best_fill_score = sc;
                                 best_fill_target = edges[e].province_id;
@@ -3005,10 +3041,17 @@ static int step_ai_orders(HoIDB *db,
                 units[u].move_progress = 0.0;
                 if (u_pidx >= 0 && u_pidx < 256) {
                     leaving_from[u_pidx]++;
+                    if (sup_used[u_pidx] > 1.2) sup_used[u_pidx] -= 1.2;
+                    else sup_used[u_pidx] = 0.0;
                 }
                 int dst_idx = find_province_idx(provs, prov_count, best_target);
                 if (dst_idx >= 0 && dst_idx < 256 && provs[dst_idx].controller_id == nations[ni].id) {
                     friendly_in_prov[dst_idx]++;
+                    sup_used[dst_idx] += 1.2;
+                    if (sup_cap[dst_idx] > 0.1 && sup_used[dst_idx] > sup_cap[dst_idx]) {
+                        double nr = sup_cap[dst_idx] / sup_used[dst_idx];
+                        if (nr < sup_ratio[dst_idx]) sup_ratio[dst_idx] = nr;
+                    }
                 }
                 sqlite3_reset(stmt_set);
                 sqlite3_bind_int(stmt_set, 1, best_target);
@@ -5426,28 +5469,61 @@ int engine_step_day(HoIDB *db) {
                 if (sqlite3_step(s_cqc) == SQLITE_ROW) cq_count = sqlite3_column_int(s_cqc, 0);
                 sqlite3_finalize(s_cqc);
             }
-            if (cq_count == 0) {
+            int max_cq = (econ.factories_civ + 9) / 10;
+            if (max_cq < 1) max_cq = 1;
+            if (max_cq > 6) max_cq = 6;
+            bool ai_at_war = is_nation_at_war(conn, nations[ni].id);
+            while (cq_count < max_cq) {
                 const char *try_types[3];
-                if (econ.factories_civ < 4) {
+                if (!ai_at_war && day < 540) {
+                    if (cq_count % 3 == 2) {
+                        try_types[0] = "INFRA";
+                        try_types[1] = "CIV";
+                        try_types[2] = "MIL";
+                    } else {
+                        try_types[0] = "CIV";
+                        try_types[1] = "INFRA";
+                        try_types[2] = "MIL";
+                    }
+                } else if (econ.factories_civ < 6) {
                     try_types[0] = "CIV";
                     try_types[1] = "MIL";
                     try_types[2] = "INFRA";
                 } else {
                     try_types[0] = "MIL";
-                    try_types[1] = "CIV";
-                    try_types[2] = "INFRA";
+                    try_types[1] = "INFRA";
+                    try_types[2] = "CIV";
                 }
                 bool queued = false;
                 for (int bt = 0; bt < 3 && !queued; bt++) {
+                    int best_pi = -1;
+                    int best_infra = -1;
                     for (int pi = 0; pi < prov_count; pi++) {
                         if (provs[pi].controller_id != nations[ni].id) continue;
-                        if (queue_construction_core(db, nations[ni].id, provs[pi].id,
+                        if (strcmp(try_types[bt], "INFRA") == 0) {
+                            if (provs[pi].infrastructure >= 4) continue;
+                            if (best_pi < 0 || provs[pi].infrastructure < best_infra) {
+                                best_infra = provs[pi].infrastructure;
+                                best_pi = pi;
+                            }
+                        } else if (provs[pi].infrastructure > best_infra) {
+                            if (queue_construction_core(db, nations[ni].id, provs[pi].id,
+                                                        try_types[bt], false, NULL, 0) == 0) {
+                                queued = true;
+                                cq_count++;
+                                break;
+                            }
+                        }
+                    }
+                    if (!queued && best_pi >= 0) {
+                        if (queue_construction_core(db, nations[ni].id, provs[best_pi].id,
                                                     try_types[bt], false, NULL, 0) == 0) {
                             queued = true;
-                            break;
+                            cq_count++;
                         }
                     }
                 }
+                if (!queued) break;
             }
             step_ai_training(db, &nations[ni], &econ);
         }
@@ -5705,7 +5781,7 @@ int engine_step_day(HoIDB *db) {
                                 : template_speed_mult_from_req(units[i].req_inf_kit, units[i].req_truck, units[i].req_tank);
         int a_trk_lvl = db_get_nation_tech_level(conn, units[i].nation_id, "MIL_TRUCK");
         if (a_trk_lvl < 0) a_trk_lvl = 0;
-        double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed * (1.0 + 0.06 * (double)a_trk_lvl) * (1.0 + a_cmd_spd);
+        double speed = 0.34 * terrain_move_factor(provs[tp_idx].terrain) * unit_speed * (1.0 + 0.03 * (double)a_trk_lvl) * (1.0 + a_cmd_spd);
         speed *= season_move_mult(day + 1, provs[tp_idx].center_y);
         if (has_river) speed *= 0.75;
         if (units[i].is_encircled) speed *= 0.50;
@@ -5807,8 +5883,8 @@ int engine_step_day(HoIDB *db) {
             int d_tnk_lvl = db_get_nation_tech_level(conn, units[di].nation_id, "MIL_TANK");
             if (d_inf_lvl < 0) d_inf_lvl = 0;
             if (d_tnk_lvl < 0) d_tnk_lvl = 0;
-            double d_soft_def = units[di].soft_defense * (1.0 + 0.08 * (double)d_inf_lvl);
-            double d_hard_def = units[di].hard_defense * (1.0 + 0.10 * (double)d_tnk_lvl);
+            double d_soft_def = units[di].soft_defense * (1.0 + 0.05 * (double)d_inf_lvl);
+            double d_hard_def = units[di].hard_defense * (1.0 + 0.07 * (double)d_tnk_lvl);
             double eff_def = d_soft_def * (1.0 - avg_atk_hard)
                            + d_hard_def * avg_atk_hard;
             double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
@@ -5836,8 +5912,8 @@ int engine_step_day(HoIDB *db) {
             int a_tnk_lvl = db_get_nation_tech_level(conn, units[ai].nation_id, "MIL_TANK");
             if (a_inf_lvl < 0) a_inf_lvl = 0;
             if (a_tnk_lvl < 0) a_tnk_lvl = 0;
-            double a_soft_atk = units[ai].soft_attack * (1.0 + 0.08 * (double)a_inf_lvl);
-            double a_hard_atk = units[ai].hard_attack * (1.0 + 0.10 * (double)a_tnk_lvl);
+            double a_soft_atk = units[ai].soft_attack * (1.0 + 0.05 * (double)a_inf_lvl);
+            double a_hard_atk = units[ai].hard_attack * (1.0 + 0.07 * (double)a_tnk_lvl);
             double eff_atk = a_soft_atk * (1.0 - avg_def_hard)
                            + a_hard_atk * avg_def_hard;
             int ap_idx = find_province_idx(provs, prov_count, units[ai].province_id);
@@ -6367,6 +6443,50 @@ int engine_step_day(HoIDB *db) {
             log_event(db, "CAPITULATION", cdesc);
             db_load_provinces(db, provs, 256, &prov_count);
         }
+    }
+
+    bool cap_relocated = false;
+    for (int ni = 0; ni < nation_count; ni++) {
+        int nid = nations[ni].id;
+        int cap_id = nations[ni].capital_province_id;
+        int cap_idx = find_province_idx(provs, prov_count, cap_id);
+        if (cap_idx >= 0 && provs[cap_idx].controller_id == nid) continue;
+        int ctrl_cnt = 0;
+        int best_pi = -1;
+        int best_score = -1;
+        for (int pi = 0; pi < prov_count; pi++) {
+            if (provs[pi].controller_id != nid) continue;
+            ctrl_cnt++;
+            int sc = (strcmp(provs[pi].terrain, "URBAN") == 0 ? 1000 : 0)
+                   + (provs[pi].has_supply_hub ? 500 : 0)
+                   + (provs[pi].factories_civ + provs[pi].factories_mil) * 10
+                   + provs[pi].infrastructure;
+            if (sc > best_score) {
+                best_score = sc;
+                best_pi = pi;
+            }
+        }
+        if (ctrl_cnt >= 2 && best_pi >= 0) {
+            int new_cap = provs[best_pi].id;
+            sqlite3_stmt *scap = NULL;
+            if (sqlite3_prepare_v2(conn,
+                    "UPDATE nations SET capital_province_id = ?1 WHERE id = ?2;",
+                    -1, &scap, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(scap, 1, new_cap);
+                sqlite3_bind_int(scap, 2, nid);
+                sqlite3_step(scap);
+                sqlite3_finalize(scap);
+            }
+            nations[ni].capital_province_id = new_cap;
+            cap_relocated = true;
+            char mdesc[160];
+            snprintf(mdesc, sizeof(mdesc), "%s relocated capital to %s.",
+                     nations[ni].tag, provs[best_pi].name);
+            log_event(db, "INFO", mdesc);
+        }
+    }
+    if (cap_relocated) {
+        db_update_supply(db, NULL);
     }
 
     step_ai_diplomacy(db, day + 1, nations, nation_count, provs, prov_count, neighbors, neighbor_count);
@@ -7298,7 +7418,7 @@ static void apply_hist_event_choice(HoIDB *db,
             force_war_relation(conn, ger_id, sov_id);
             call_allies_to_war(db, ger_id, sov_id);
             adjust_morale_stab(conn, ger_id, 10.0, 0.0);
-            db_set_nation_decision_days(conn, ger_id, "BARB_BLITZ", 1, 45);
+            db_set_nation_decision_days(conn, ger_id, "BARB_BLITZ", 1, 90);
             db_set_nation_decision_days(conn, ger_id, "BARB_STALL_DAYS", 1, 0);
             log_event(db, "WAR", "22.06.41: Operation Barbarossa begins!");
             queue_or_run_event(db, nations, ncount, sov_id, "SOV_BARB");
@@ -7308,8 +7428,7 @@ static void apply_hist_event_choice(HoIDB *db,
         }
     } else if (strcmp(code, "SOV_BARB") == 0) {
         adjust_morale_stab(conn, nation_id, 20.0, 10.0);
-        db_set_nation_decision_days(conn, nation_id, "AGIT_MOTHERLAND", 1, 365);
-        db_set_nation_decision_days(conn, nation_id, "AGIT_ALL_FOR_FRONT", 1, 180);
+        db_set_nation_decision_days(conn, nation_id, "AGIT_MOTHERLAND", 1, 180);
         log_event(db, "MORALE", "USSR rallies for the Great Patriotic War (+20 morale, +10 stability).");
     }
 }

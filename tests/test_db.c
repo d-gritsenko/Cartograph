@@ -62,7 +62,7 @@ int main(void) {
     DbProvince provinces[256];
     int prov_count = 0;
     assert(db_load_provinces(db, provinces, 256, &prov_count) == 0);
-    assert(prov_count == 134);
+    assert(prov_count == 147);
 
     DbNation ger = {0}, pol = {0}, sov = {0};
     assert(db_get_nation_by_tag(db, "GER", &ger) == 0);
@@ -221,7 +221,7 @@ int main(void) {
     int supplied[256];
     int supplied_count = 0;
     assert(db_get_supplied_provinces(db, sov.id, supplied, 256, &supplied_count) == 0);
-    assert(supplied_count == 21);
+    assert(supplied_count == 34);
 
     assert(db_begin(db) == 0);
     assert(db_set_province_controller(db, 31, ger.id) == 0);
@@ -290,7 +290,7 @@ int main(void) {
     assert(strcmp(info.nation_tag, "SOV") == 0);
     assert(info.game_day == 18);
     assert(strcmp(info.game_date, "18.01.39") == 0);
-    assert(info.provinces_controlled == 22);
+    assert(info.provinces_controlled == 35);
 
     const char *snap_path = "build/test_snapshot.db";
     remove(snap_path);
@@ -466,6 +466,6 @@ int main(void) {
     assert(emb_cnt == 0);
 
     db_close(db);
-    printf("DB tests passed: 134 provinces, 28 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
+    printf("DB tests passed: 147 provinces, 28 nations, WAL+FK, ACID, CTE encirclement, save/load roundtrip OK.\n");
     return 0;
 }

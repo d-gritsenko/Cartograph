@@ -1657,13 +1657,19 @@ static bool draw_side_drawer(HudState *hud,
         }
     } else if (hud->active_drawer == HUD_DRAWER_MARKET) {
         sqlite3 *raw = db_raw_handle(db);
-        DbTradeContract contracts[64];
-        int contract_count = 0;
-        DbTradeEmbargo embargoes[64];
-        int embargo_count = 0;
-        if (raw) {
+        static int g_mkt_day = -1;
+        static int g_mkt_nid = -1;
+        static DbTradeContract contracts[64];
+        static int contract_count = 0;
+        static DbTradeEmbargo embargoes[64];
+        static int embargo_count = 0;
+        if (raw && (g_mkt_day != world->game_day || g_mkt_nid != world->player_nation.id || dirty)) {
+            contract_count = 0;
+            embargo_count = 0;
             db_load_trade_contracts(raw, contracts, 64, &contract_count);
             db_load_embargoes(raw, embargoes, 64, &embargo_count);
+            g_mkt_day = world->game_day;
+            g_mkt_nid = world->player_nation.id;
         }
 
         char thdr[160];
@@ -1760,6 +1766,23 @@ static bool draw_side_drawer(HudState *hud,
         int sup_surplus[32];
         int sup_cur_amt[32];
         int sup_count = 0;
+        static int g_surp_day = -1;
+        static int g_surp_nid = -1;
+        static int g_surp_res = -1;
+        static int g_surp_vals[64];
+        bool surp_refresh = (raw && (g_surp_day != world->game_day || g_surp_nid != world->player_nation.id || g_surp_res != sel_res || dirty));
+        if (surp_refresh) {
+            for (int si = 0; si < world->nation_count && si < 64; si++) {
+                int s = 0;
+                if (world->nations[si].id != world->player_nation.id && count_controlled_provinces(world, world->nations[si].id) > 0) {
+                    db_get_nation_trade_surplus(raw, world->nations[si].id, res_code, &s);
+                }
+                g_surp_vals[si] = s;
+            }
+            g_surp_day = world->game_day;
+            g_surp_nid = world->player_nation.id;
+            g_surp_res = sel_res;
+        }
         for (int i = 0; i < world->nation_count && sup_count < 32; i++) {
             const DbNation *n = &world->nations[i];
             if (n->id == world->player_nation.id) continue;
@@ -1775,10 +1798,7 @@ static bool draw_side_drawer(HudState *hud,
                 }
             }
 
-            int surplus = 0;
-            if (raw) {
-                db_get_nation_trade_surplus(raw, n->id, res_code, &surplus);
-            }
+            int surplus = (i < 64) ? g_surp_vals[i] : 0;
             if (surplus <= 0 && cur_amt <= 0) continue;
 
             sup_indices[sup_count] = i;
@@ -1909,16 +1929,24 @@ static bool draw_side_drawer(HudState *hud,
 
         sqlite3 *d_raw = db_raw_handle(db);
         if (d_raw) {
-            DbFleet p_fl[16];
-            int p_fcnt = 0;
-            int p_dd = 0, p_bb = 0;
-            db_load_fleets(d_raw, world->player_nation.id, p_fl, 16, &p_fcnt);
-            for (int f = 0; f < p_fcnt; f++) {
-                p_dd += p_fl[f].destroyers;
-                p_bb += p_fl[f].battleships;
+            static int g_dp_day = -1;
+            static int g_dp_nid = -1;
+            static int g_dp_ships = 0;
+            if (g_dp_day != world->game_day || g_dp_nid != world->player_nation.id || dirty) {
+                DbFleet p_fl[16];
+                int p_fcnt = 0;
+                int p_dd = 0, p_bb = 0;
+                db_load_fleets(d_raw, world->player_nation.id, p_fl, 16, &p_fcnt);
+                for (int f = 0; f < p_fcnt; f++) {
+                    p_dd += p_fl[f].destroyers;
+                    p_bb += p_fl[f].battleships;
+                }
+                g_dp_ships = p_dd + p_bb;
+                g_dp_day = world->game_day;
+                g_dp_nid = world->player_nation.id;
             }
             char s_tot[64];
-            snprintf(s_tot, sizeof(s_tot), i18n_t("Ships: %d", "Корабли: %d"), p_dd + p_bb);
+            snprintf(s_tot, sizeof(s_tot), i18n_t("Ships: %d", "Корабли: %d"), g_dp_ships);
             int stw = ui_measure_text(s_tot, 11);
             ui_draw_text(s_tot, x + w - stw - ui_s(10), y + ui_s(10), 11, COL_BLUE);
         }
@@ -2056,8 +2084,28 @@ static bool draw_side_drawer(HudState *hud,
         }
     } else if (hud->active_drawer == HUD_DRAWER_NAVY) {
         sqlite3 *raw = db_raw_handle(db);
-        int tot_d = 0, asg_d = 0;
-        if (raw) db_get_nation_dockyards(raw, world->player_nation.id, &tot_d, &asg_d);
+        static int g_nv_day = -1;
+        static int g_nv_nid = -1;
+        static int tot_d = 0, asg_d = 0;
+        static DbFleet my_fl[16];
+        static int my_fcnt = 0;
+        static DbShipProduction sp[32];
+        static int sp_cnt = 0;
+        static double z_sup[4] = {0.5, 0.5, 0.5, 0.5};
+        static const char *const z_codes[4] = {"CHANNEL", "NORTH_SEA", "BALTIC", "MED"};
+        if (raw && (g_nv_day != world->game_day || g_nv_nid != world->player_nation.id || dirty)) {
+            tot_d = 0; asg_d = 0;
+            db_get_nation_dockyards(raw, world->player_nation.id, &tot_d, &asg_d);
+            my_fcnt = 0;
+            db_load_fleets(raw, world->player_nation.id, my_fl, 16, &my_fcnt);
+            sp_cnt = 0;
+            db_load_ship_production(raw, world->player_nation.id, sp, 32, &sp_cnt);
+            for (int z = 0; z < 4; z++) {
+                z_sup[z] = engine_naval_superiority(db, world->player_nation.id, z_codes[z]);
+            }
+            g_nv_day = world->game_day;
+            g_nv_nid = world->player_nation.id;
+        }
         int free_d = tot_d - asg_d;
         if (free_d < 0) free_d = 0;
 
@@ -2069,7 +2117,6 @@ static bool draw_side_drawer(HudState *hud,
         ui_draw_text(hdr, x, y, 12, COL_ACCENT);
         y += ui_s(22);
 
-        static const char *const z_codes[4] = {"CHANNEL", "NORTH_SEA", "BALTIC", "MED"};
         static const char *const z_en[4] = {"English Channel", "North Sea", "Baltic Sea", "Mediterranean"};
         static const char *const z_ru[4] = {"Ла-Манш", "Северное море", "Балтика", "Средиземное море"};
         static const char *const z_short_en[4] = {"Chan.", "N.Sea", "Balt.", "Med."};
@@ -2079,10 +2126,6 @@ static bool draw_side_drawer(HudState *hud,
         static int g_split_dd = 0;
         static int g_split_bb = 0;
         static int g_navy_scroll = 0;
-
-        DbFleet my_fl[16];
-        int my_fcnt = 0;
-        if (raw) db_load_fleets(raw, world->player_nation.id, my_fl, 16, &my_fcnt);
 
         int z_dd[4] = {0, 0, 0, 0};
         int z_bb[4] = {0, 0, 0, 0};
@@ -2117,10 +2160,6 @@ static bool draw_side_drawer(HudState *hud,
             }
         }
 
-        DbShipProduction sp[32];
-        int sp_cnt = 0;
-        if (raw) db_load_ship_production(raw, world->player_nation.id, sp, 32, &sp_cnt);
-
         int ch = ui_s(56);
         int z_gap = ui_s(5);
         int split_h = (g_split_from_z >= 0) ? ui_s(124) : 0;
@@ -2143,7 +2182,7 @@ static bool draw_side_drawer(HudState *hud,
         for (int z = 0; z < 4; z++) {
             int dd = z_dd[z];
             int bb = z_bb[z];
-            double sup = engine_naval_superiority(db, world->player_nation.id, z_codes[z]);
+            double sup = z_sup[z];
             bool is_split_src = (g_split_from_z == z);
             Rectangle card = {(float)x, (float)draw_y, (float)w, (float)ch};
             DrawRectangleRec(card, is_split_src ? COL_BG_BTN_ACT : COL_BG_CARD);
@@ -3102,10 +3141,15 @@ static bool draw_side_drawer(HudState *hud,
         }
     } else if (hud->active_drawer == HUD_DRAWER_RESEARCH) {
         sqlite3 *raw = db_raw_handle(db);
-        DbNationTech techs[16];
-        int tech_count = 0;
-        if (raw) {
+        static int g_res_day = -1;
+        static int g_res_nid = -1;
+        static DbNationTech techs[16];
+        static int tech_count = 0;
+        if (raw && (g_res_day != world->game_day || g_res_nid != world->player_nation.id || dirty)) {
+            tech_count = 0;
             db_load_nation_techs(raw, world->player_nation.id, techs, 16, &tech_count);
+            g_res_day = world->game_day;
+            g_res_nid = world->player_nation.id;
         }
 
         struct {
@@ -3117,9 +3161,9 @@ static bool draw_side_drawer(HudState *hud,
             Color col;
             int branch;
         } defs[] = {
-            {"MIL_INF_KIT",    "Infantry Equipment",  "Пехотное снаряжение",    "+8% soft atk/def", "+8% пех. атк/защ", COL_BLUE,   0},
-            {"MIL_TRUCK",      "Trucks",              "Грузовики",              "+6% speed",        "+6% скорость",     COL_GREEN,  0},
-            {"MIL_TANK",       "Tanks",               "Танки",                  "+10% hard atk/def","+10% броне. атк/защ", COL_ORANGE, 0},
+            {"MIL_INF_KIT",    "Infantry Equipment",  "Пехотное снаряжение",    "+5% soft atk/def", "+5% пех. атк/защ", COL_BLUE,   0},
+            {"MIL_TRUCK",      "Trucks",              "Грузовики",              "+3% speed",        "+3% скорость",     COL_GREEN,  0},
+            {"MIL_TANK",       "Tanks",               "Танки",                  "+7% hard atk/def","+7% броне. атк/защ", COL_ORANGE, 0},
             {"INDUSTRY_SLOTS", "Industrial Dev.",     "Развитие промышленности","+2 slots",         "+2 слота",         COL_ACCENT, 1},
             {"INDUSTRY_EFF",   "Industrial Eff.",     "Индустр. эффективность", "+10% build speed", "+10% скорость",    COL_BLUE,   1},
             {"NAV_DD",         "Destroyers",          "Эсминцы (1..3)",         "+ctrl/+spd/+dmg",  "+контр/+скор/+урон", COL_BLUE, 2},
@@ -4121,9 +4165,19 @@ static bool has_available_research(HoIDB *db, int nation_id) {
     if (!db || nation_id <= 0) return false;
     sqlite3 *raw = db_raw_handle(db);
     if (!raw) return false;
+    static double g_ar_last_t = -10.0;
+    static int g_ar_last_nid = -1;
+    static bool g_ar_last_val = false;
+    double now = GetTime();
+    if (g_ar_last_nid == nation_id && now - g_ar_last_t < 0.25) {
+        return g_ar_last_val;
+    }
+    g_ar_last_t = now;
+    g_ar_last_nid = nation_id;
     DbNationTech techs[16];
     int tech_count = 0;
     if (db_load_nation_techs(raw, nation_id, techs, 16, &tech_count) != 0) {
+        g_ar_last_val = false;
         return false;
     }
     static const char *const codes[5] = {
@@ -4140,9 +4194,11 @@ static bool has_available_research(HoIDB *db, int nation_id) {
             }
         }
         if (lvl < 5 && prog <= 0.0) {
+            g_ar_last_val = true;
             return true;
         }
     }
+    g_ar_last_val = false;
     return false;
 }
 
@@ -4567,10 +4623,18 @@ bool hud_update_and_draw(HudState *hud,
     }
 
     bool has_peace_conf = false;
+    static int g_pc_day = -1;
+    static int g_pc_nid = -1;
+    static bool g_pc_cached = false;
     if (db && world && world->player_nation.id > 0) {
-        DbPeaceConference pchk[1];
-        int pchk_cnt = 0;
-        if (db_load_peace_conferences(db_raw_handle(db), world->player_nation.id, pchk, 1, &pchk_cnt) == 0 && pchk_cnt > 0) {
+        if (g_pc_day != world->game_day || g_pc_nid != world->player_nation.id || dirty) {
+            DbPeaceConference pchk[1];
+            int pchk_cnt = 0;
+            g_pc_cached = (db_load_peace_conferences(db_raw_handle(db), world->player_nation.id, pchk, 1, &pchk_cnt) == 0 && pchk_cnt > 0);
+            g_pc_day = world->game_day;
+            g_pc_nid = world->player_nation.id;
+        }
+        if (g_pc_cached) {
             has_peace_conf = true;
             hud->paused = true;
             hud->modal_active = true;
@@ -4585,8 +4649,17 @@ bool hud_update_and_draw(HudState *hud,
         (g_army_nation_id != world->player_nation.id || dirty)) {
         refresh_army_cache(db, world->player_nation.id);
     }
+    static int g_slot_day = -1;
+    static int g_slot_nid = -1;
+    static int g_slot_lvl = 0;
+    if (db && world && world->player_nation.id > 0 &&
+        (g_slot_day != world->game_day || g_slot_nid != world->player_nation.id || dirty)) {
+        g_slot_lvl = db_get_nation_tech_level(db_raw_handle(db), world->player_nation.id, "INDUSTRY_SLOTS");
+        g_slot_day = world->game_day;
+        g_slot_nid = world->player_nation.id;
+    }
     map_render_set_build_mode(hud->active_build_type);
-    map_render_set_slot_tech_level(db ? db_get_nation_tech_level(db_raw_handle(db), world->player_nation.id, "INDUSTRY_SLOTS") : 0);
+    map_render_set_slot_tech_level(g_slot_lvl);
     map_render_set_army_frontlines(g_army_frontlines, g_army_frontline_count);
     draw_top_bars(hud, world, sw);
     draw_status_banner(hud, sw);
