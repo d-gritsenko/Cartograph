@@ -390,7 +390,9 @@ static int queued_factory_count(const WorldSnapshot *world, int province_id) {
     for (int i = 0; i < world->construction_count; i++) {
         const DbConstructionItem *ci = &world->construction_queue[i];
         if (ci->province_id == province_id &&
-            (strcmp(ci->building_type, "CIV") == 0 || strcmp(ci->building_type, "MIL") == 0)) {
+            (strcmp(ci->building_type, "CIV") == 0 ||
+             strcmp(ci->building_type, "MIL") == 0 ||
+             strcmp(ci->building_type, "DOCKYARD") == 0)) {
             cnt++;
         }
     }
@@ -401,7 +403,7 @@ static bool build_mode_can_build(const WorldSnapshot *world, const DbProvince *p
     if (!world || !prov || !btype || btype[0] == '\0') return false;
     if (prov->controller_id != world->player_nation.id) return false;
     if (strcmp(btype, "CIV") == 0 || strcmp(btype, "MIL") == 0) {
-        return (prov->factories_civ + prov->factories_mil + queued_factory_count(world, prov->id)) < build_mode_slot_limit(prov);
+        return (prov->factories_civ + prov->factories_mil + prov->dockyards + queued_factory_count(world, prov->id)) < build_mode_slot_limit(prov);
     }
     if (strcmp(btype, "DOCKYARD") == 0) {
         return prov->is_coastal == 1 && (prov->factories_civ + prov->factories_mil + prov->dockyards + queued_factory_count(world, prov->id)) < build_mode_slot_limit(prov);
@@ -1388,7 +1390,7 @@ void map_render_labels(const WorldSnapshot *world,
                 bool can_b = build_mode_can_build(world, p, g_build_mode);
                 if (strcmp(g_build_mode, "CIV") == 0 || strcmp(g_build_mode, "MIL") == 0) {
                     snprintf(bbuf, sizeof(bbuf), "%d/%d",
-                             p->factories_civ + p->factories_mil + queued_factory_count(world, p->id),
+                             p->factories_civ + p->factories_mil + p->dockyards + queued_factory_count(world, p->id),
                              build_mode_slot_limit(p));
                 } else if (strcmp(g_build_mode, "DOCKYARD") == 0) {
                     snprintf(bbuf, sizeof(bbuf), "%s", p->is_coastal ? "+DOCK" : "INLAND");

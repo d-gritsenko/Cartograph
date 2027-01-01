@@ -1997,6 +1997,23 @@ int engine_start_research(sqlite3 *db, int nation_id, const char *tech_code, cha
         }
         return -1;
     }
+    DbNationTech existing[16];
+    int existing_cnt = 0;
+    int active_cnt = 0;
+    if (db_load_nation_techs(db, nation_id, existing, 16, &existing_cnt) == 0) {
+        for (int i = 0; i < existing_cnt; i++) {
+            if (existing[i].progress > 0.0) {
+                active_cnt++;
+            }
+        }
+    }
+    if (active_cnt >= 5) {
+        if (msg && msg_len > 0) {
+            snprintf(msg, (size_t)msg_len, "%s",
+                     et("All 5 research slots are occupied", "Все 5 ячеек исследования заняты"));
+        }
+        return -1;
+    }
     if (db_set_nation_tech(db, nation_id, tech_code, level, 0.5) != 0) {
         if (msg && msg_len > 0) {
             snprintf(msg, (size_t)msg_len, "%s",

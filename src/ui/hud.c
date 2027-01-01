@@ -3480,7 +3480,21 @@ static bool draw_side_drawer(HudState *hud,
         if (g_research_scroll < 0) g_research_scroll = 0;
         if (g_research_scroll > max_scroll) g_research_scroll = max_scroll;
 
+        int active_slots = 0;
+        for (int t = 0; t < tech_count; t++) {
+            if (techs[t].progress > 0.0) active_slots++;
+        }
+        char slots_hdr[64];
+        snprintf(slots_hdr, sizeof(slots_hdr), "%s: %d / 5",
+                 i18n_t("Research slots", "Ячейки исследования"), active_slots);
+        ui_draw_text(slots_hdr, x, y, 12, active_slots >= 5 ? COL_ORANGE : COL_ACCENT);
+        y += ui_s(20);
+
         int clip_top = y;
+        view_h = max_y - y;
+        if (view_h < ui_s(80)) view_h = ui_s(80);
+        max_scroll = total_h > view_h ? total_h - view_h : 0;
+        if (g_research_scroll > max_scroll) g_research_scroll = max_scroll;
         int draw_y = y - g_research_scroll;
         BeginScissorMode(x - ui_s(2), clip_top, w + ui_s(4), view_h);
 
@@ -3542,17 +3556,21 @@ static bool draw_side_drawer(HudState *hud,
                                           : (progress > 0.0 ? i18n_t("Active", "В работе")
                                                             : i18n_t("Research", "Исследовать"));
                 bool in_clip = (btn_r.y >= (float)clip_top && btn_r.y + btn_r.height <= (float)(clip_top + view_h));
-                bool can_start = (raw != NULL && in_clip && level < max_lvl && progress <= 0.0);
+                bool slots_full = (active_slots >= 5 && progress <= 0.0 && level < max_lvl);
+                if (slots_full) btn_lbl = i18n_t("No slots", "Нет ячеек");
+                bool can_start = (raw != NULL && in_clip && level < max_lvl && progress <= 0.0 && active_slots < 5);
                 if (ui_button(btn_r, btn_lbl, progress > 0.0) && can_start) {
-                    engine_start_research(raw, world->player_nation.id, defs[d].code,
-                                          hud->status_msg, (int)sizeof(hud->status_msg));
+                    if (engine_start_research(raw, world->player_nation.id, defs[d].code,
+                                              hud->status_msg, (int)sizeof(hud->status_msg)) == 0) {
+                        g_res_day = -1;
+                        dirty = true;
+                    }
                     hud->status_timer = 3.0f;
-                    dirty = true;
                 }
 
                 draw_y += card_h + gap_y;
             }
-            if (branch < 2) draw_y += branch_gap;
+            if (branch < 3) draw_y += branch_gap;
         }
         EndScissorMode();
     }
@@ -4479,10 +4497,20 @@ static bool has_available_research(HoIDB *db, int nation_id) {
         g_ar_last_val = false;
         return false;
     }
-    static const char *const codes[5] = {
-        "MIL_INF_KIT", "MIL_TRUCK", "MIL_TANK", "INDUSTRY_SLOTS", "INDUSTRY_EFF"
+    static const char *const codes[10] = {
+        "MIL_INF_KIT", "MIL_TRUCK", "MIL_TANK", "INDUSTRY_SLOTS", "INDUSTRY_EFF",
+        "NAV_DD", "NAV_BB", "AIR_FIGHTER", "AIR_CAS", "AIR_STRAT"
     };
-    for (int c = 0; c < 5; c++) {
+    int active_cnt = 0;
+    for (int t = 0; t < tech_count; t++) {
+        if (techs[t].progress > 0.0) active_cnt++;
+    }
+    if (active_cnt >= 5) {
+        g_ar_last_val = false;
+        return false;
+    }
+    for (int c = 0; c < 10; c++) {
+        int max_lvl = (c >= 5) ? 3 : 5;
         int lvl = 0;
         double prog = 0.0;
         for (int t = 0; t < tech_count; t++) {
@@ -4492,7 +4520,7 @@ static bool has_available_research(HoIDB *db, int nation_id) {
                 break;
             }
         }
-        if (lvl < 5 && prog <= 0.0) {
+        if (lvl < max_lvl && prog <= 0.0) {
             g_ar_last_val = true;
             return true;
         }
