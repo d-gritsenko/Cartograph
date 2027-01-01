@@ -240,4 +240,8 @@ int engine_adjust_ship_dockyards(HoIDB *db, int nation_id, int prod_id, int delt
 int engine_cancel_ship_production(HoIDB *db, int nation_id, int prod_id, char *out_msg, size_t msg_sz);
 int engine_transfer_fleet(HoIDB *db, int nation_id, const char *from_zone, const char *to_zone, int dd, int bb, char *out_msg, size_t msg_sz);
 
+double engine_air_superiority(HoIDB *db, int nation_id, int region_id);
+int engine_deploy_aircraft(HoIDB *db, int nation_id, int region_id, const char *air_type, int amount, char *out_msg, size_t msg_sz);
+int engine_transfer_air_wing(HoIDB *db, int nation_id, int from_region, int to_region, int fighters, int cas, int strat, char *out_msg, size_t msg_sz);
+
 #endif

@@ -539,7 +539,7 @@ static bool is_unit_selected(const HudState *hud, int unit_id) {
 static Rectangle map_modes_rect(int screen_w, int screen_h) {
     int sz = ui_s(38);
     int gap = ui_s(6);
-    int total_h = sz * 5 + gap * 4;
+    int total_h = sz * 6 + gap * 5;
     int x = screen_w - sz - ui_s(12);
     int y = screen_h - ui_s(36) - total_h;
     return (Rectangle){(float)x, (float)y, (float)sz, (float)total_h};
@@ -837,10 +837,11 @@ static void draw_top_bars(HudState *hud, const WorldSnapshot *world, int screen_
         {HUD_DRAWER_CONSTRUCTION, "Construction", "Стройка",       86},
         {HUD_DRAWER_PRODUCTION,   "Production",   "Производство", 112},
         {HUD_DRAWER_ARMY,         "Army",         "Армия",         74},
-        {HUD_DRAWER_NAVY,         "Navy",         "Флот",          68}
+        {HUD_DRAWER_NAVY,         "Navy",         "Флот",          68},
+        {HUD_DRAWER_AIR,          "Air",          "Авиация",       82}
     };
     float tx = (float)ui_s(10);
-    for (int i = 0; i < 8; i++) {
+    for (int i = 0; i < 9; i++) {
         float bw = (float)ui_s(tabs[i].w);
         if (ui_button((Rectangle){tx, (float)(HUD_TOP_H + ui_s(4)), bw, (float)ui_s(22)},
                       i18n_t(tabs[i].en, tabs[i].ru), hud->active_drawer == tabs[i].tab)) {
@@ -922,6 +923,12 @@ static void draw_map_mode_icon(MapMode mode, Rectangle r, Color col) {
             DrawLineEx((Vector2){cx + s * 0.58f, cy + s * 0.30f}, (Vector2){cx, cy + s * 0.70f}, 1.8f, col);
             break;
         }
+        case MAP_MODE_AIR: {
+            DrawLineEx((Vector2){cx, cy - s * 0.78f}, (Vector2){cx, cy + s * 0.72f}, 2.0f, col);
+            DrawLineEx((Vector2){cx - s * 0.80f, cy - s * 0.05f}, (Vector2){cx + s * 0.80f, cy - s * 0.05f}, 2.0f, col);
+            DrawLineEx((Vector2){cx - s * 0.38f, cy + s * 0.55f}, (Vector2){cx + s * 0.38f, cy + s * 0.55f}, 1.6f, col);
+            break;
+        }
     }
 }
 
@@ -930,15 +937,16 @@ static void draw_map_mode_rail(HudState *hud, int screen_w, int screen_h) {
     int sz = ui_s(38);
     int gap = ui_s(6);
     Vector2 m = GetMousePosition();
-    MapMode modes[5] = {
+    MapMode modes[6] = {
         MAP_MODE_POLITICAL,
         MAP_MODE_SUPPLY,
         MAP_MODE_ESCALATION,
         MAP_MODE_RESOURCES,
-        MAP_MODE_NAVY
+        MAP_MODE_NAVY,
+        MAP_MODE_AIR
     };
 
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         Rectangle r = {rail.x, rail.y + (float)(i * (sz + gap)), (float)sz, (float)sz};
         bool active = (hud->map_mode == modes[i]);
         bool hov = !g_modal_block && CheckCollisionPointRec(m, r);
@@ -1525,6 +1533,9 @@ static bool draw_side_drawer(HudState *hud,
             break;
         case HUD_DRAWER_NAVY:
             title = i18n_t("Navy & Dockyards", "Флот и верфи");
+            break;
+        case HUD_DRAWER_AIR:
+            title = i18n_t("Aviation & Airfields", "Авиация и аэродромы");
             break;
         case HUD_DRAWER_RESOURCES:
             title = i18n_t("National Resources", "Ресурсы державы");
@@ -2411,6 +2422,171 @@ static bool draw_side_drawer(HudState *hud,
             draw_y += sh + q_gap;
         }
         EndScissorMode();
+    } else if (hud->active_drawer == HUD_DRAWER_AIR) {
+        sqlite3 *raw = db_raw_handle(db);
+        static int g_air_day = -1;
+        static int g_air_nid = -1;
+        static DbAirWing my_aw[16];
+        static int my_acnt = 0;
+        static double r_sup[4] = {0.5, 0.5, 0.5, 0.5};
+        static int r_cap[4] = {0, 0, 0, 0};
+        if (raw && (g_air_day != world->game_day || g_air_nid != world->player_nation.id || dirty)) {
+            my_acnt = 0;
+            db_load_air_wings(raw, world->player_nation.id, my_aw, 16, &my_acnt);
+            for (int r = 1; r <= 4; r++) {
+                r_sup[r - 1] = engine_air_superiority(db, world->player_nation.id, r);
+                r_cap[r - 1] = db_get_nation_airfield_capacity(raw, world->player_nation.id, r);
+            }
+            g_air_day = world->game_day;
+            g_air_nid = world->player_nation.id;
+        }
+        int r_f[4] = {0, 0, 0, 0}, r_c[4] = {0, 0, 0, 0}, r_s[4] = {0, 0, 0, 0};
+        int tot_f = 0, tot_c = 0, tot_s = 0;
+        for (int i = 0; i < my_acnt; i++) {
+            int ri = my_aw[i].region_id - 1;
+            if (ri >= 0 && ri < 4) {
+                r_f[ri] = my_aw[i].fighters;
+                r_c[ri] = my_aw[i].cas;
+                r_s[ri] = my_aw[i].strat;
+                tot_f += r_f[ri];
+                tot_c += r_c[ri];
+                tot_s += r_s[ri];
+            }
+        }
+        char ahdr[144];
+        snprintf(ahdr, sizeof(ahdr),
+                 i18n_t("Air Force: %d total  (F:%d | C:%d | S:%d)",
+                        "ВВС: всего %d  (И:%d | Ш:%d | С:%d)"),
+                 tot_f + tot_c + tot_s, tot_f, tot_c, tot_s);
+        ui_draw_text(ahdr, x, y, 12, COL_ACCENT);
+        y += ui_s(18);
+        char shdr[144];
+        snprintf(shdr, sizeof(shdr),
+                 i18n_t("Stockpile — F:%.0f  CAS:%.0f  STRAT:%.0f",
+                        "Склад — И:%.0f  Ш:%.0f  С:%.0f"),
+                 world->player_equip.fighters, world->player_equip.cas, world->player_equip.strat);
+        ui_draw_text(shdr, x, y, 11, COL_TEXT_DIM);
+        y += ui_s(20);
+
+        static const char *const r_en[4] = {"West Europe", "Scandinavia", "Balkans / Med.", "East Europe"};
+        static const char *const r_ru[4] = {"Зап. Европа", "Скандинавия", "Балканы / Сред.", "Вост. Европа"};
+        static const char *const r_sh_en[4] = {"W.Eur", "Scand", "Balk.", "E.Eur"};
+        static const char *const r_sh_ru[4] = {"Зап.", "Сканд.", "Балк.", "Вост."};
+        static int g_asplit_from = -1;
+        static int g_asplit_to = 0;
+        static int g_asplit_f = 0, g_asplit_c = 0, g_asplit_s = 0;
+        static int g_air_scroll = 0;
+        if (g_asplit_from >= 0 && g_asplit_from < 4) {
+            if (g_asplit_f > r_f[g_asplit_from]) g_asplit_f = r_f[g_asplit_from];
+            if (g_asplit_c > r_c[g_asplit_from]) g_asplit_c = r_c[g_asplit_from];
+            if (g_asplit_s > r_s[g_asplit_from]) g_asplit_s = r_s[g_asplit_from];
+            if (r_f[g_asplit_from] + r_c[g_asplit_from] + r_s[g_asplit_from] == 0) g_asplit_from = -1;
+        }
+
+        int ch = ui_s(62);
+        int gap = ui_s(5);
+        int sph = (g_asplit_from >= 0) ? ui_s(144) : 0;
+        int total_h = 4 * (ch + gap) + (sph > 0 ? sph + ui_s(8) : 0);
+        int view_h = max_y - y;
+        if (view_h < ui_s(80)) view_h = ui_s(80);
+        int max_sc = total_h > view_h ? total_h - view_h : 0;
+        if (wheel != 0.0f) g_air_scroll -= (int)(wheel * (float)ui_s(36));
+        if (g_air_scroll < 0) g_air_scroll = 0;
+        if (g_air_scroll > max_sc) g_air_scroll = max_sc;
+        int clip_top = y;
+        int draw_y = y - g_air_scroll;
+        bool old_m = g_modal_block;
+        if (!CheckCollisionPointRec(GetMousePosition(), (Rectangle){(float)x, (float)clip_top, (float)w, (float)view_h})) g_modal_block = true;
+        BeginScissorMode(x - ui_s(2), clip_top, w + ui_s(4), view_h);
+
+        for (int r = 0; r < 4; r++) {
+            int used = r_f[r] + r_c[r] + r_s[r];
+            bool is_src = (g_asplit_from == r);
+            Rectangle card = {(float)x, (float)draw_y, (float)w, (float)ch};
+            DrawRectangleRec(card, is_src ? COL_BG_BTN_ACT : COL_BG_CARD);
+            DrawRectangleLinesEx(card, 1.0f, is_src ? COL_ACCENT : COL_BORDER);
+            DrawRectangle(x, draw_y, ui_s(4), ch, r_sup[r] >= 0.60 ? COL_GREEN : (r_sup[r] <= 0.40 ? COL_RED : COL_ACCENT));
+
+            char rhdr[128];
+            snprintf(rhdr, sizeof(rhdr), "%s  |  %d%%  |  %d/%d",
+                     i18n_t(r_en[r], r_ru[r]), (int)(r_sup[r] * 100.0 + 0.5), used, r_cap[r]);
+            ui_draw_text(rhdr, x + ui_s(10), draw_y + ui_s(7), 11, COL_TEXT);
+
+            char rbuf[96];
+            snprintf(rbuf, sizeof(rbuf), i18n_t("F:%d  CAS:%d  STR:%d", "И:%d  Ш:%d  С:%d"), r_f[r], r_c[r], r_s[r]);
+            ui_draw_text(rbuf, x + ui_s(10), draw_y + ui_s(27), 11, COL_TEXT_DIM);
+
+            if (ui_button((Rectangle){(float)(x + w - ui_s(216)), (float)(draw_y + ui_s(18)), (float)ui_s(48), (float)ui_s(24)}, i18n_t("+F", "+И"), false)) {
+                engine_deploy_aircraft(db, world->player_nation.id, r + 1, "FIGHTER", 50, hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.0f; dirty = true;
+            }
+            if (ui_button((Rectangle){(float)(x + w - ui_s(164)), (float)(draw_y + ui_s(18)), (float)ui_s(48), (float)ui_s(24)}, i18n_t("+C", "+Ш"), false)) {
+                engine_deploy_aircraft(db, world->player_nation.id, r + 1, "CAS", 50, hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.0f; dirty = true;
+            }
+            if (ui_button((Rectangle){(float)(x + w - ui_s(112)), (float)(draw_y + ui_s(18)), (float)ui_s(48), (float)ui_s(24)}, i18n_t("+S", "+С"), false)) {
+                engine_deploy_aircraft(db, world->player_nation.id, r + 1, "STRAT", 25, hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.0f; dirty = true;
+            }
+            if (ui_button((Rectangle){(float)(x + w - ui_s(60)), (float)(draw_y + ui_s(18)), (float)ui_s(52), (float)ui_s(24)}, i18n_t("Split", "Дел."), is_src) && used > 0) {
+                if (is_src) g_asplit_from = -1;
+                else {
+                    g_asplit_from = r;
+                    g_asplit_to = (r + 1) % 4;
+                    g_asplit_f = r_f[r] / 2;
+                    g_asplit_c = r_c[r] / 2;
+                    g_asplit_s = r_s[r] / 2;
+                }
+            }
+            draw_y += ch + gap;
+        }
+
+        if (g_asplit_from >= 0 && g_asplit_from < 4) {
+            int fr = g_asplit_from;
+            if (g_asplit_to == fr) g_asplit_to = (fr + 1) % 4;
+            DrawRectangleRec((Rectangle){(float)x, (float)(draw_y + ui_s(2)), (float)w, (float)sph}, COL_BG_DARK);
+            DrawRectangleLinesEx((Rectangle){(float)x, (float)(draw_y + ui_s(2)), (float)w, (float)sph}, 1.0f, COL_ACCENT);
+            int py = draw_y + ui_s(8);
+            char sphdr[96];
+            snprintf(sphdr, sizeof(sphdr), i18n_t("Transfer from %s →", "Переброска из %s →"), i18n_t(r_en[fr], r_ru[fr]));
+            ui_draw_text(sphdr, x + ui_s(8), py + ui_s(2), 11, COL_ACCENT);
+            if (ui_button((Rectangle){(float)(x + w - ui_s(28)), (float)py, (float)ui_s(22), (float)ui_s(18)}, "x", false)) g_asplit_from = -1;
+            py += ui_s(22);
+
+            float tw = ((float)(w - ui_s(16)) - (float)ui_s(12)) / 3.0f;
+            int ci = 0;
+            for (int tr = 0; tr < 4; tr++) {
+                if (tr == fr) continue;
+                if (ui_button((Rectangle){(float)(x + ui_s(8)) + (tw + (float)ui_s(6)) * (float)ci, (float)py, tw, (float)ui_s(20)}, i18n_t(r_sh_en[tr], r_sh_ru[tr]), g_asplit_to == tr)) {
+                    g_asplit_to = tr;
+                }
+                ci++;
+            }
+            py += ui_s(24);
+            int *pvals[3] = {&g_asplit_f, &g_asplit_c, &g_asplit_s};
+            int pmax[3] = {r_f[fr], r_c[fr], r_s[fr]};
+            const char *plbl_en[3] = {"F", "CAS", "STR"};
+            const char *plbl_ru[3] = {"И", "Ш", "С"};
+            for (int t = 0; t < 3; t++) {
+                char lb[48];
+                snprintf(lb, sizeof(lb), "%s: %d/%d", i18n_t(plbl_en[t], plbl_ru[t]), *pvals[t], pmax[t]);
+                ui_draw_text(lb, x + ui_s(8), py + ui_s(3), 11, COL_TEXT);
+                if (ui_button((Rectangle){(float)(x + w - ui_s(160)), (float)py, (float)ui_s(28), (float)ui_s(19)}, "-", false) && *pvals[t] > 0) { *pvals[t] -= 10; if (*pvals[t] < 0) *pvals[t] = 0; }
+                if (ui_button((Rectangle){(float)(x + w - ui_s(128)), (float)py, (float)ui_s(28), (float)ui_s(19)}, "+", false) && *pvals[t] < pmax[t]) { *pvals[t] += 10; if (*pvals[t] > pmax[t]) *pvals[t] = pmax[t]; }
+                if (ui_button((Rectangle){(float)(x + w - ui_s(96)), (float)py, (float)ui_s(38), (float)ui_s(19)}, "1/2", false)) *pvals[t] = pmax[t] / 2;
+                if (ui_button((Rectangle){(float)(x + w - ui_s(54)), (float)py, (float)ui_s(46), (float)ui_s(19)}, i18n_t("All", "Все"), false)) *pvals[t] = pmax[t];
+                py += ui_s(22);
+            }
+            bool can_s = (g_asplit_f > 0 || g_asplit_c > 0 || g_asplit_s > 0) && g_asplit_to != fr;
+            if (ui_button((Rectangle){(float)(x + ui_s(8)), (float)py, (float)(w - ui_s(16)), (float)ui_s(21)}, i18n_t("Send Air Wing", "Перебросить"), can_s) && can_s) {
+                engine_transfer_air_wing(db, world->player_nation.id, fr + 1, g_asplit_to + 1, g_asplit_f, g_asplit_c, g_asplit_s, hud->status_msg, sizeof(hud->status_msg));
+                hud->status_timer = 2.5f; dirty = true;
+                g_asplit_f = g_asplit_c = g_asplit_s = 0;
+                g_asplit_from = -1;
+            }
+        }
+        EndScissorMode();
+        g_modal_block = old_m;
     } else if (hud->active_drawer == HUD_DRAWER_PRODUCTION) {
         static int g_prod_scroll = 0;
         static int g_prod_content_h = 0;
@@ -2439,20 +2615,23 @@ static bool draw_side_drawer(HudState *hud,
         ui_draw_text(fac_hdr, x, y, 12, free_mil > 0 ? COL_ACCENT : COL_TEXT);
         y += ui_s(26);
 
-        const char *eq_types[3] = {"INF_KIT", "TRUCK", "TANK"};
-        const char *eq_names_en[3] = {"Infantry Equipment", "Trucks", "Tanks"};
-        const char *eq_names_ru[3] = {"Пех. снаряжение", "Грузовики", "Танки"};
-        const char *eq_unit_en[3] = {"kits/day", "tr./day", "tanks/day"};
-        const char *eq_unit_ru[3] = {"п.с./день", "гр./день", "тнк./день"};
-        HudIconType eq_icons[3] = {ICON_INF_KIT, ICON_TRUCK, ICON_TANK};
-        double eq_stocks[3] = {
+        const char *eq_types[6] = {"INF_KIT", "TRUCK", "TANK", "FIGHTER", "CAS", "STRAT"};
+        const char *eq_names_en[6] = {"Infantry Equipment", "Trucks", "Tanks", "Fighters", "CAS", "Strat. Bombers"};
+        const char *eq_names_ru[6] = {"Пех. снаряжение", "Грузовики", "Танки", "Истребители", "Штурмовики", "Страт. бомб."};
+        const char *eq_unit_en[6] = {"kits/day", "tr./day", "tanks/day", "ac/day", "ac/day", "ac/day"};
+        const char *eq_unit_ru[6] = {"п.с./день", "гр./день", "тнк./день", "сам./день", "сам./день", "сам./день"};
+        HudIconType eq_icons[6] = {ICON_INF_KIT, ICON_TRUCK, ICON_TANK, ICON_INF_KIT, ICON_TRUCK, ICON_TANK};
+        double eq_stocks[6] = {
             world->player_equip.inf_kit,
             world->player_equip.trucks,
-            world->player_equip.tanks
+            world->player_equip.tanks,
+            world->player_equip.fighters,
+            world->player_equip.cas,
+            world->player_equip.strat
         };
-        Color eq_cols[3] = {COL_BLUE, COL_GREEN, COL_ORANGE};
+        Color eq_cols[6] = {COL_BLUE, COL_GREEN, COL_ORANGE, (Color){96, 194, 240, 255}, (Color){184, 214, 96, 255}, (Color){222, 134, 96, 255}};
 
-        for (int e = 0; e < 3; e++) {
+        for (int e = 0; e < 6; e++) {
             int assigned = 0;
             double daily = 0.0;
             for (int i = 0; i < world->equip_prod_count; i++) {
@@ -3101,6 +3280,7 @@ static bool draw_side_drawer(HudState *hud,
         bool act_mil = (strcmp(hud->active_build_type, "MIL") == 0);
         bool act_dock = (strcmp(hud->active_build_type, "DOCKYARD") == 0);
         bool act_port = (strcmp(hud->active_build_type, "PORT") == 0);
+        bool act_airf = (strcmp(hud->active_build_type, "AIRFIELD") == 0);
         bool act_inf = (strcmp(hud->active_build_type, "INFRA") == 0);
         bool act_rail = (strcmp(hud->active_build_type, "RAIL") == 0);
         bool act_hub = (strcmp(hud->active_build_type, "HUB") == 0);
@@ -3136,6 +3316,10 @@ static bool draw_side_drawer(HudState *hud,
         if (ui_button((Rectangle){(float)x, (float)y, bw3, (float)ui_s(22)},
                       i18n_t("+PORT (2000)", "+Порт (2000)"), act_port)) {
             snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_port ? "" : "PORT");
+        }
+        if (ui_button((Rectangle){(float)x + bw3 + (float)ui_s(6), (float)y, bw3, (float)ui_s(22)},
+                      i18n_t("+AF (1000)", "+Аэр (1000)"), act_airf)) {
+            snprintf(hud->active_build_type, sizeof(hud->active_build_type), "%s", act_airf ? "" : "AIRFIELD");
         }
         y += ui_s(28);
 
@@ -3178,12 +3362,14 @@ static bool draw_side_drawer(HudState *hud,
                 bool is_mil   = (strcmp(it->building_type, "MIL") == 0);
                 bool is_dock  = (strcmp(it->building_type, "DOCKYARD") == 0);
                 bool is_port  = (strcmp(it->building_type, "PORT") == 0);
-                Color bcol = is_port ? (Color){84, 192, 232, 255}
+                bool is_airf  = (strcmp(it->building_type, "AIRFIELD") == 0);
+                Color bcol = is_airf ? (Color){142, 214, 168, 255}
+                           : (is_port ? (Color){84, 192, 232, 255}
                            : (is_dock ? (Color){72, 138, 214, 255}
                            : (is_rail ? (Color){154, 186, 214, 255}
                            : (is_hub ? (Color){82, 186, 162, 255}
                            : (is_infra ? COL_BLUE
-                           : (is_mil ? COL_GREEN : COL_ACCENT)))));
+                           : (is_mil ? COL_GREEN : COL_ACCENT))))));
                 HudIconType bicon = (is_port || is_dock || is_hub) ? ICON_HUB
                                   : (is_rail ? ICON_RAIL
                                   : (is_infra ? ICON_INFRA
@@ -3205,12 +3391,13 @@ static bool draw_side_drawer(HudState *hud,
                 } else {
                     snprintf(title_ln, sizeof(title_ln), "%s  —  %s",
                              i18n_province_name(it->province_name),
-                             is_port ? i18n_t("Naval Port", "Порт")
-                                     : (is_dock ? i18n_t("Dockyard", "Верфь")
-                                                : (is_hub ? i18n_t("Supply Hub", "Центр снабжения")
-                                                          : (is_infra ? i18n_t("Infrastructure", "Инфраструктура")
-                                                                      : (is_mil ? i18n_t("MIL Factory", "Военный завод")
-                                                                                : i18n_t("CIV Factory", "Гражд. фабрика"))))));
+                             is_airf ? i18n_t("Airfield", "Аэродром")
+                                     : (is_port ? i18n_t("Naval Port", "Порт")
+                                                : (is_dock ? i18n_t("Dockyard", "Верфь")
+                                                           : (is_hub ? i18n_t("Supply Hub", "Центр снабжения")
+                                                                     : (is_infra ? i18n_t("Infrastructure", "Инфраструктура")
+                                                                                 : (is_mil ? i18n_t("MIL Factory", "Военный завод")
+                                                                                           : i18n_t("CIV Factory", "Гражд. фабрика")))))));
                 }
                 ui_draw_text(title_ln, x + ui_s(32), y + ui_s(8), 12, COL_TEXT);
 
@@ -3272,7 +3459,10 @@ static bool draw_side_drawer(HudState *hud,
             {"INDUSTRY_SLOTS", "Industrial Dev.",     "Развитие промышленности","+2 slots",         "+2 слота",         COL_ACCENT, 1},
             {"INDUSTRY_EFF",   "Industrial Eff.",     "Индустр. эффективность", "+10% build speed", "+10% скорость",    COL_BLUE,   1},
             {"NAV_DD",         "Destroyers",          "Эсминцы (1..3)",         "+ctrl/+spd/+dmg",  "+контр/+скор/+урон", COL_BLUE, 2},
-            {"NAV_BB",         "Battleships",         "Линкоры (1..3)",         "+dmg/+arm/+spd",   "+урон/+брон/+скор", COL_ORANGE, 2}
+            {"NAV_BB",         "Battleships",         "Линкоры (1..3)",         "+dmg/+arm/+spd",   "+урон/+брон/+скор", COL_ORANGE, 2},
+            {"AIR_FIGHTER",    "Fighters",            "Истребители (1..3)",     "+10% air pow",     "+10% возд. бой",    COL_BLUE, 3},
+            {"AIR_CAS",        "Close Air Support",   "Штурмовики (1..3)",      "+10% CAS dmg",     "+10% штурм. урон",  COL_GREEN, 3},
+            {"AIR_STRAT",      "Strat. Bombers",      "Страт. бомб. (1..3)",    "+10% bomb dmg",    "+10% бомб. урон",   COL_ORANGE, 3}
         };
 
         static int g_research_scroll = 0;
@@ -3280,7 +3470,7 @@ static bool draw_side_drawer(HudState *hud,
         int gap_y = ui_s(6);
         int hdr_h = ui_s(18);
         int branch_gap = ui_s(6);
-        int total_h = 3 * hdr_h + 7 * (card_h + gap_y) + 2 * branch_gap;
+        int total_h = 4 * hdr_h + 10 * (card_h + gap_y) + 3 * branch_gap;
         int view_h = max_y - y;
         if (view_h < ui_s(80)) view_h = ui_s(80);
         int max_scroll = total_h > view_h ? total_h - view_h : 0;
@@ -3294,17 +3484,21 @@ static bool draw_side_drawer(HudState *hud,
         int draw_y = y - g_research_scroll;
         BeginScissorMode(x - ui_s(2), clip_top, w + ui_s(4), view_h);
 
-        for (int branch = 0; branch < 3; branch++) {
+        for (int branch = 0; branch < 4; branch++) {
             ui_draw_text(branch == 0 ? i18n_t("Military Branch", "Военная ветка")
                        : (branch == 1 ? i18n_t("Industry Branch", "Промышленная ветка")
-                                      : i18n_t("Naval Branch", "Флотская ветка")),
+                       : (branch == 2 ? i18n_t("Naval Branch", "Флотская ветка")
+                                      : i18n_t("Aviation Branch", "Авиационная ветка"))),
                          x, draw_y, 12, COL_ACCENT);
             draw_y += hdr_h;
 
-            for (int d = 0; d < 7; d++) {
+            for (int d = 0; d < 10; d++) {
                 if (defs[d].branch != branch) continue;
                 int max_lvl = (strcmp(defs[d].code, "NAV_DD") == 0 ||
-                               strcmp(defs[d].code, "NAV_BB") == 0) ? 3 : 5;
+                               strcmp(defs[d].code, "NAV_BB") == 0 ||
+                               strcmp(defs[d].code, "AIR_FIGHTER") == 0 ||
+                               strcmp(defs[d].code, "AIR_CAS") == 0 ||
+                               strcmp(defs[d].code, "AIR_STRAT") == 0) ? 3 : 5;
                 int level = 0;
                 double progress = 0.0;
                 for (int t = 0; t < tech_count; t++) {
@@ -4765,6 +4959,18 @@ bool hud_update_and_draw(HudState *hud,
     }
     map_render_set_build_mode(hud->active_build_type);
     map_render_set_slot_tech_level(g_slot_lvl);
+    static int g_airm_day = -1;
+    static int g_airm_nid = -1;
+    static double g_airm_sup[4] = {0.5, 0.5, 0.5, 0.5};
+    if (db && world && world->player_nation.id > 0 &&
+        (g_airm_day != world->game_day || g_airm_nid != world->player_nation.id || dirty)) {
+        for (int r = 1; r <= 4; r++) {
+            g_airm_sup[r - 1] = engine_air_superiority(db, world->player_nation.id, r);
+        }
+        g_airm_day = world->game_day;
+        g_airm_nid = world->player_nation.id;
+    }
+    map_render_set_air_superiority(g_airm_sup);
     map_render_set_army_frontlines(g_army_frontlines, g_army_frontline_count);
     draw_top_bars(hud, world, sw);
     draw_status_banner(hud, sw);

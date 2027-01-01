@@ -18,7 +18,8 @@ typedef enum {
     MAP_MODE_SUPPLY     = 1,
     MAP_MODE_ESCALATION = 2,
     MAP_MODE_RESOURCES  = 3,
-    MAP_MODE_NAVY       = 4
+    MAP_MODE_NAVY       = 4,
+    MAP_MODE_AIR        = 5
 } MapMode;
 
 typedef struct {
@@ -95,6 +96,7 @@ int map_pick_province(const MapGeometry *geo, Vector2 world_pos);
 
 void map_render_set_build_mode(const char *build_type);
 void map_render_set_slot_tech_level(int level);
+void map_render_set_air_superiority(const double region_sup[4]);
 void map_render_set_army_frontlines(const ArmyFrontline *items, int count);
 
 void map_render_world(const MapGeometry *geo,

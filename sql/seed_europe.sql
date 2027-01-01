@@ -1140,4 +1140,37 @@ INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defe
 INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (5, 3, 0.90, 0.90, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00);
 INSERT INTO nation_template_modifiers (nation_id, template_id, attack_mult, defense_mult, max_org_mult, supply_mult, prod_cost_mult, hp_mult, equip_mult, manpower_mult, speed_mult) VALUES (5, 4, 1.10, 1.10, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00, 1.00);
 
+UPDATE provinces SET airfield_level = 2 WHERE id IN (1, 3, 5, 19, 44, 42, 46, 52, 115, 136, 144, 8, 9, 10, 15, 16, 23, 64, 31, 32);
+UPDATE provinces SET airfield_level = 1 WHERE id IN (2, 4, 6, 7, 11, 12, 13, 14, 17, 18, 20, 21, 22, 24, 25, 26, 27, 28, 29, 30, 33, 34, 35, 36, 37, 38, 39, 40, 41, 43, 45, 47, 48, 49, 50, 51, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 65, 105, 132);
+
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (1, 1, 220, 110, 25);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (1, 4, 260, 140, 30);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (2, 4, 380, 180, 40);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (3, 1, 220, 70, 20);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (4, 1, 300, 60, 60);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (5, 3, 210, 80, 25);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (6, 4, 120, 40, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (7, 1, 60, 20, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (8, 1, 25, 0, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (9, 1, 15, 0, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (10, 1, 45, 15, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (11, 1, 45, 15, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (12, 1, 40, 10, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (13, 2, 20, 0, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (14, 2, 25, 10, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (15, 2, 45, 15, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (16, 2, 40, 15, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (17, 4, 30, 0, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (18, 3, 55, 20, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (19, 3, 60, 20, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (20, 3, 50, 15, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (21, 3, 35, 10, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (22, 3, 35, 10, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (23, 3, 50, 15, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (24, 3, 15, 0, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (25, 3, 20, 0, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (26, 3, 10, 0, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (27, 3, 10, 0, 0);
+INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) VALUES (28, 3, 10, 0, 0);
+
 COMMIT;

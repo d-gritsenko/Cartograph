@@ -42,6 +42,7 @@ typedef struct {
     int dockyards;
     int has_port;
     int is_coastal;
+    int airfield_level;
     int infrastructure;
     int has_supply_hub;
     int steel;
@@ -95,6 +96,9 @@ typedef struct {
     double inf_kit;
     double trucks;
     double tanks;
+    double fighters;
+    double cas;
+    double strat;
 } DbEquipmentStock;
 
 typedef struct {
@@ -155,6 +159,7 @@ typedef struct {
     int dockyards;
     int has_port;
     int is_coastal;
+    int airfield_level;
     int infrastructure;
     int has_supply_hub;
     int steel;
@@ -496,5 +501,18 @@ int db_add_ship_production(sqlite3 *db, int nation_id, const char *ship_type, co
 int db_update_ship_production(sqlite3 *db, int id, int dockyards, double progress);
 int db_delete_ship_production(sqlite3 *db, int id);
 int db_get_nation_dockyards(sqlite3 *db, int nation_id, int *out_total, int *out_assigned);
+
+typedef struct {
+    int nation_id;
+    int region_id;
+    int fighters;
+    int cas;
+    int strat;
+} DbAirWing;
+
+int db_load_air_wings(sqlite3 *db, int nation_id, DbAirWing *out, int max_count, int *out_count);
+int db_upsert_air_wing(sqlite3 *db, int nation_id, int region_id, int f_delta, int c_delta, int s_delta);
+int db_set_air_wing_counts(sqlite3 *db, int nation_id, int region_id, int fighters, int cas, int strat);
+int db_get_nation_airfield_capacity(sqlite3 *db, int nation_id, int region_id);
 
 #endif

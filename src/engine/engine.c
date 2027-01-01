@@ -1908,7 +1908,11 @@ int engine_province_slot_limit(sqlite3 *db, int nation_id, const char *terrain) 
 }
 
 static int tech_max_level(const char *tech_code) {
-    if (tech_code && (strcmp(tech_code, "NAV_DD") == 0 || strcmp(tech_code, "NAV_BB") == 0)) {
+    if (tech_code && (strcmp(tech_code, "NAV_DD") == 0 ||
+                      strcmp(tech_code, "NAV_BB") == 0 ||
+                      strcmp(tech_code, "AIR_FIGHTER") == 0 ||
+                      strcmp(tech_code, "AIR_CAS") == 0 ||
+                      strcmp(tech_code, "AIR_STRAT") == 0)) {
         return 3;
     }
     return 5;
@@ -1923,6 +1927,9 @@ static double tech_daily_progress(const char *tech_code) {
     if (strcmp(tech_code, "INDUSTRY_EFF") == 0) return 100.0 / 230.0;
     if (strcmp(tech_code, "NAV_DD") == 0) return 100.0 / 200.0;
     if (strcmp(tech_code, "NAV_BB") == 0) return 100.0 / 230.0;
+    if (strcmp(tech_code, "AIR_FIGHTER") == 0) return 100.0 / 180.0;
+    if (strcmp(tech_code, "AIR_CAS") == 0) return 100.0 / 200.0;
+    if (strcmp(tech_code, "AIR_STRAT") == 0) return 100.0 / 220.0;
     return 100.0 / 230.0;
 }
 
@@ -1934,7 +1941,10 @@ static bool is_valid_tech_code(const char *tech_code) {
            strcmp(tech_code, "INDUSTRY_SLOTS") == 0 ||
            strcmp(tech_code, "INDUSTRY_EFF") == 0 ||
            strcmp(tech_code, "NAV_DD") == 0 ||
-           strcmp(tech_code, "NAV_BB") == 0;
+           strcmp(tech_code, "NAV_BB") == 0 ||
+           strcmp(tech_code, "AIR_FIGHTER") == 0 ||
+           strcmp(tech_code, "AIR_CAS") == 0 ||
+           strcmp(tech_code, "AIR_STRAT") == 0;
 }
 
 int engine_start_research(sqlite3 *db, int nation_id, const char *tech_code, char *msg, int msg_len) {
@@ -1944,6 +1954,22 @@ int engine_start_research(sqlite3 *db, int nation_id, const char *tech_code, cha
                      et("Invalid technology code", "Неверный код технологии"));
         }
         return -1;
+    }
+    sqlite3_stmt *s_cap = NULL;
+    if (sqlite3_prepare_v2(db, "SELECT is_capitulated FROM nations WHERE id = ?1;", -1, &s_cap, NULL) == SQLITE_OK) {
+        sqlite3_bind_int(s_cap, 1, nation_id);
+        int is_cap = 0;
+        if (sqlite3_step(s_cap) == SQLITE_ROW) {
+            is_cap = sqlite3_column_int(s_cap, 0);
+        }
+        sqlite3_finalize(s_cap);
+        if (is_cap) {
+            if (msg && msg_len > 0) {
+                snprintf(msg, (size_t)msg_len, "%s",
+                         et("Nation has capitulated", "Страна капитулировала"));
+            }
+            return -1;
+        }
     }
     int level = 0;
     double progress = 0.0;
@@ -2011,6 +2037,7 @@ static int queue_construction_core(HoIDB *db,
         strcmp(building_type, "MIL") != 0 &&
         strcmp(building_type, "DOCKYARD") != 0 &&
         strcmp(building_type, "PORT") != 0 &&
+        strcmp(building_type, "AIRFIELD") != 0 &&
         strcmp(building_type, "INFRA") != 0 &&
         strcmp(building_type, "HUB") != 0) {
         return -1;
@@ -2034,6 +2061,7 @@ static int queue_construction_core(HoIDB *db,
     bool is_civ   = (strcmp(building_type, "CIV") == 0);
     bool is_dock  = (strcmp(building_type, "DOCKYARD") == 0);
     bool is_port  = (strcmp(building_type, "PORT") == 0);
+    bool is_airf  = (strcmp(building_type, "AIRFIELD") == 0);
 
     if ((is_dock || is_port) && !provs[pi].is_coastal) {
         if (out_msg && msg_sz > 0) {
@@ -2119,7 +2147,28 @@ static int queue_construction_core(HoIDB *db,
         }
     }
 
-    double cost = is_hub ? 2340.0 : (is_port ? 2000.0 : (is_infra ? 910.0 : ((is_mil || is_dock) ? 1300.0 : 1560.0)));
+    if (is_airf) {
+        int queued_airf = 0;
+        sqlite3_stmt *s_cnt = NULL;
+        if (sqlite3_prepare_v2(db_raw_handle(db),
+                "SELECT COUNT(*) FROM construction_queue "
+                "WHERE province_id = ?1 AND building_type = 'AIRFIELD';",
+                -1, &s_cnt, NULL) == SQLITE_OK) {
+            sqlite3_bind_int(s_cnt, 1, province_id);
+            if (sqlite3_step(s_cnt) == SQLITE_ROW) queued_airf = sqlite3_column_int(s_cnt, 0);
+            sqlite3_finalize(s_cnt);
+        }
+        if (provs[pi].airfield_level + queued_airf >= 3) {
+            if (out_msg && msg_sz > 0) {
+                snprintf(out_msg, msg_sz, "%s",
+                         et("Airfield is already at max level (3)",
+                            "Аэродром уже максимального уровня (3)"));
+            }
+            return -1;
+        }
+    }
+
+    double cost = is_hub ? 2340.0 : (is_port ? 2000.0 : (is_airf ? 1000.0 : (is_infra ? 910.0 : ((is_mil || is_dock) ? 1300.0 : 1560.0))));
 
     if (manage_tx && db_begin(db) != 0) return -1;
     sqlite3_stmt *stmt = NULL;
@@ -2562,6 +2611,18 @@ static int step_economy_and_production(HoIDB *db,
         "    tanks = tanks + COALESCE(("
         "      SELECT ep.factories_assigned * 0.8 FROM equipment_production ep "
         "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'TANK'"
+        "    ), 0.0) * (SELECT (CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END) * (CASE n.economy_law WHEN 'CIVILIAN' THEN 0.90 WHEN 'WAR_ECON' THEN 1.15 WHEN 'TOTAL_MOB' THEN 1.25 ELSE 1.00 END) FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
+        "    fighters = fighters + COALESCE(("
+        "      SELECT ep.factories_assigned * 0.6 FROM equipment_production ep "
+        "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'FIGHTER'"
+        "    ), 0.0) * (SELECT (CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END) * (CASE n.economy_law WHEN 'CIVILIAN' THEN 0.90 WHEN 'WAR_ECON' THEN 1.15 WHEN 'TOTAL_MOB' THEN 1.25 ELSE 1.00 END) FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
+        "    cas = cas + COALESCE(("
+        "      SELECT ep.factories_assigned * 0.4 FROM equipment_production ep "
+        "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'CAS'"
+        "    ), 0.0) * (SELECT (CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END) * (CASE n.economy_law WHEN 'CIVILIAN' THEN 0.90 WHEN 'WAR_ECON' THEN 1.15 WHEN 'TOTAL_MOB' THEN 1.25 ELSE 1.00 END) FROM nations n WHERE n.id = equipment_stockpile.nation_id), "
+        "    strat = strat + COALESCE(("
+        "      SELECT ep.factories_assigned * 0.2 FROM equipment_production ep "
+        "      WHERE ep.nation_id = equipment_stockpile.nation_id AND ep.equip_type = 'STRAT'"
         "    ), 0.0) * (SELECT (CASE WHEN n.morale >= 75.0 THEN 1.10 WHEN n.morale >= 45.0 THEN 1.0 WHEN n.morale >= 20.0 THEN 0.90 ELSE 0.75 END) * (CASE n.economy_law WHEN 'CIVILIAN' THEN 0.90 WHEN 'WAR_ECON' THEN 1.15 WHEN 'TOTAL_MOB' THEN 1.25 ELSE 1.00 END) FROM nations n WHERE n.id = equipment_stockpile.nation_id) "
         "WHERE EXISTS (SELECT 1 FROM provinces p WHERE p.controller_id = equipment_stockpile.nation_id);";
     if (sqlite3_exec(conn, sql_equip, NULL, NULL, &err) != SQLITE_OK) {
@@ -2684,6 +2745,7 @@ static int step_economy_and_production(HoIDB *db,
             bool is_mil   = (bt && strcmp((const char *)bt, "MIL") == 0);
             bool is_dock  = (bt && strcmp((const char *)bt, "DOCKYARD") == 0);
             bool is_port  = (bt && strcmp((const char *)bt, "PORT") == 0);
+            bool is_airf  = (bt && strcmp((const char *)bt, "AIRFIELD") == 0);
             bool is_infra = (bt && strcmp((const char *)bt, "INFRA") == 0);
             bool is_hub   = (bt && strcmp((const char *)bt, "HUB") == 0);
             bool is_rail  = (bt && strcmp((const char *)bt, "RAIL") == 0);
@@ -2716,8 +2778,8 @@ static int step_economy_and_production(HoIDB *db,
             if (strcmp(nations[ni].conscription_law, "VOLUNTEER") == 0) eff_mult *= 1.05;
             else if (strcmp(nations[ni].conscription_law, "EXTENDED") == 0) eff_mult *= 0.95;
             else if (strcmp(nations[ni].conscription_law, "ALL_ADULTS") == 0) eff_mult *= 0.85;
-            if (strcmp(nations[ni].economy_law, "CIVILIAN") == 0 && !is_mil && !is_rail && !is_hub && !is_infra && !is_dock && !is_port) eff_mult *= 1.10;
-            else if (strcmp(nations[ni].economy_law, "EARLY_MOB") == 0 && !is_mil && !is_rail && !is_hub && !is_infra && !is_dock && !is_port) eff_mult *= 1.05;
+            if (strcmp(nations[ni].economy_law, "CIVILIAN") == 0 && !is_mil && !is_rail && !is_hub && !is_infra && !is_dock && !is_port && !is_airf) eff_mult *= 1.10;
+            else if (strcmp(nations[ni].economy_law, "EARLY_MOB") == 0 && !is_mil && !is_rail && !is_hub && !is_infra && !is_dock && !is_port && !is_airf) eff_mult *= 1.05;
             else if (strcmp(nations[ni].economy_law, "WAR_ECON") == 0 && is_mil) eff_mult *= 1.15;
             else if (strcmp(nations[ni].economy_law, "TOTAL_MOB") == 0 && is_mil) eff_mult *= 1.25;
             prog += (double)use_civ * 1.0 * (1.0 + (double)infra * 0.1) * morale_civ_mult(nations[ni].morale) * eff_mult;
@@ -2740,13 +2802,15 @@ static int step_economy_and_production(HoIDB *db,
                         ? "UPDATE provinces SET has_supply_hub = 1 WHERE id = ?1;"
                         : (is_port
                             ? "UPDATE provinces SET has_port = 1 WHERE id = ?1;"
-                            : (is_infra
-                                ? "UPDATE provinces SET infrastructure = MIN(5, infrastructure + 1) WHERE id = ?1;"
-                                : (is_dock
-                                    ? "UPDATE provinces SET dockyards = dockyards + 1 WHERE id = ?1;"
-                                    : (is_mil
-                                        ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
-                                        : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;"))));
+                            : (is_airf
+                                ? "UPDATE provinces SET airfield_level = MIN(3, airfield_level + 1) WHERE id = ?1;"
+                                : (is_infra
+                                    ? "UPDATE provinces SET infrastructure = MIN(5, infrastructure + 1) WHERE id = ?1;"
+                                    : (is_dock
+                                        ? "UPDATE provinces SET dockyards = dockyards + 1 WHERE id = ?1;"
+                                        : (is_mil
+                                            ? "UPDATE provinces SET factories_mil = factories_mil + 1 WHERE id = ?1;"
+                                            : "UPDATE provinces SET factories_civ = factories_civ + 1 WHERE id = ?1;")))));
                     sqlite3_stmt *s_fin = NULL;
                     if (sqlite3_prepare_v2(conn, sql_fin, -1, &s_fin, NULL) == SQLITE_OK) {
                         sqlite3_bind_int(s_fin, 1, pid);
@@ -5427,6 +5491,11 @@ static void step_navy_daily(HoIDB *db,
                             const DbNation *nations,
                             int nation_count,
                             int new_day);
+
+static void step_air_daily(HoIDB *db,
+                           const DbNation *nations,
+                           int nation_count,
+                           int new_day);
 static bool is_strait_blocked_for_nation(HoIDB *db, int nation_id, int from_prov, int to_prov);
 static void adjust_morale_stab(sqlite3 *conn, int nation_id, double dm, double ds);
 static void step_historical_events(HoIDB *db,
@@ -5531,6 +5600,7 @@ int engine_step_day(HoIDB *db) {
         "CIVILIAN_RATION", "AGIT_MOTHERLAND", "AGIT_NOT_A_STEP", "AGIT_ALL_FOR_FRONT", "AGIT_STAKHANOV", "BARB_BLITZ"
     };
     for (int ni = 0; ni < nation_count; ni++) {
+        if (nations[ni].is_capitulated) continue;
         for (int di = 0; di < 6; di++) {
             const char *dc = timed_decs[di];
             if (db_get_nation_decision_active(conn, nations[ni].id, dc) == 1) {
@@ -5565,6 +5635,7 @@ int engine_step_day(HoIDB *db) {
             }
         }
         if (!nations[barb_sov_i].is_player &&
+            !nations[barb_sov_i].is_capitulated &&
             ((strcmp(brel, "WAR") == 0) || nations[barb_sov_i].morale < 50.0)) {
             static const char *const sov_auto[4] = {
                 "AGIT_MOTHERLAND", "AGIT_NOT_A_STEP", "AGIT_ALL_FOR_FRONT", "AGIT_STAKHANOV"
@@ -5597,8 +5668,10 @@ int engine_step_day(HoIDB *db) {
     step_historical_events(db, day + 1, nations, nation_count, provs, prov_count);
     step_war_reparations_and_puppets(db, nations, nation_count);
     step_navy_daily(db, nations, nation_count, day + 1);
+    step_air_daily(db, nations, nation_count, day + 1);
 
     for (int ni = 0; ni < nation_count; ni++) {
+        if (nations[ni].is_capitulated) continue;
         DbNationTech techs[16];
         int tech_cnt = 0;
         if (db_load_nation_techs(conn, nations[ni].id, techs, 16, &tech_cnt) == 0) {
@@ -5624,7 +5697,7 @@ int engine_step_day(HoIDB *db) {
         "MIL_INF_KIT", "INDUSTRY_EFF", "INDUSTRY_SLOTS", "MIL_TANK", "MIL_TRUCK"
     };
     for (int ni = 0; ni < nation_count; ni++) {
-        if (nations[ni].is_player) continue;
+        if (nations[ni].is_player || nations[ni].is_capitulated) continue;
         DbNationEconomy econ = {0};
         if (db_get_nation_economy(db, nations[ni].id, &econ) != 0) continue;
         if (econ.provinces_controlled <= 0) continue;
@@ -5666,12 +5739,24 @@ int engine_step_day(HoIDB *db) {
         }
         if (econ.factories_mil > econ.assigned_mil_factories) {
             int spare = econ.factories_mil - econ.assigned_mil_factories;
-            int add_tnk = (spare >= 3) ? (spare >= 5 ? spare / 5 : 1) : 0;
-            int add_trk = (spare >= 2) ? (spare >= 4 ? spare / 3 : 1) : 0;
-            int add_inf = spare - add_trk - add_tnk;
+            int add_air = (econ.factories_mil >= 8 && spare >= 3) ? (spare / 5) : 0;
+            if (add_air == 0 && econ.factories_mil >= 10 && spare >= 2) add_air = 1;
+            int ground_spare = spare - add_air;
+            int add_tnk = (ground_spare >= 3) ? (ground_spare >= 5 ? ground_spare / 5 : 1) : 0;
+            int add_trk = (ground_spare >= 2) ? (ground_spare >= 4 ? ground_spare / 3 : 1) : 0;
+            int add_inf = ground_spare - add_trk - add_tnk;
             if (add_inf > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "INF_KIT", add_inf);
             if (add_trk > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "TRUCK", add_trk);
             if (add_tnk > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "TANK", add_tnk);
+            if (add_air > 0) {
+                int add_f = (add_air * 2 + 1) / 3;
+                int add_c = add_air - add_f;
+                int add_s = (add_c >= 2 && econ.factories_mil >= 20) ? 1 : 0;
+                add_c -= add_s;
+                if (add_f > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "FIGHTER", add_f);
+                if (add_c > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "CAS", add_c);
+                if (add_s > 0) db_assign_ai_equipment_factory(conn, nations[ni].id, "STRAT", add_s);
+            }
         }
 
         DbNationTech ai_techs[16];
@@ -6126,9 +6211,11 @@ int engine_step_day(HoIDB *db) {
             double d_hard_def = units[di].hard_defense * (1.0 + 0.07 * (double)d_tnk_lvl);
             double eff_def = d_soft_def * (1.0 - avg_atk_hard)
                            + d_hard_def * avg_atk_hard;
+            double d_air_sup = engine_air_superiority(db, units[di].nation_id, db_province_region_id(units[di].province_id));
             double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
                          * d_sup_mult * d_mor_mult * (1.0 + d_cmd_def)
                          * terr_bonus
+                         * (1.0 + (d_air_sup - 0.5) * 0.16)
                          * (db_get_nation_decision_active(conn, units[di].nation_id, "AGIT_NOT_A_STEP") == 1 ? 1.25 : 1.0)
                          * ((dni >= 0 && nation_starving[dni]) ? 0.75 : 1.0);
             total_def_str += d_str;
@@ -6361,9 +6448,11 @@ int engine_step_day(HoIDB *db) {
                 double d_soft_def = units[di].soft_defense * (1.0 + 0.05 * (double)d_inf_lvl);
                 double d_hard_def = units[di].hard_defense * (1.0 + 0.07 * (double)d_tnk_lvl);
                 double eff_def = d_soft_def * (1.0 - avg_atk_hard) + d_hard_def * avg_atk_hard;
+                double d_air_sup = engine_air_superiority(db, units[di].nation_id, db_province_region_id(units[di].province_id));
                 double d_str = eff_def * (units[di].hp / d_max_hp) * d_eq_mult
                              * d_sup_mult * d_mor_mult * (1.0 + d_cmd_def)
                              * terr_bonus
+                             * (1.0 + (d_air_sup - 0.5) * 0.16)
                              * (db_get_nation_decision_active(conn, units[di].nation_id, "AGIT_NOT_A_STEP") == 1 ? 1.25 : 1.0)
                              * ((dni >= 0 && nation_starving[dni]) ? 0.75 : 1.0);
                 total_def_str += d_str;
@@ -6623,6 +6712,12 @@ int engine_step_day(HoIDB *db) {
                 sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
             }
             if (sqlite3_prepare_v2(conn, "DELETE FROM trade_contracts WHERE buyer_id = ?1 OR seller_id = ?1;", -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
+            }
+            if (sqlite3_prepare_v2(conn, "DELETE FROM equipment_production WHERE nation_id = ?1;", -1, &sc, NULL) == SQLITE_OK) {
+                sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
+            }
+            if (sqlite3_prepare_v2(conn, "UPDATE nation_techs SET progress = 0.0 WHERE nation_id = ?1;", -1, &sc, NULL) == SQLITE_OK) {
                 sqlite3_bind_int(sc, 1, n->id); sqlite3_step(sc); sqlite3_finalize(sc);
             }
             if (sqlite3_prepare_v2(conn,
@@ -7702,6 +7797,11 @@ static void step_navy_daily(HoIDB *db,
                             const DbNation *nations,
                             int nation_count,
                             int new_day);
+
+static void step_air_daily(HoIDB *db,
+                           const DbNation *nations,
+                           int nation_count,
+                           int new_day);
 static bool is_strait_blocked_for_nation(HoIDB *db, int nation_id, int from_prov, int to_prov);
 static void adjust_morale_stab(sqlite3 *conn, int nation_id, double dm, double ds);
 static void step_historical_events(HoIDB *db,
@@ -8183,7 +8283,7 @@ static void step_navy_daily(HoIDB *db,
                     fa->battleships -= a_bb_lost;
                     db_set_fleet_counts(conn, fa->nation_id, zone, fa->destroyers, fa->battleships);
                 }
-                if (b_dd_lost > 0 || b_bb_lost > 0) {
+                if (b_bb_lost > 0 || b_dd_lost > 0) {
                     fb->destroyers -= b_dd_lost;
                     fb->battleships -= b_bb_lost;
                     db_set_fleet_counts(conn, fb->nation_id, zone, fb->destroyers, fb->battleships);
@@ -8193,4 +8293,254 @@ static void step_navy_daily(HoIDB *db,
     }
     (void)nations;
     (void)nation_count;
+}
+
+static double air_fighter_mult(int lvl) {
+    return 1.0 + 0.10 * (double)(lvl > 0 ? lvl : 0);
+}
+
+static double air_cas_mult(int lvl) {
+    return 1.0 + 0.10 * (double)(lvl > 0 ? lvl : 0);
+}
+
+static double air_strat_mult(int lvl) {
+    return 1.0 + 0.10 * (double)(lvl > 0 ? lvl : 0);
+}
+
+double engine_air_superiority(HoIDB *db, int nation_id, int region_id) {
+    if (!db || nation_id <= 0 || region_id < 1 || region_id > 4) return 0.5;
+    sqlite3 *conn = db_raw_handle(db);
+    DbAirWing wings[128];
+    int wcnt = 0;
+    if (db_load_air_wings(conn, 0, wings, 128, &wcnt) != 0 || wcnt == 0) return 0.5;
+
+    double my_pow = 0.0;
+    double en_pow = 0.0;
+    for (int i = 0; i < wcnt; i++) {
+        if (wings[i].region_id != region_id) continue;
+        int f = wings[i].fighters;
+        int c = wings[i].cas;
+        if (f <= 0 && c <= 0) continue;
+        int flvl = db_get_nation_tech_level(conn, wings[i].nation_id, "AIR_FIGHTER");
+        int clvl = db_get_nation_tech_level(conn, wings[i].nation_id, "AIR_CAS");
+        if (flvl < 0) flvl = 0;
+        if (clvl < 0) clvl = 0;
+        DbNationEconomy econ = {0};
+        db_get_nation_economy(db, wings[i].nation_id, &econ);
+        double fuel_m = (econ.fuel > 0) ? 1.0 : 0.50;
+        double pw = ((double)f * air_fighter_mult(flvl) + (double)c * 0.25 * air_cas_mult(clvl)) * fuel_m;
+        if (wings[i].nation_id == nation_id) {
+            my_pow += pw;
+        } else {
+            char rel[16] = {0};
+            if (db_get_diplomacy_relation(db, nation_id, wings[i].nation_id, rel, sizeof(rel)) == 0) {
+                if (strcmp(rel, "WAR") == 0) en_pow += pw;
+                else if (strcmp(rel, "ALLIANCE") == 0) my_pow += pw;
+            }
+        }
+    }
+    if (my_pow + en_pow <= 0.0001) return 0.5;
+    return my_pow / (my_pow + en_pow);
+}
+
+int engine_deploy_aircraft(HoIDB *db, int nation_id, int region_id, const char *air_type, int amount, char *out_msg, size_t msg_sz) {
+    if (!db || nation_id <= 0 || region_id < 1 || region_id > 4 || !air_type || amount <= 0) return -1;
+    bool is_f = (strcmp(air_type, "FIGHTER") == 0);
+    bool is_c = (strcmp(air_type, "CAS") == 0);
+    bool is_s = (strcmp(air_type, "STRAT") == 0);
+    if (!is_f && !is_c && !is_s) return -1;
+
+    sqlite3 *conn = db_raw_handle(db);
+    DbEquipmentStock st = {0};
+    if (db_get_equipment_stock(db, nation_id, &st) != 0) return -1;
+    double avail = is_f ? st.fighters : (is_c ? st.cas : st.strat);
+    int take = amount;
+    if ((double)take > avail) take = (int)avail;
+    if (take <= 0) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("No aircraft in stockpile", "Нет самолётов на складе"));
+        return -1;
+    }
+
+    int cap = db_get_nation_airfield_capacity(conn, nation_id, region_id);
+    DbAirWing wings[8];
+    int wcnt = 0;
+    db_load_air_wings(conn, nation_id, wings, 8, &wcnt);
+    int used = 0;
+    for (int i = 0; i < wcnt; i++) {
+        if (wings[i].region_id == region_id) {
+            used = wings[i].fighters + wings[i].cas + wings[i].strat;
+        }
+    }
+    int free_cap = cap - used;
+    if (free_cap <= 0) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("No free airfield capacity in region", "Нет места на аэродромах в регионе"));
+        return -1;
+    }
+    if (take > free_cap) take = free_cap;
+
+    const char *col = is_f ? "fighters" : (is_c ? "cas" : "strat");
+    char sql[128];
+    snprintf(sql, sizeof(sql), "UPDATE equipment_stockpile SET %s = MAX(0.0, %s - ?1) WHERE nation_id = ?2;", col, col);
+    sqlite3_stmt *stmt = NULL;
+    if (sqlite3_prepare_v2(conn, sql, -1, &stmt, NULL) == SQLITE_OK) {
+        sqlite3_bind_double(stmt, 1, (double)take);
+        sqlite3_bind_int(stmt, 2, nation_id);
+        sqlite3_step(stmt);
+        sqlite3_finalize(stmt);
+    }
+    db_upsert_air_wing(conn, nation_id, region_id, is_f ? take : 0, is_c ? take : 0, is_s ? take : 0);
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Aircraft deployed", "Самолёты развёрнуты"));
+    return 0;
+}
+
+int engine_transfer_air_wing(HoIDB *db, int nation_id, int from_region, int to_region, int fighters, int cas, int strat, char *out_msg, size_t msg_sz) {
+    if (!db || nation_id <= 0 || from_region < 1 || from_region > 4 || to_region < 1 || to_region > 4) return -1;
+    if (from_region == to_region || (fighters <= 0 && cas <= 0 && strat <= 0)) return -1;
+
+    sqlite3 *conn = db_raw_handle(db);
+    DbAirWing wings[8];
+    int wcnt = 0;
+    if (db_load_air_wings(conn, nation_id, wings, 8, &wcnt) != 0) return -1;
+    int sf = 0, sc = 0, ss = 0, dst_used = 0;
+    for (int i = 0; i < wcnt; i++) {
+        if (wings[i].region_id == from_region) {
+            sf = wings[i].fighters;
+            sc = wings[i].cas;
+            ss = wings[i].strat;
+        } else if (wings[i].region_id == to_region) {
+            dst_used = wings[i].fighters + wings[i].cas + wings[i].strat;
+        }
+    }
+    int mf = fighters > sf ? sf : (fighters > 0 ? fighters : 0);
+    int mc = cas > sc ? sc : (cas > 0 ? cas : 0);
+    int ms = strat > ss ? ss : (strat > 0 ? strat : 0);
+    int tot_m = mf + mc + ms;
+    if (tot_m <= 0) return -1;
+
+    int dst_cap = db_get_nation_airfield_capacity(conn, nation_id, to_region);
+    int free_cap = dst_cap - dst_used;
+    if (free_cap <= 0) {
+        if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("No free airfield capacity in target region", "Нет места на аэродромах в целевом регионе"));
+        return -1;
+    }
+    while (mf + mc + ms > free_cap) {
+        if (mf > 0) mf--;
+        else if (mc > 0) mc--;
+        else if (ms > 0) ms--;
+    }
+    if (mf + mc + ms <= 0) return -1;
+
+    if (db_begin(db) != 0) return -1;
+    db_upsert_air_wing(conn, nation_id, from_region, -mf, -mc, -ms);
+    db_upsert_air_wing(conn, nation_id, to_region, mf, mc, ms);
+    if (db_commit(db) != 0) {
+        db_rollback(db);
+        return -1;
+    }
+    if (out_msg && msg_sz > 0) snprintf(out_msg, msg_sz, "%s", et("Air wing transferred", "Авиагруппа переброшена"));
+    return 0;
+}
+
+static void step_air_daily(HoIDB *db,
+                           const DbNation *nations,
+                           int nation_count,
+                           int new_day) {
+    sqlite3 *conn = db_raw_handle(db);
+    if (!conn) return;
+
+    for (int ni = 0; ni < nation_count; ni++) {
+        if (nations[ni].is_player || nations[ni].is_capitulated) continue;
+        DbEquipmentStock st = {0};
+        if (db_get_equipment_stock(db, nations[ni].id, &st) != 0) continue;
+        if (st.fighters < 10.0 && st.cas < 10.0 && st.strat < 5.0) continue;
+        int home_reg = db_province_region_id(nations[ni].capital_province_id);
+        if (home_reg < 1 || home_reg > 4) home_reg = 1;
+        if (st.fighters >= 10.0) engine_deploy_aircraft(db, nations[ni].id, home_reg, "FIGHTER", (int)st.fighters, NULL, 0);
+        if (st.cas >= 10.0) engine_deploy_aircraft(db, nations[ni].id, home_reg, "CAS", (int)st.cas, NULL, 0);
+        if (st.strat >= 5.0) engine_deploy_aircraft(db, nations[ni].id, home_reg, "STRAT", (int)st.strat, NULL, 0);
+    }
+
+    if (new_day % 3 != 0) return;
+
+    DbAirWing wings[128];
+    int wcnt = 0;
+    if (db_load_air_wings(conn, 0, wings, 128, &wcnt) != 0 || wcnt == 0) return;
+
+    for (int r = 1; r <= 4; r++) {
+        int idxs[32];
+        int rcnt = 0;
+        for (int i = 0; i < wcnt && rcnt < 32; i++) {
+            if (wings[i].region_id == r && (wings[i].fighters > 0 || wings[i].cas > 0 || wings[i].strat > 0)) {
+                idxs[rcnt++] = i;
+            }
+        }
+        for (int a = 0; a < rcnt; a++) {
+            for (int b = a + 1; b < rcnt; b++) {
+                DbAirWing *wa = &wings[idxs[a]];
+                DbAirWing *wb = &wings[idxs[b]];
+                char rel[16] = {0};
+                if (db_get_diplomacy_relation(db, wa->nation_id, wb->nation_id, rel, sizeof(rel)) != 0 ||
+                    strcmp(rel, "WAR") != 0) {
+                    continue;
+                }
+                int af = db_get_nation_tech_level(conn, wa->nation_id, "AIR_FIGHTER");
+                int bf = db_get_nation_tech_level(conn, wb->nation_id, "AIR_FIGHTER");
+                int as_t = db_get_nation_tech_level(conn, wa->nation_id, "AIR_STRAT");
+                int bs_t = db_get_nation_tech_level(conn, wb->nation_id, "AIR_STRAT");
+                int ac_t = db_get_nation_tech_level(conn, wa->nation_id, "AIR_CAS");
+                int bc_t = db_get_nation_tech_level(conn, wb->nation_id, "AIR_CAS");
+                (void)ac_t;
+                (void)bc_t;
+                if (af < 0) af = 0;
+                if (bf < 0) bf = 0;
+                if (as_t < 0) as_t = 0;
+                if (bs_t < 0) bs_t = 0;
+
+                DbNationEconomy ea = {0}, eb = {0};
+                db_get_nation_economy(db, wa->nation_id, &ea);
+                db_get_nation_economy(db, wb->nation_id, &eb);
+                double fa_m = (ea.fuel > 0) ? 1.0 : 0.50;
+                double fb_m = (eb.fuel > 0) ? 1.0 : 0.50;
+
+                int b_f_lost = (int)((double)wa->fighters * 0.03 * air_fighter_mult(af) * fa_m);
+                int a_f_lost = (int)((double)wb->fighters * 0.03 * air_fighter_mult(bf) * fb_m);
+                if (b_f_lost > wb->fighters) b_f_lost = wb->fighters;
+                if (a_f_lost > wa->fighters) a_f_lost = wa->fighters;
+
+                int b_c_lost = (wa->fighters > wb->fighters) ? (int)((double)wa->fighters * 0.008 * fa_m) : 0;
+                int a_c_lost = (wb->fighters > wa->fighters) ? (int)((double)wb->fighters * 0.008 * fb_m) : 0;
+                if (b_c_lost > wb->cas) b_c_lost = wb->cas;
+                if (a_c_lost > wa->cas) a_c_lost = wa->cas;
+
+                int b_s_lost = (wa->fighters > wb->fighters) ? (int)((double)wa->fighters * 0.003 * fa_m) : 0;
+                int a_s_lost = (wb->fighters > wa->fighters) ? (int)((double)wb->fighters * 0.003 * fb_m) : 0;
+                if (b_s_lost > wb->strat) b_s_lost = wb->strat;
+                if (a_s_lost > wa->strat) a_s_lost = wa->strat;
+
+                if (a_f_lost > 0 || a_c_lost > 0 || a_s_lost > 0) {
+                    wa->fighters -= a_f_lost;
+                    wa->cas -= a_c_lost;
+                    wa->strat -= a_s_lost;
+                    db_set_air_wing_counts(conn, wa->nation_id, r, wa->fighters, wa->cas, wa->strat);
+                }
+                if (b_f_lost > 0 || b_c_lost > 0 || b_s_lost > 0) {
+                    wb->fighters -= b_f_lost;
+                    wb->cas -= b_c_lost;
+                    wb->strat -= b_s_lost;
+                    db_set_air_wing_counts(conn, wb->nation_id, r, wb->fighters, wb->cas, wb->strat);
+                }
+
+                if (new_day % 6 == 0 && wa->strat >= 20 && (double)wa->fighters >= (double)wb->fighters * 1.15) {
+                    double mhit = -0.05 * ((double)wa->strat / 50.0) * air_strat_mult(as_t) * fa_m;
+                    if (mhit < -0.15) mhit = -0.15;
+                    apply_morale_hit(db, wb->nation_id, mhit, NULL);
+                }
+                if (new_day % 6 == 0 && wb->strat >= 20 && (double)wb->fighters >= (double)wa->fighters * 1.15) {
+                    double mhit = -0.05 * ((double)wb->strat / 50.0) * air_strat_mult(bs_t) * fb_m;
+                    if (mhit < -0.15) mhit = -0.15;
+                    apply_morale_hit(db, wa->nation_id, mhit, NULL);
+                }
+            }
+        }
+    }
 }

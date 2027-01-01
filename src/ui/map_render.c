@@ -340,6 +340,14 @@ int map_pick_province(const MapGeometry *geo, Vector2 world_pos) {
 static MapMode g_last_map_mode = MAP_MODE_POLITICAL;
 static char g_build_mode[16] = {0};
 static int g_slot_tech_level = 0;
+static double g_air_sup[4] = {0.5, 0.5, 0.5, 0.5};
+
+void map_render_set_air_superiority(const double region_sup[4]) {
+    if (!region_sup) return;
+    for (int i = 0; i < 4; i++) {
+        g_air_sup[i] = region_sup[i];
+    }
+}
 static ArmyFrontline g_army_frontlines[MAP_MAX_ARMY_FRONTLINES];
 static int g_army_frontline_count = 0;
 
@@ -400,6 +408,9 @@ static bool build_mode_can_build(const WorldSnapshot *world, const DbProvince *p
     }
     if (strcmp(btype, "PORT") == 0) {
         return prov->is_coastal == 1 && !prov->has_port;
+    }
+    if (strcmp(btype, "AIRFIELD") == 0) {
+        return prov->airfield_level < 3;
     }
     if (strcmp(btype, "INFRA") == 0) {
         return prov->infrastructure < 5;
@@ -851,6 +862,13 @@ void map_render_world(const MapGeometry *geo,
             } else {
                 fill = (Color){32, 36, 44, 255};
             }
+        } else if (mode == MAP_MODE_AIR) {
+            int reg_id = db_province_region_id(prov->id);
+            double asup = (reg_id >= 1 && reg_id <= 4) ? g_air_sup[reg_id - 1] : 0.5;
+            if (asup >= 0.60)      fill = (Color){44, 118, 66, 255};
+            else if (asup <= 0.40) fill = (Color){136, 46, 46, 255};
+            else                   fill = (Color){118, 108, 48, 255};
+            if (prov->airfield_level > 0) fill = adjust_color(fill, 18);
         }
 
         if (mode == MAP_MODE_POLITICAL && world->player_nation.id > 0 &&
@@ -1376,6 +1394,8 @@ void map_render_labels(const WorldSnapshot *world,
                     snprintf(bbuf, sizeof(bbuf), "%s", p->is_coastal ? "+DOCK" : "INLAND");
                 } else if (strcmp(g_build_mode, "PORT") == 0) {
                     snprintf(bbuf, sizeof(bbuf), "%s", !p->is_coastal ? "INLAND" : (p->has_port ? "PORT" : "+PORT"));
+                } else if (strcmp(g_build_mode, "AIRFIELD") == 0) {
+                    snprintf(bbuf, sizeof(bbuf), "AF %d/3", p->airfield_level);
                 } else if (strcmp(g_build_mode, "INFRA") == 0) {
                     snprintf(bbuf, sizeof(bbuf), "INF %d/5", p->infrastructure);
                 } else if (strcmp(g_build_mode, "HUB") == 0) {
@@ -1445,6 +1465,20 @@ void map_render_labels(const WorldSnapshot *world,
                              (int)(npill.y + (ph - (float)ui_s(n_fs)) * 0.5f),
                              n_fs,
                              p->has_port ? (Color){168, 228, 255, 255} : (Color){140, 184, 218, 255});
+            } else if (g_last_map_mode == MAP_MODE_AIR && p->airfield_level > 0) {
+                char abuf[24];
+                snprintf(abuf, sizeof(abuf), "%s %d", i18n_t("AF", "АЭР"), p->airfield_level);
+                int a_fs = 10;
+                int aw_t = ui_measure_text(abuf, a_fs);
+                float pw = (float)aw_t + (float)ui_s(10);
+                float ph = (float)ui_s(16);
+                Rectangle apill = {sc.x - pw * 0.5f, (float)(ty + ui_s(prov_fs + 4)), pw, ph};
+                DrawRectangleRounded(apill, 0.35f, 4, (Color){18, 26, 32, 232});
+                DrawRectangleRoundedLinesEx(apill, 0.35f, 4, 1.0f, (Color){142, 214, 168, 230});
+                ui_draw_text(abuf,
+                             (int)(apill.x + (pw - (float)aw_t) * 0.5f),
+                             (int)(apill.y + (ph - (float)ui_s(a_fs)) * 0.5f),
+                             a_fs, (Color){196, 240, 210, 255});
             }
         }
     }

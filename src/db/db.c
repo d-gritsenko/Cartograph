@@ -432,6 +432,10 @@ int db_init_world(HoIDB *db, const char *schema_path, const char *seed_path) {
     ensure_column_exists(db, "nations", "rally_bonus_applied", "INTEGER NOT NULL DEFAULT 0");
     ensure_column_exists(db, "nations", "leader_name", "TEXT NOT NULL DEFAULT ''");
     ensure_column_exists(db, "nations", "leader_title", "TEXT NOT NULL DEFAULT ''");
+    ensure_column_exists(db, "provinces", "airfield_level", "INTEGER NOT NULL DEFAULT 0");
+    ensure_column_exists(db, "equipment_stockpile", "fighters", "REAL NOT NULL DEFAULT 0.0");
+    ensure_column_exists(db, "equipment_stockpile", "cas", "REAL NOT NULL DEFAULT 0.0");
+    ensure_column_exists(db, "equipment_stockpile", "strat", "REAL NOT NULL DEFAULT 0.0");
     ensure_column_exists(db, "nations", "conscription_law", "TEXT NOT NULL DEFAULT 'LIMITED'");
     ensure_column_exists(db, "nations", "economy_law", "TEXT NOT NULL DEFAULT 'CIVILIAN'");
     ensure_construction_infra_check(db);
@@ -1116,7 +1120,7 @@ int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_co
     const char *sql =
         "SELECT id, name, owner_id, controller_id, terrain, factories_civ, factories_mil, "
         "infrastructure, has_supply_hub, steel, oil, rubber, center_x, center_y, polygon_json, "
-        "COALESCE(dockyards, 0), COALESCE(is_coastal, 0), COALESCE(has_port, 0) "
+        "COALESCE(dockyards, 0), COALESCE(is_coastal, 0), COALESCE(has_port, 0), COALESCE(airfield_level, 0) "
         "FROM provinces ORDER BY id;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
@@ -1148,6 +1152,7 @@ int db_load_provinces(HoIDB *db, DbProvince *out_arr, int max_count, int *out_co
             p->dockyards = sqlite3_column_int(stmt, 15);
             p->is_coastal = sqlite3_column_int(stmt, 16);
             p->has_port = sqlite3_column_int(stmt, 17);
+            p->airfield_level = sqlite3_column_int(stmt, 18);
             count++;
         }
     }
@@ -1837,6 +1842,9 @@ double db_equip_output_per_factory(const char *equip_type) {
     if (strcmp(equip_type, "INF_KIT") == 0) return 7.0;
     if (strcmp(equip_type, "TRUCK") == 0)   return 2.5;
     if (strcmp(equip_type, "TANK") == 0)    return 0.8;
+    if (strcmp(equip_type, "FIGHTER") == 0) return 0.6;
+    if (strcmp(equip_type, "CAS") == 0)     return 0.4;
+    if (strcmp(equip_type, "STRAT") == 0)   return 0.2;
     return 0.0;
 }
 
@@ -1847,7 +1855,7 @@ int db_get_equipment_stock(HoIDB *db, int nation_id, DbEquipmentStock *out_stock
 
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn,
-            "SELECT inf_kit, trucks, tanks FROM equipment_stockpile WHERE nation_id = ?1;",
+            "SELECT inf_kit, trucks, tanks, COALESCE(fighters, 0.0), COALESCE(cas, 0.0), COALESCE(strat, 0.0) FROM equipment_stockpile WHERE nation_id = ?1;",
             -1, &stmt, NULL) != SQLITE_OK) {
         set_err(db, NULL);
         return -1;
@@ -1857,6 +1865,9 @@ int db_get_equipment_stock(HoIDB *db, int nation_id, DbEquipmentStock *out_stock
         out_stock->inf_kit = sqlite3_column_double(stmt, 0);
         out_stock->trucks = sqlite3_column_double(stmt, 1);
         out_stock->tanks = sqlite3_column_double(stmt, 2);
+        out_stock->fighters = sqlite3_column_double(stmt, 3);
+        out_stock->cas = sqlite3_column_double(stmt, 4);
+        out_stock->strat = sqlite3_column_double(stmt, 5);
     }
     sqlite3_finalize(stmt);
     return 0;
@@ -1868,7 +1879,7 @@ int db_load_equip_production(HoIDB *db, int nation_id, DbEquipProduction *out_ar
         "SELECT id, nation_id, equip_type, factories_assigned "
         "FROM equipment_production "
         "WHERE nation_id = ?1 "
-        "ORDER BY CASE equip_type WHEN 'INF_KIT' THEN 0 WHEN 'TRUCK' THEN 1 ELSE 2 END;";
+        "ORDER BY CASE equip_type WHEN 'INF_KIT' THEN 0 WHEN 'TRUCK' THEN 1 WHEN 'TANK' THEN 2 WHEN 'FIGHTER' THEN 3 WHEN 'CAS' THEN 4 ELSE 5 END;";
     sqlite3_stmt *stmt = NULL;
     if (sqlite3_prepare_v2(db->conn, sql, -1, &stmt, NULL) != SQLITE_OK) {
         set_err(db, NULL);
@@ -3734,4 +3745,85 @@ int db_get_nation_dockyards(sqlite3 *db, int nation_id, int *out_total, int *out
     if (out_total) *out_total = tot;
     if (out_assigned) *out_assigned = asg;
     return 0;
+}
+
+int db_load_air_wings(sqlite3 *db, int nation_id, DbAirWing *out, int max_count, int *out_count) {
+    if (!db || !out || max_count <= 0 || !out_count) return -1;
+    const char *sql = (nation_id > 0)
+        ? "SELECT nation_id, region_id, fighters, cas, strat FROM nation_air_wings WHERE nation_id = ?1 ORDER BY region_id;"
+        : "SELECT nation_id, region_id, fighters, cas, strat FROM nation_air_wings ORDER BY nation_id, region_id;";
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(db, sql, -1, &s, NULL) != SQLITE_OK) return -1;
+    if (nation_id > 0) sqlite3_bind_int(s, 1, nation_id);
+    int n = 0;
+    while (sqlite3_step(s) == SQLITE_ROW && n < max_count) {
+        out[n].nation_id = sqlite3_column_int(s, 0);
+        out[n].region_id = sqlite3_column_int(s, 1);
+        out[n].fighters = sqlite3_column_int(s, 2);
+        out[n].cas = sqlite3_column_int(s, 3);
+        out[n].strat = sqlite3_column_int(s, 4);
+        n++;
+    }
+    sqlite3_finalize(s);
+    *out_count = n;
+    return 0;
+}
+
+int db_upsert_air_wing(sqlite3 *db, int nation_id, int region_id, int f_delta, int c_delta, int s_delta) {
+    if (!db || nation_id <= 0 || region_id < 1 || region_id > 4) return -1;
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(db,
+            "INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) "
+            "VALUES (?1, ?2, MAX(0, ?3), MAX(0, ?4), MAX(0, ?5)) "
+            "ON CONFLICT(nation_id, region_id) DO UPDATE SET "
+            "fighters = MAX(0, nation_air_wings.fighters + ?3), "
+            "cas = MAX(0, nation_air_wings.cas + ?4), "
+            "strat = MAX(0, nation_air_wings.strat + ?5);",
+            -1, &s, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_int(s, 1, nation_id);
+    sqlite3_bind_int(s, 2, region_id);
+    sqlite3_bind_int(s, 3, f_delta);
+    sqlite3_bind_int(s, 4, c_delta);
+    sqlite3_bind_int(s, 5, s_delta);
+    int rc = sqlite3_step(s);
+    sqlite3_finalize(s);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_set_air_wing_counts(sqlite3 *db, int nation_id, int region_id, int fighters, int cas, int strat) {
+    if (!db || nation_id <= 0 || region_id < 1 || region_id > 4) return -1;
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(db,
+            "INSERT INTO nation_air_wings (nation_id, region_id, fighters, cas, strat) "
+            "VALUES (?1, ?2, MAX(0, ?3), MAX(0, ?4), MAX(0, ?5)) "
+            "ON CONFLICT(nation_id, region_id) DO UPDATE SET "
+            "fighters = MAX(0, ?3), cas = MAX(0, ?4), strat = MAX(0, ?5);",
+            -1, &s, NULL) != SQLITE_OK) return -1;
+    sqlite3_bind_int(s, 1, nation_id);
+    sqlite3_bind_int(s, 2, region_id);
+    sqlite3_bind_int(s, 3, fighters);
+    sqlite3_bind_int(s, 4, cas);
+    sqlite3_bind_int(s, 5, strat);
+    int rc = sqlite3_step(s);
+    sqlite3_finalize(s);
+    return rc == SQLITE_DONE ? 0 : -1;
+}
+
+int db_get_nation_airfield_capacity(sqlite3 *db, int nation_id, int region_id) {
+    if (!db || nation_id <= 0) return 0;
+    sqlite3_stmt *s = NULL;
+    if (sqlite3_prepare_v2(db,
+            "SELECT id, COALESCE(airfield_level, 0) FROM provinces WHERE controller_id = ?1 AND airfield_level > 0;",
+            -1, &s, NULL) != SQLITE_OK) return 0;
+    sqlite3_bind_int(s, 1, nation_id);
+    int cap = 0;
+    while (sqlite3_step(s) == SQLITE_ROW) {
+        int pid = sqlite3_column_int(s, 0);
+        int lvl = sqlite3_column_int(s, 1);
+        if (region_id <= 0 || db_province_region_id(pid) == region_id) {
+            cap += lvl * 200;
+        }
+    }
+    sqlite3_finalize(s);
+    return cap;
 }

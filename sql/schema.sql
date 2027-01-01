@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS provinces (
     dockyards INTEGER NOT NULL DEFAULT 0,
     has_port INTEGER NOT NULL DEFAULT 0 CHECK (has_port IN (0, 1)),
     is_coastal INTEGER NOT NULL DEFAULT 0 CHECK (is_coastal IN (0, 1)),
+    airfield_level INTEGER NOT NULL DEFAULT 0 CHECK (airfield_level >= 0 AND airfield_level <= 3),
     infrastructure INTEGER NOT NULL DEFAULT 3 CHECK (infrastructure >= 0 AND infrastructure <= 5),
     has_supply_hub INTEGER NOT NULL DEFAULT 0 CHECK (has_supply_hub IN (0, 1)),
     steel INTEGER NOT NULL DEFAULT 0,
@@ -195,13 +196,16 @@ CREATE TABLE IF NOT EXISTS equipment_stockpile (
     nation_id INTEGER PRIMARY KEY REFERENCES nations(id) ON DELETE CASCADE,
     inf_kit REAL NOT NULL DEFAULT 0.0,
     trucks REAL NOT NULL DEFAULT 0.0,
-    tanks REAL NOT NULL DEFAULT 0.0
+    tanks REAL NOT NULL DEFAULT 0.0,
+    fighters REAL NOT NULL DEFAULT 0.0,
+    cas REAL NOT NULL DEFAULT 0.0,
+    strat REAL NOT NULL DEFAULT 0.0
 );
 
 CREATE TABLE IF NOT EXISTS equipment_production (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
-    equip_type TEXT NOT NULL CHECK (equip_type IN ('INF_KIT', 'TRUCK', 'TANK')),
+    equip_type TEXT NOT NULL CHECK (equip_type IN ('INF_KIT', 'TRUCK', 'TANK', 'FIGHTER', 'CAS', 'STRAT')),
     factories_assigned INTEGER NOT NULL DEFAULT 0,
     UNIQUE (nation_id, equip_type)
 );
@@ -226,7 +230,7 @@ CREATE TABLE IF NOT EXISTS construction_queue (
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
     province_id INTEGER NOT NULL REFERENCES provinces(id) ON DELETE CASCADE,
     target_province_id INTEGER REFERENCES provinces(id) ON DELETE CASCADE,
-    building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'DOCKYARD', 'PORT', 'INFRA', 'RAIL', 'HUB')),
+    building_type TEXT NOT NULL CHECK (building_type IN ('CIV', 'MIL', 'DOCKYARD', 'PORT', 'AIRFIELD', 'INFRA', 'RAIL', 'HUB')),
     progress REAL NOT NULL DEFAULT 0.0,
     cost REAL NOT NULL DEFAULT 600.0
 );
@@ -492,6 +496,15 @@ BEGIN
     WHERE controller_id = OLD.controller_id
       AND EXISTS (SELECT 1 FROM v_capitulation_candidates WHERE nation_id = OLD.controller_id);
 END;
+
+CREATE TABLE IF NOT EXISTS nation_air_wings (
+    nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
+    region_id INTEGER NOT NULL,
+    fighters INTEGER NOT NULL DEFAULT 0,
+    cas INTEGER NOT NULL DEFAULT 0,
+    strat INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (nation_id, region_id)
+);
 
 CREATE TABLE IF NOT EXISTS nation_template_modifiers (
     nation_id INTEGER NOT NULL REFERENCES nations(id) ON DELETE CASCADE,
